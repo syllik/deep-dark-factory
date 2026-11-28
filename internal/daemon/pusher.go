@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"path/filepath"
+	"strings"
 
 	"github.com/syllik/deep-dark-factory/internal/core/ports"
 	"github.com/syllik/deep-dark-factory/internal/core/publisher"
@@ -77,4 +78,39 @@ func isPushSHA(s string) bool {
 		}
 	}
 	return true
+}
+
+// syncPusher pushes the revision of a sync batch. The Publisher builds that
+// revision on the daemon's local merge commit merge (parents: the change
+// head, then the integration tip), so it asks for a lease on merge, which
+// was never pushed. syncPusher accepts only that request, checks that
+// merge's first parent is the change head and leases the push on head
+// instead, so the push intent expects head and the push fast-forwards head
+// to the revision.
+type syncPusher struct {
+	inner publisher.Pusher
+	git   *git.Runner
+	clone string
+	merge string
+	head  string
+}
+
+// Push implements publisher.Pusher.
+func (p *syncPusher) Push(ctx context.Context, mode ports.WriteMode, req publisher.PushRequest) error {
+	if p.inner == nil || p.git == nil {
+		return errors.New("sync push: nil pusher or git runner")
+	}
+	if req.OldSHA != p.merge {
+		return fmt.Errorf("sync push: old sha %q is not the merge commit %s", req.OldSHA, p.merge)
+	}
+	out, err := p.git.Run(ctx, p.clone, nil, "rev-list", "--parents", "-n", "1", p.merge)
+	if err != nil {
+		return fmt.Errorf("sync push: parents of %s: %w", p.merge, err)
+	}
+	fields := strings.Fields(string(out))
+	if len(fields) != 3 || fields[0] != p.merge || fields[1] != p.head {
+		return fmt.Errorf("sync push: merge commit %s is not a two-parent merge into the change head %s", p.merge, p.head)
+	}
+	req.OldSHA = p.head
+	return p.inner.Push(ctx, mode, req)
 }

@@ -215,6 +215,9 @@ func Open(ctx context.Context, cfg Config, p Ports) (_ *Daemon, err error) {
 		ScratchDir:     cfg.ScratchDir,
 		ChangeTemplate: template,
 		OperatorMax:    cp.MaxAutonomy,
+		// forge-local treats the project profile as its CI configuration
+		// (Task 10c agentDefault 2).
+		WorkflowPaths: []string{".ddf/project.yaml"},
 	}, Deps{
 		Store:     st,
 		Forge:     forge,

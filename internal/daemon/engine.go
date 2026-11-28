@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"path"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 
 	"github.com/syllik/deep-dark-factory/internal/core/config"
@@ -37,6 +39,7 @@ type Store interface {
 	CreateReview(ctx context.Context, r model.Review, findings []model.Finding) error
 	ListReviews(ctx context.Context, key model.TaskKey, changeID string) ([]model.Review, error)
 	ListFindings(ctx context.Context, reviewID string) ([]model.Finding, error)
+	CreateBaseMerge(ctx context.Context, bm store.BaseMerge) error
 	ListBaseMerges(ctx context.Context, key model.TaskKey, changeID string) ([]store.BaseMerge, error)
 	PendingIntents(ctx context.Context) ([]model.Intent, error)
 	AppendEvent(ctx context.Context, ev model.Event) error
@@ -65,6 +68,9 @@ type Settings struct {
 	// OperatorMax is the operator's maxAutonomy of the connected project;
 	// the merge gate never goes beyond it.
 	OperatorMax policy.Autonomy
+	// WorkflowPaths are the forge's CI configuration paths (spec §5.2): a
+	// base that changed one of them is never merged in by DDF. Required.
+	WorkflowPaths []string
 }
 
 // Deps are the engine's ports and collaborators. Checks, Ingest and Lock
@@ -161,6 +167,14 @@ func (s Settings) validate() error {
 	}
 	if s.Project.IntegrationBranch == "" {
 		return errors.New("empty integration branch")
+	}
+	if len(s.WorkflowPaths) == 0 {
+		return errors.New("no workflow paths")
+	}
+	for _, p := range s.WorkflowPaths {
+		if p == "" || strings.HasPrefix(p, "/") || path.Clean(p) != p || p == ".." || strings.HasPrefix(p, "../") {
+			return fmt.Errorf("workflow path %q is not a clean repository-relative path", p)
+		}
 	}
 	if s.Limits.PlannerTimeout <= 0 || s.Limits.ExecutorTimeout <= 0 || s.Limits.ReviewerTimeout <= 0 {
 		return fmt.Errorf("planner timeout %s, executor timeout %s and reviewer timeout %s must be positive",
