@@ -60,8 +60,18 @@ func (e *Engine) Recover(ctx context.Context) (release func() error, err error) 
 	return rel, nil
 }
 
-// recover runs the recovery steps in order.
+// recover reads the persisted global pause set, then runs the recovery
+// steps in order. A paused start is logged; recovery itself runs as usual,
+// since it only reads the forge, stops sandbox resources and resolves or
+// holds intents.
 func (e *Engine) recover(ctx context.Context) error {
+	pause, err := e.readPause(ctx)
+	if err != nil {
+		return err
+	}
+	if len(pause) > 0 {
+		e.deps.Logger.Warn("engine starts paused", "reasons", fmt.Sprint(pauseStrings(pause)))
+	}
 	if err := e.recoverResources(ctx); err != nil {
 		return err
 	}

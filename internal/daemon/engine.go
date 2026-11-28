@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync/atomic"
+	"time"
 
 	"github.com/syllik/deep-dark-factory/internal/core/config"
 	"github.com/syllik/deep-dark-factory/internal/core/lifecycle"
@@ -43,6 +44,13 @@ type Store interface {
 	ListBaseMerges(ctx context.Context, key model.TaskKey, changeID string) ([]store.BaseMerge, error)
 	PendingIntents(ctx context.Context) ([]model.Intent, error)
 	AppendEvent(ctx context.Context, ev model.Event) error
+	ListTasks(ctx context.Context) ([]model.Task, error)
+	ListEvents(ctx context.Context, key model.TaskKey) ([]model.Event, error)
+	ListChangesSince(ctx context.Context, kind model.ChangeKind, since time.Time) ([]model.Change, error)
+	FindChangeByMergeSHA(ctx context.Context, mergeSHA string) (model.Change, error)
+	SetPauseReason(ctx context.Context, reason model.PauseReason, detail string, at time.Time) (bool, error)
+	ListPauseReasons(ctx context.Context) ([]store.PauseReason, error)
+	ClearPauseReasons(ctx context.Context, reasons ...model.PauseReason) ([]model.PauseReason, error)
 }
 
 var _ Store = (*store.Store)(nil)

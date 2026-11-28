@@ -13,6 +13,14 @@
 // review is signed with the review-signing key from the Secrets port, stored,
 // and projected to the forge. In merge the gate is fed only from the store and
 // git, and a passing gate merges the pinned head and closes the task.
-// Correction and sync batches, pause and recovery of pending intents come
-// with later tasks.
+// Correction, CI-fix and sync batches run within their bounds, and Recover
+// reconciles the pending intents on start.
+//
+// Each live tick first runs the revert scan over the DDF merge commits of
+// the last 24 h: a red commit is rerun once, a red after the rerun opens a
+// revert change, reopens the task to ready with needs-owner, and a second
+// DDF-attributed red within 24 h also sets the revert-red pause. The global
+// pause set is persisted in the store: while it is non-empty a tick takes no
+// other step, and the merge gate reads it again at gate time. Only Resume
+// clears it.
 package daemon

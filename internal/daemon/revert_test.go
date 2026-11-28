@@ -1,0 +1,643 @@
+package daemon_test
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/syllik/deep-dark-factory/internal/core/model"
+	"github.com/syllik/deep-dark-factory/internal/core/ports"
+	"github.com/syllik/deep-dark-factory/internal/daemon"
+	"github.com/syllik/deep-dark-factory/test/fakes"
+)
+
+// ciForge overrides the checks of chosen commits ("red" or "pending"),
+// counts check reads and reruns per commit, can fail Revert and records the
+// change IDs Revert returns.
+type ciForge struct {
+	ports.Forge
+	mu        sync.Mutex
+	ci        map[string]string
+	reads     map[string]int
+	reruns    map[string]int
+	revertErr error
+	revertIDs []string
+}
+
+func newCIForge(inner ports.Forge) *ciForge {
+	return &ciForge{Forge: inner, ci: map[string]string{}, reads: map[string]int{}, reruns: map[string]int{}}
+}
+
+func (f *ciForge) set(sha, state string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.ci[sha] = state
+}
+
+func (f *ciForge) readCount(sha string) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.reads[sha]
+}
+
+func (f *ciForge) rerunCount(sha string) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.reruns[sha]
+}
+
+func (f *ciForge) ReadChecks(ctx context.Context, head string) ([]ports.Check, error) {
+	f.mu.Lock()
+	f.reads[head]++
+	state := f.ci[head]
+	f.mu.Unlock()
+	switch state {
+	case "red":
+		return []ports.Check{{Name: "verify", HeadSHA: head, Completed: true}}, nil
+	case "pending":
+		return []ports.Check{}, nil
+	}
+	return f.Forge.ReadChecks(ctx, head)
+}
+
+func (f *ciForge) RerunChecks(ctx context.Context, mode ports.WriteMode, head string) error {
+	f.mu.Lock()
+	f.reruns[head]++
+	f.mu.Unlock()
+	return f.Forge.RerunChecks(ctx, mode, head)
+}
+
+func (f *ciForge) Revert(ctx context.Context, mode ports.WriteMode, key model.TaskKey, mergeSHA string) (ports.ChangeInfo, error) {
+	f.mu.Lock()
+	err := f.revertErr
+	f.mu.Unlock()
+	if err != nil {
+		return ports.ChangeInfo{}, err
+	}
+	info, err := f.Forge.Revert(ctx, mode, key, mergeSHA)
+	if err == nil {
+		f.mu.Lock()
+		f.revertIDs = append(f.revertIDs, info.ID)
+		f.mu.Unlock()
+	}
+	return info, err
+}
+
+// revertStore wraps the engine store: it fails the next CreateChange of a
+// revert change or the next done -> ready UpdateTask, and records the pause
+// set size at every revert intent creation.
+type revertStore struct {
+	daemon.Store
+	mu               sync.Mutex
+	failRevertCreate int
+	failReopenUpdate int
+	pauseAtRevert    []int
+}
+
+func (s *revertStore) CreateChange(ctx context.Context, c model.Change) error {
+	s.mu.Lock()
+	fail := c.Kind == model.ChangeKindRevert && s.failRevertCreate > 0
+	if fail {
+		s.failRevertCreate--
+	}
+	s.mu.Unlock()
+	if fail {
+		return errors.New("injected revert change fault")
+	}
+	return s.Store.CreateChange(ctx, c)
+}
+
+func (s *revertStore) UpdateTask(ctx context.Context, t model.Task, ev model.Event) error {
+	s.mu.Lock()
+	fail := t.State == model.TaskStateReady && slices.Contains(t.Flags, model.TaskFlagNeedsOwner) && s.failReopenUpdate > 0
+	if fail {
+		s.failReopenUpdate--
+	}
+	s.mu.Unlock()
+	if fail {
+		return errors.New("injected reopen update fault")
+	}
+	return s.Store.UpdateTask(ctx, t, ev)
+}
+
+func (s *revertStore) CreateIntent(ctx context.Context, in model.Intent) error {
+	if in.Operation == model.IntentOperationRevert {
+		reasons, err := s.Store.ListPauseReasons(ctx)
+		if err != nil {
+			return err
+		}
+		s.mu.Lock()
+		s.pauseAtRevert = append(s.pauseAtRevert, len(reasons))
+		s.mu.Unlock()
+	}
+	return s.Store.CreateIntent(ctx, in)
+}
+
+// revertEnv is a merge-integration engine whose forge is a ciForge and whose
+// store is a revertStore; extra, when set, adjusts further.
+func revertEnv(t *testing.T, extra func(*daemon.Settings, *daemon.Deps)) (*engEnv, *ciForge, *revertStore) {
+	t.Helper()
+	var cf *ciForge
+	var rs *revertStore
+	e := newEngEnv(t, ports.WriteModeLive, func(s *daemon.Settings, d *daemon.Deps) {
+		mergeIntegration(s, d)
+		cf = newCIForge(d.Forge)
+		d.Forge = cf
+		rs = &revertStore{Store: d.Store}
+		d.Store = rs
+		if extra != nil {
+			extra(s, d)
+		}
+	})
+	return e, cf, rs
+}
+
+// doneWithMerge runs the inbox task to done and returns it with its merge
+// commit.
+func doneWithMerge(t *testing.T, e *engEnv) (model.Task, string) {
+	t.Helper()
+	e.addInbox(t)
+	e.scriptToMerge()
+	task := e.tickUntil(t, 15, model.TaskStateDone)
+	sha := storedChange(t, e, task.Key).MergeSHA
+	if sha == "" {
+		t.Fatal("done task without a merge sha")
+	}
+	return task, sha
+}
+
+func mustTick(t *testing.T, eng *daemon.Engine) {
+	t.Helper()
+	if err := eng.Tick(t.Context()); err != nil {
+		t.Fatalf("tick: %v", err)
+	}
+}
+
+func getTask(t *testing.T, e *engEnv, key model.TaskKey) model.Task {
+	t.Helper()
+	task, err := e.store.GetTask(t.Context(), key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return task
+}
+
+// globalEvents returns the global events of type typ.
+func globalEvents(t *testing.T, e *engEnv, typ string) []model.Event {
+	t.Helper()
+	evs, err := e.store.ListEvents(t.Context(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []model.Event
+	for _, ev := range evs {
+		if ev.Type == typ {
+			out = append(out, ev)
+		}
+	}
+	return out
+}
+
+func revertChanges(t *testing.T, e *engEnv, key model.TaskKey) []model.Change {
+	t.Helper()
+	cs, err := e.store.ListChanges(t.Context(), key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []model.Change
+	for _, c := range cs {
+		if c.Kind == model.ChangeKindRevert {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+func pauseSet(t *testing.T, e *engEnv) []model.PauseReason {
+	t.Helper()
+	rows, err := e.store.ListPauseReasons(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []model.PauseReason
+	for _, r := range rows {
+		out = append(out, r.Reason)
+	}
+	return out
+}
+
+func wantReadyOwner(t *testing.T, task model.Task) {
+	t.Helper()
+	if task.State != model.TaskStateReady || !slices.Equal(task.Flags, []model.TaskFlag{model.TaskFlagNeedsOwner}) {
+		t.Errorf("task = %s %v, want ready with needs-owner", task.State, task.Flags)
+	}
+}
+
+// addInboxFile writes one more inbox task file.
+func addInboxFile(t *testing.T, e *engEnv, name, content string) {
+	t.Helper()
+	p := filepath.Join(e.dataDir, "forge-local", engProject, "inbox", name)
+	if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestTick_RevertOnRedAfterRerun(t *testing.T) {
+	e, cf, _ := revertEnv(t, nil)
+	task, sha := doneWithMerge(t, e)
+	cf.set(sha, "red")
+
+	mustTick(t, e.engine)
+	if !slices.Equal(e.rec.outside, []string{""}) {
+		t.Errorf("writes outside an intent = %q, want one rerun", e.rec.outside)
+	}
+	if n := cf.rerunCount(sha); n != 1 {
+		t.Errorf("reruns of %s = %d, want 1", sha, n)
+	}
+	reruns := globalEvents(t, e, "merge-ci-rerun")
+	if len(reruns) != 1 || !slices.Equal(reruns[0].Commits, []string{sha}) {
+		t.Errorf("merge-ci-rerun events = %+v, want one for %s", reruns, sha)
+	}
+	if got := getTask(t, e, task.Key); got.State != model.TaskStateDone || len(got.Flags) != 0 {
+		t.Errorf("task after rerun = %s %v, want done", got.State, got.Flags)
+	}
+	if n := countCreates(e, model.IntentOperationRevert); n != 0 {
+		t.Errorf("revert intents after rerun = %d, want 0", n)
+	}
+
+	before := len(e.rec.eventStrings())
+	mustTick(t, e.engine)
+	tail := e.rec.eventStrings()[before:]
+	want := []string{
+		"create revert dryRun=false", "write revert live", "resolve revert succeeded",
+		"create reopen-task dryRun=false", "write reopen-task live", "resolve reopen-task succeeded",
+	}
+	if !slices.Equal(tail, want) {
+		t.Errorf("revert tick calls = %v, want %v", tail, want)
+	}
+	rv := revertChanges(t, e, task.Key)
+	if len(rv) != 1 || !rv[0].Open || rv[0].Revision != 1 || rv[0].PatchID == "" || rv[0].ID == "" {
+		t.Fatalf("revert changes = %+v, want one open revision 1", rv)
+	}
+	wantReadyOwner(t, getTask(t, e, task.Key))
+	if e.candidateKey(t) != task.Key {
+		t.Error("reopened task is not listed")
+	}
+	if p := pauseSet(t, e); len(p) != 0 {
+		t.Errorf("pause set = %v, want empty", p)
+	}
+	if n := cf.rerunCount(sha); n != 1 {
+		t.Errorf("reruns of %s = %d, want 1", sha, n)
+	}
+
+	// Later ticks never merge the revert change.
+	for range 2 {
+		mustTick(t, e.engine)
+	}
+	if n := countCreates(e, model.IntentOperationMerge); n != 1 {
+		t.Errorf("merge intents = %d, want 1 (the task's own)", n)
+	}
+	if n := countCreates(e, model.IntentOperationRevert); n != 1 {
+		t.Errorf("revert intents = %d, want 1", n)
+	}
+}
+
+func TestTick_MergeCommitGreenOrPendingNoAction(t *testing.T) {
+	for _, state := range []string{"green", "pending"} {
+		t.Run(state, func(t *testing.T) {
+			e, cf, _ := revertEnv(t, nil)
+			task, sha := doneWithMerge(t, e)
+			if state == "pending" {
+				cf.set(sha, "pending")
+			}
+			for range 3 {
+				mustTick(t, e.engine)
+			}
+			if cf.readCount(sha) == 0 {
+				t.Errorf("checks of %s never read", sha)
+			}
+			for _, op := range []model.IntentOperation{model.IntentOperationRevert, model.IntentOperationReopenTask} {
+				if n := countCreates(e, op); n != 0 {
+					t.Errorf("%s intents = %d, want 0", op, n)
+				}
+			}
+			if n := countCreates(e, model.IntentOperationCloseTask); n != 1 {
+				t.Errorf("close-task intents = %d, want 1", n)
+			}
+			if len(e.rec.outside) != 0 || cf.rerunCount(sha) != 0 {
+				t.Errorf("writes outside an intent = %q, reruns %d; want none", e.rec.outside, cf.rerunCount(sha))
+			}
+			if got := getTask(t, e, task.Key); got.State != model.TaskStateDone || len(got.Flags) != 0 {
+				t.Errorf("task = %s %v, want done", got.State, got.Flags)
+			}
+		})
+	}
+}
+
+func TestTick_MergeCIRerunSurvivesRestart(t *testing.T) {
+	e, cf, _ := revertEnv(t, nil)
+	task, sha := doneWithMerge(t, e)
+	cf.set(sha, "red")
+	mustTick(t, e.engine)
+	if n := cf.rerunCount(sha); n != 1 {
+		t.Fatalf("reruns = %d, want 1", n)
+	}
+
+	e.reopenStore(t)
+	eng := e.newEngine(t, nil)
+	mustTick(t, eng)
+	if n := cf.rerunCount(sha); n != 1 {
+		t.Errorf("reruns after restart = %d, want 1", n)
+	}
+	if rv := revertChanges(t, e, task.Key); len(rv) != 1 {
+		t.Errorf("revert changes = %+v, want one", rv)
+	}
+	wantReadyOwner(t, getTask(t, e, task.Key))
+}
+
+// tickKey ticks eng until the task of key is in want, at most n times.
+func tickKey(t *testing.T, e *engEnv, eng *daemon.Engine, key model.TaskKey, n int, want model.TaskState) model.Task {
+	t.Helper()
+	var task model.Task
+	for range n {
+		mustTick(t, eng)
+		task = getTask(t, e, key)
+		if task.State == want {
+			return task
+		}
+	}
+	t.Fatalf("after %d ticks task is %s %v, want %s", n, task.State, task.Flags, want)
+	return task
+}
+
+// revertFirst runs the first task to its revert and returns its revert
+// change.
+func revertFirst(t *testing.T, e *engEnv, cf *ciForge) (model.Task, model.Change) {
+	t.Helper()
+	task, sha := doneWithMerge(t, e)
+	cf.set(sha, "red")
+	mustTick(t, e.engine)
+	mustTick(t, e.engine)
+	rv := revertChanges(t, e, task.Key)
+	if len(rv) != 1 {
+		t.Fatalf("revert changes = %+v, want one", rv)
+	}
+	return task, rv[0]
+}
+
+// secondDone takes in a second task and runs it to done; it returns the
+// task and its merge commit.
+func secondDone(t *testing.T, e *engEnv, first model.TaskKey) (model.Task, string) {
+	t.Helper()
+	addInboxFile(t, e, "0002-world.task.md", "# Add world\n\nPlease add world.txt.\n")
+	e.agent.Script(model.RolePlanner, fakes.AgentStep{Result: []byte(strings.Replace(plannerReady, `"greetings"`, `"world"`, 1))})
+	e.agent.Script(model.RoleExecutor, fakes.AgentStep{Result: []byte(executorComplete),
+		Edits: []fakes.FileEdit{{Path: "world.txt", Content: []byte("world\n")}}})
+	e.agent.Script(model.RoleR1, fakes.AgentStep{Result: []byte(reviewerApprove)})
+	mustTick(t, e.engine)
+	cands, err := e.forge.ListCandidateTasks(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var key model.TaskKey
+	for _, c := range cands {
+		k, err := model.NewTaskKey(c.Source)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if k != first {
+			key = k
+		}
+	}
+	if key == "" {
+		t.Fatalf("second task not listed: %v", cands)
+	}
+	task := tickKey(t, e, e.engine, key, 15, model.TaskStateDone)
+	sha := storedChange(t, e, key).MergeSHA
+	if sha == "" {
+		t.Fatal("second task without a merge sha")
+	}
+	return task, sha
+}
+
+func TestTick_SecondRedWithin24hPausesRevertRed(t *testing.T) {
+	cases := []struct {
+		name  string
+		after time.Duration
+		pause bool
+	}{
+		{"at 24 h", 24 * time.Hour, true},
+		{"at 24 h + 1 ms", 24*time.Hour + time.Millisecond, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			e, cf, rs := revertEnv(t, nil)
+			first, rv1 := revertFirst(t, e, cf)
+			if err := e.clock.Advance(23 * time.Hour); err != nil {
+				t.Fatal(err)
+			}
+			second, sha2 := secondDone(t, e, first.Key)
+			cf.set(sha2, "red")
+			mustTick(t, e.engine) // the rerun
+			if n := cf.rerunCount(sha2); n != 1 {
+				t.Fatalf("reruns of the second merge = %d, want 1", n)
+			}
+			e.clock.Set(rv1.CreatedAt.Add(tc.after))
+			mustTick(t, e.engine)
+
+			if rv := revertChanges(t, e, second.Key); len(rv) != 1 {
+				t.Fatalf("second revert changes = %+v, want one", rv)
+			}
+			wantReadyOwner(t, getTask(t, e, second.Key))
+			events := globalEvents(t, e, "pause-revert-red")
+			if !tc.pause {
+				if p := pauseSet(t, e); len(p) != 0 || len(events) != 0 {
+					t.Errorf("pause set = %v, events %v; want none", p, events)
+				}
+				return
+			}
+			if p := pauseSet(t, e); !slices.Equal(p, []model.PauseReason{model.PauseReasonRevertRed}) {
+				t.Errorf("pause set = %v, want [revert-red]", p)
+			}
+			if len(events) != 1 || !slices.Equal(events[0].Commits, []string{sha2}) {
+				t.Errorf("pause-revert-red events = %+v, want one for %s", events, sha2)
+			}
+			if !slices.Equal(rs.pauseAtRevert, []int{0, 1}) {
+				t.Errorf("pause set size at the revert intents = %v, want [0 1]", rs.pauseAtRevert)
+			}
+
+			// Paused: no intent, no intake, no task change.
+			addInboxFile(t, e, "0003-more.task.md", "# More\n\nPlease add more.\n")
+			calls, states := len(e.rec.eventStrings()), len(e.rec.states)
+			tasks, err := e.store.ListTasks(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			mustTick(t, e.engine)
+			if got := e.rec.eventStrings(); len(got) != calls {
+				t.Errorf("paused tick calls = %v", got[calls:])
+			}
+			if len(e.rec.states) != states {
+				t.Errorf("paused tick changed task states: %v", e.rec.states[states:])
+			}
+			after, err := e.store.ListTasks(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(after) != len(tasks) {
+				t.Errorf("tasks = %d, want %d (no intake while paused)", len(after), len(tasks))
+			}
+		})
+	}
+}
+
+func TestTick_RevertReplayNoSelfAttribution(t *testing.T) {
+	e, cf, rs := revertEnv(t, nil)
+	task, sha := doneWithMerge(t, e)
+	cf.set(sha, "red")
+	mustTick(t, e.engine)
+	rs.failRevertCreate = 1
+	if err := e.engine.Tick(t.Context()); err == nil || !strings.Contains(err.Error(), "injected revert change fault") {
+		t.Fatalf("tick err = %v, want the injected fault", err)
+	}
+	if n := countCreates(e, model.IntentOperationRevert); n != 1 {
+		t.Fatalf("revert intents = %d, want 1", n)
+	}
+	mustTick(t, e.engine)
+	if n := countCreates(e, model.IntentOperationRevert); n != 2 {
+		t.Errorf("revert intents = %d, want 2 (one replay)", n)
+	}
+	if len(cf.revertIDs) != 2 || cf.revertIDs[0] != cf.revertIDs[1] {
+		t.Errorf("revert change ids = %v, want the same id twice", cf.revertIDs)
+	}
+	rv := revertChanges(t, e, task.Key)
+	if len(rv) != 1 || rv[0].ID != cf.revertIDs[0] {
+		t.Errorf("revert changes = %+v, want one with id %v", rv, cf.revertIDs)
+	}
+	if heads := remoteHeads(t, e.git, e.bare); strings.Count(heads, "refs/heads/revert/") != 1 {
+		t.Errorf("remote heads = %s, want one revert branch", heads)
+	}
+	if p := pauseSet(t, e); len(p) != 0 {
+		t.Errorf("pause set = %v, want empty", p)
+	}
+	wantReadyOwner(t, getTask(t, e, task.Key))
+}
+
+func TestTick_RevertedDoneTaskNotClosedAgain(t *testing.T) {
+	e, cf, rs := revertEnv(t, nil)
+	task, sha := doneWithMerge(t, e)
+	cf.set(sha, "red")
+	mustTick(t, e.engine)
+	rs.failReopenUpdate = 1
+	if err := e.engine.Tick(t.Context()); err == nil || !strings.Contains(err.Error(), "injected reopen update fault") {
+		t.Fatalf("tick err = %v, want the injected fault", err)
+	}
+	if got := getTask(t, e, task.Key); got.State != model.TaskStateDone {
+		t.Fatalf("task = %s, want done", got.State)
+	}
+	if e.candidateKey(t) != task.Key {
+		t.Fatal("reopened task is not listed")
+	}
+	closes := countCreates(e, model.IntentOperationCloseTask)
+
+	mustTick(t, e.engine)
+	if n := countCreates(e, model.IntentOperationCloseTask); n != closes {
+		t.Errorf("close-task intents = %d, want %d", n, closes)
+	}
+	if n := countCreates(e, model.IntentOperationReopenTask); n != 2 {
+		t.Errorf("reopen-task intents = %d, want 2", n)
+	}
+	wantReadyOwner(t, getTask(t, e, task.Key))
+	if e.candidateKey(t) != task.Key {
+		t.Error("forge task is not open")
+	}
+}
+
+func TestTick_RevertFailureNeedsOwner(t *testing.T) {
+	logs := &syncBuffer{}
+	e, cf, _ := revertEnv(t, withLogs(logs))
+	task, sha := doneWithMerge(t, e)
+	cf.set(sha, "red")
+	mustTick(t, e.engine)
+	cf.revertErr = errors.New("test forge: revert unavailable")
+	mustTick(t, e.engine)
+	got := getTask(t, e, task.Key)
+	if got.State != model.TaskStateDone || !slices.Equal(got.Flags, []model.TaskFlag{model.TaskFlagNeedsOwner}) {
+		t.Errorf("task = %s %v, want done with needs-owner", got.State, got.Flags)
+	}
+	if !strings.Contains(logs.String(), "revert of merge commit "+sha+" failed") {
+		t.Errorf("logs do not name the failed revert of %s", sha)
+	}
+	if rv := revertChanges(t, e, task.Key); len(rv) != 0 {
+		t.Errorf("revert changes = %+v, want none", rv)
+	}
+	mustTick(t, e.engine)
+	if n := countCreates(e, model.IntentOperationRevert); n != 1 {
+		t.Errorf("revert intents = %d, want 1", n)
+	}
+}
+
+// seedDoneMerged stores a done task whose change has merge commit sha.
+func seedDoneMerged(t *testing.T, e *engEnv, sha string) model.TaskKey {
+	t.Helper()
+	ctx := t.Context()
+	src := model.TaskSource{Forge: "local", Repository: engProject, SourceKind: "task", SourceID: "seeded"}
+	key, err := model.NewTaskKey(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := e.clock.Now()
+	task := model.Task{Key: key, Forge: src.Forge, Repository: src.Repository, SourceKind: src.SourceKind, SourceID: src.SourceID,
+		Kind: model.TaskKindTask, State: model.TaskStateDone, Priority: model.PriorityNormal, Title: "seeded",
+		CreatedAt: now, UpdatedAt: now}
+	if err := e.store.CreateTask(ctx, task, model.Event{Key: key, Type: "intake", At: now}); err != nil {
+		t.Fatal(err)
+	}
+	c := model.Change{Key: key, ID: "seeded-change", Kind: model.ChangeKindChange, Branch: "ddf/task-seeded",
+		BaseBranch: engBranch, HeadSHA: strings.Repeat("b", 40), Revision: 1, PatchID: "pid",
+		MergeSHA: sha, MergedAt: &now, CreatedAt: now, UpdatedAt: now}
+	if err := e.store.CreateChange(ctx, c); err != nil {
+		t.Fatal(err)
+	}
+	return key
+}
+
+func TestTick_RevertScanDryRun(t *testing.T) {
+	sha := strings.Repeat("a", 40)
+	for _, mode := range []ports.WriteMode{ports.WriteModeDryRun, ports.WriteModeLive} {
+		t.Run(string(mode), func(t *testing.T) {
+			var cf *ciForge
+			e := newEngEnv(t, mode, func(_ *daemon.Settings, d *daemon.Deps) {
+				cf = newCIForge(d.Forge)
+				d.Forge = cf
+			})
+			seedDoneMerged(t, e, sha)
+			cf.set(sha, "pending")
+			for range 2 {
+				mustTick(t, e.engine)
+			}
+			wantReads := 0
+			if mode == ports.WriteModeLive {
+				// Control: the live scan reads the merge commit.
+				wantReads = 2
+			}
+			if n := cf.readCount(sha); n != wantReads {
+				t.Errorf("check reads of %s = %d, want %d", sha, n, wantReads)
+			}
+			if n := cf.rerunCount(sha); n != 0 {
+				t.Errorf("reruns = %d, want 0", n)
+			}
+			for _, op := range []model.IntentOperation{model.IntentOperationRevert, model.IntentOperationReopenTask} {
+				if n := countCreates(e, op); n != 0 {
+					t.Errorf("%s intents = %d, want 0", op, n)
+				}
+			}
+		})
+	}
+}

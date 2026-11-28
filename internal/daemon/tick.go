@@ -77,14 +77,32 @@ type wontFix struct {
 	Reason    string `json:"reason"`
 }
 
-// Tick runs one pass: ingest, intake of new candidates, then at most one
-// step for every listed task without flags and without a pending intent.
-// Any error ends the tick (fail closed); the next tick starts from the
-// stored state. With a Lock set, Tick refuses to run until Recover has
-// succeeded on this engine.
+// Tick runs one pass: in live mode the revert scan, then, unless the
+// persisted global pause set is non-empty, ingest, intake of new candidates
+// and at most one step for every listed task without flags and without a
+// pending intent. Any error ends the tick (fail closed); the next tick
+// starts from the stored state. With a Lock set, Tick refuses to run until
+// Recover has succeeded on this engine.
 func (e *Engine) Tick(ctx context.Context) error {
 	if e.deps.Lock != nil && !e.recovered.Load() {
 		return errors.New("tick: recovery has not succeeded on this engine")
+	}
+	pause, err := e.readPause(ctx)
+	if err != nil {
+		return fmt.Errorf("tick: %w", err)
+	}
+	if e.settings.Mode == ports.WriteModeLive {
+		// The scan runs even while paused, so an in-flight revert converges.
+		if err := e.revertScan(ctx, lifecycle.Paused(pause)); err != nil {
+			return fmt.Errorf("tick: %w", err)
+		}
+	}
+	if pause, err = e.readPause(ctx); err != nil {
+		return fmt.Errorf("tick: %w", err)
+	}
+	if lifecycle.Paused(pause) {
+		e.deps.Logger.Info("tick skipped: global pause", "reasons", fmt.Sprint(pauseStrings(pause)))
+		return nil
 	}
 	forge := e.deps.Forge
 	if e.deps.Ingest != nil {
@@ -115,7 +133,7 @@ func (e *Engine) Tick(ctx context.Context) error {
 			return fmt.Errorf("tick: %w", err)
 		}
 	}
-	dec, err := e.schedule(items)
+	dec, err := e.schedule(items, pause)
 	if err != nil {
 		return fmt.Errorf("tick: %w", err)
 	}
@@ -172,9 +190,10 @@ func (e *Engine) intake(ctx context.Context, key model.TaskKey, c ports.Candidat
 	return nil
 }
 
-// schedule decides admission over every task of the tick.
-func (e *Engine) schedule(items []tickTask) (scheduler.Decision, error) {
-	in := scheduler.Input{}
+// schedule decides admission over every task of the tick under the global
+// pause set pause.
+func (e *Engine) schedule(items []tickTask, pause []lifecycle.PauseReason) (scheduler.Decision, error) {
+	in := scheduler.Input{Pause: pauseStrings(pause)}
 	if n := e.settings.Routing.Limits.MaxConcurrentContainers; n > 0 {
 		in.MaxConcurrentContainers = &n
 	}

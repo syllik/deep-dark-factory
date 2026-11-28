@@ -337,6 +337,11 @@ type engEnv struct {
 	verifier *signature.Verifier
 	// key is the task key tickUntil saw first; it outlives the candidate.
 	key model.TaskKey
+	// deps are the engine's deps after adjust; dbPath is the store file and
+	// cur the store the cleanup closes.
+	deps   daemon.Deps
+	dbPath string
+	cur    **store.Store
 }
 
 // newEngEnv builds an engine in mode; adjust, when set, changes the
@@ -366,12 +371,15 @@ func newEngEnv(t *testing.T, mode ports.WriteMode, adjust func(*daemon.Settings,
 	if err != nil {
 		t.Fatalf("open forge-local: %v", err)
 	}
-	st, err := store.Open(ctx, filepath.Join(t.TempDir(), "ddf.db"))
+	dbPath := filepath.Join(t.TempDir(), "ddf.db")
+	st, err := store.Open(ctx, dbPath)
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
+	// cur is the open store; reopenStore replaces it.
+	cur := &st
 	t.Cleanup(func() {
-		if err := st.Close(); err != nil {
+		if err := (*cur).Close(); err != nil {
 			t.Errorf("close store: %v", err)
 		}
 	})
@@ -421,7 +429,38 @@ func newEngEnv(t *testing.T, mode ports.WriteMode, adjust func(*daemon.Settings,
 		t.Fatalf("New: %v", err)
 	}
 	return &engEnv{git: r, bare: bare, dataDir: dataDir, forge: f, sandbox: sb, store: st, rec: rec, agent: agent, clock: clock,
-		settings: s, engine: e, signer: signer, verifier: verifier}
+		settings: s, engine: e, signer: signer, verifier: verifier, deps: d, dbPath: dbPath, cur: cur}
+}
+
+// reopenStore closes the store and opens its file again, as a restarted
+// daemon does; e.store is the reopened store.
+func (e *engEnv) reopenStore(t *testing.T) {
+	t.Helper()
+	if err := e.store.Close(); err != nil {
+		t.Fatalf("close store: %v", err)
+	}
+	st, err := store.Open(t.Context(), e.dbPath)
+	if err != nil {
+		t.Fatalf("reopen store: %v", err)
+	}
+	e.store, *e.cur = st, st
+}
+
+// newEngine returns a new engine on e's settings and deps over the current
+// store (wrapped in the recorder); adjust, when set, changes them before
+// New.
+func (e *engEnv) newEngine(t *testing.T, adjust func(*daemon.Settings, *daemon.Deps)) *daemon.Engine {
+	t.Helper()
+	s, d := e.settings, e.deps
+	d.Store = recStore{Store: e.store, rec: e.rec}
+	if adjust != nil {
+		adjust(&s, &d)
+	}
+	eng, err := daemon.New(s, d)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	return eng
 }
 
 // addInbox writes one inbox task file.
