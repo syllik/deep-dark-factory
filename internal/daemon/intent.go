@@ -90,22 +90,23 @@ func NewIntents(s IntentStore, c ports.Clock, ids ports.IDSource, mode ports.Wri
 }
 
 // Do records a pending intent for w, runs call once in the Intents mode and
-// resolves the intent with its outcome. Nothing is written when w is
-// invalid, and call is not run when the intent cannot be created. A call
-// error resolves the intent failed and is returned joined with any resolve
-// error. A resolve error after a successful call is returned and leaves the
-// intent pending for recovery. A write is never retried.
-func (in *Intents) Do(ctx context.Context, w Write, call func(ctx context.Context, mode ports.WriteMode) (WriteResult, error)) (WriteResult, error) {
+// resolves the intent with its outcome. It returns the intent ID whenever
+// the intent was created. Nothing is written when w is invalid, and call is
+// not run when the intent cannot be created. A call error resolves the
+// intent failed and is returned joined with any resolve error. A resolve
+// error after a successful call is returned and leaves the intent pending
+// for recovery. A write is never retried.
+func (in *Intents) Do(ctx context.Context, w Write, call func(ctx context.Context, mode ports.WriteMode) (WriteResult, error)) (WriteResult, string, error) {
 	if call == nil {
-		return WriteResult{}, errors.New("intent: nil call")
+		return WriteResult{}, "", errors.New("intent: nil call")
 	}
 	op, err := model.ParseIntentOperation(string(w.Op))
 	if err != nil {
-		return WriteResult{}, fmt.Errorf("intent: %w", err)
+		return WriteResult{}, "", fmt.Errorf("intent: %w", err)
 	}
 	args, err := json.Marshal(w.Args)
 	if err != nil {
-		return WriteResult{}, fmt.Errorf("intent %s: encode args: %w", op, err)
+		return WriteResult{}, "", fmt.Errorf("intent %s: encode args: %w", op, err)
 	}
 	id := in.ids.NewID()
 	intent := model.Intent{
@@ -123,7 +124,7 @@ func (in *Intents) Do(ctx context.Context, w Write, call func(ctx context.Contex
 	}
 	// spec §4.5 SQL rules: the intent commits before the forge call
 	if err := in.store.CreateIntent(ctx, intent); err != nil {
-		return WriteResult{}, fmt.Errorf("intent %s %s: %w", op, id, err)
+		return WriteResult{}, "", fmt.Errorf("intent %s %s: %w", op, id, err)
 	}
 	res, callErr := call(ctx, in.mode)
 	// The outcome is recorded even when ctx was canceled during the call,
@@ -133,18 +134,18 @@ func (in *Intents) Do(ctx context.Context, w Write, call func(ctx context.Contex
 		callErr = fmt.Errorf("intent %s %s: %w", op, id, callErr)
 		out := store.IntentOutcome{ErrorClass: string(classifyError(callErr))}
 		if err := in.store.ResolveIntent(rctx, id, model.IntentStatusFailed, out, in.clock.Now()); err != nil {
-			return WriteResult{}, errors.Join(callErr, fmt.Errorf("intent %s %s: %w", op, id, err))
+			return WriteResult{}, id, errors.Join(callErr, fmt.Errorf("intent %s %s: %w", op, id, err))
 		}
-		return WriteResult{}, callErr
+		return WriteResult{}, id, callErr
 	}
 	out := store.IntentOutcome{ObjectID: res.ObjectID, NewSHA: res.NewSHA}
 	if intent.DryRun {
 		out = store.IntentOutcome{}
 	}
 	if err := in.store.ResolveIntent(rctx, id, model.IntentStatusSucceeded, out, in.clock.Now()); err != nil {
-		return res, fmt.Errorf("intent %s %s: resolve after successful call: %w", op, id, err)
+		return res, id, fmt.Errorf("intent %s %s: resolve after successful call: %w", op, id, err)
 	}
-	return res, nil
+	return res, id, nil
 }
 
 // ForgeWrites exposes each ports.Forge write that has a spec §4.5 intent
@@ -162,11 +163,17 @@ func (in *Intents) Forge(f ports.Forge) *ForgeWrites {
 }
 
 func (f *ForgeWrites) do(ctx context.Context, w Write, call func(ctx context.Context, mode ports.WriteMode) (WriteResult, error)) error {
-	if f == nil || f.forge == nil || f.in == nil {
-		return fmt.Errorf("forge write %s: nil forge or intents", w.Op)
-	}
-	_, err := f.in.Do(ctx, w, call)
+	_, err := f.doID(ctx, w, call)
 	return err
+}
+
+// doID is do that also returns the intent ID.
+func (f *ForgeWrites) doID(ctx context.Context, w Write, call func(ctx context.Context, mode ports.WriteMode) (WriteResult, error)) (string, error) {
+	if f == nil || f.forge == nil || f.in == nil {
+		return "", fmt.Errorf("forge write %s: nil forge or intents", w.Op)
+	}
+	_, id, err := f.in.Do(ctx, w, call)
+	return id, err
 }
 
 func branchRef(branch string) string {
@@ -221,17 +228,19 @@ type updateBranchArgs struct {
 	OldHead  string `json:"oldHead"`
 }
 
-// UpdateBranchFromBase updates the branch of changeID, whose head is
-// oldHead, from its base (update-branch) and returns the new head SHA.
-func (f *ForgeWrites) UpdateBranchFromBase(ctx context.Context, key model.TaskKey, changeID, oldHead string) (string, error) {
-	var head string
-	err := f.do(ctx, Write{Key: key, Op: model.IntentOperationUpdateBranch, Args: updateBranchArgs{ChangeID: changeID, OldHead: oldHead}, ExpectedOldSHA: oldHead},
+// UpdateBranchFromBase updates branch, the branch of changeID whose head is
+// oldHead, from its base (update-branch) and returns the new head SHA and
+// the intent ID. The intent targets refs/heads/<branch> and expects
+// oldHead, which store.CreateBaseMerge requires of the intent it cites.
+func (f *ForgeWrites) UpdateBranchFromBase(ctx context.Context, key model.TaskKey, changeID, branch, oldHead string) (head, intentID string, err error) {
+	intentID, err = f.doID(ctx, Write{Key: key, Op: model.IntentOperationUpdateBranch,
+		Args: updateBranchArgs{ChangeID: changeID, OldHead: oldHead}, TargetRef: branchRef(branch), ExpectedOldSHA: oldHead},
 		func(ctx context.Context, mode ports.WriteMode) (WriteResult, error) {
 			var err error
 			head, err = f.forge.UpdateBranchFromBase(ctx, mode, changeID)
 			return WriteResult{ObjectID: changeID, NewSHA: head}, err
 		})
-	return head, err
+	return head, intentID, err
 }
 
 // PostReview posts r (post-review).
@@ -339,7 +348,7 @@ func (ip *intentPusher) Push(ctx context.Context, mode ports.WriteMode, r publis
 		ExpectedOldSHA: r.OldSHA,
 		HeadSHA:        r.NewSHA,
 	}
-	_, err := ip.in.Do(ctx, w, func(ctx context.Context, mode ports.WriteMode) (WriteResult, error) {
+	_, _, err := ip.in.Do(ctx, w, func(ctx context.Context, mode ports.WriteMode) (WriteResult, error) {
 		return WriteResult{NewSHA: r.NewSHA}, ip.p.Push(ctx, mode, r)
 	})
 	return err

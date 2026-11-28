@@ -671,3 +671,10 @@ Source: planner result of #157 (https://github.com/syllik/deep-dark-factory/issu
 - 2026-11-28 AGENT-DEFAULT: Is the one automatic CI rerun per head in scope? → No. RerunChecks has no intent operation; a failed check goes straight to a CI-fix batch. Task: #161.
 - 2026-11-28 AGENT-DEFAULT: What happens when the stored change is not found on the forge? → In ci the task stays, as in review. In fixing it is needs-owner, because a batch cannot run without the forge head. Task: #161.
 - 2026-11-28 AGENT-DEFAULT: What does a correction batch after a local gate failure of the first revision carry, with no change stored yet? → No revision and no head on its run; its brief names the integration tip it was built on, and its publish records revision 1. After a later revision's gate failure the correction publishes revision + 1. Task: #161.
+
+## 2026-11-28 M2 Task 12b-3: sync with base in the daemon (Issue #162, part 3 of #157)
+
+Source: planner result of #157 (https://github.com/syllik/deep-dark-factory/issues/157#issuecomment-7237652853), child 3.
+
+- 2026-11-28 AGENT-DEFAULT: How is a conflict sync batch published, given the Publisher builds only single-parent revisions and internal/core is off limits? → The daemon writes a local merge commit M (parents head and base, the conflicted merge-tree tree); the Executor resolves conflicts on M; the Publisher builds the revision on M; a sync pusher leases the push on the real head; the change is squash-merged so M never reaches the integration branch. Task: #162 (#157).
+- 2026-11-28 AGENT-DEFAULT: Does a clean daemon base merge force a full re-review? → No. After CI passes on a head that is a recorded base merge, the task goes to merge and gate rule 4 decides; every other head goes ci, then review. Task: #162 (#157).

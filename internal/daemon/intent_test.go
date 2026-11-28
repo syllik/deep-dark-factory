@@ -172,13 +172,15 @@ func TestIntents_Do_EveryOperation(t *testing.T) {
 			s := openIntentStore(t)
 			in := newTestIntents(t, s, ports.WriteModeLive)
 			calls := 0
-			res, err := in.Do(context.Background(), Write{Key: key, Op: op, Args: map[string]string{"op": string(op)}},
+			var pendingID string
+			res, id, err := in.Do(context.Background(), Write{Key: key, Op: op, Args: map[string]string{"op": string(op)}},
 				func(ctx context.Context, mode ports.WriteMode) (WriteResult, error) {
 					calls++
 					if mode != ports.WriteModeLive {
 						t.Errorf("mode = %q, want live", mode)
 					}
 					p := pendingOne(t, s)
+					pendingID = p.ID
 					if p.Operation != op || p.Marker != "ddf:task-key="+string(key) || p.DryRun || p.Key != key {
 						t.Errorf("pending intent = %+v", p)
 					}
@@ -193,6 +195,9 @@ func TestIntents_Do_EveryOperation(t *testing.T) {
 			if res != (WriteResult{ObjectID: "obj-1", NewSHA: "sha"}) {
 				t.Fatalf("result = %+v", res)
 			}
+			if id == "" || id != pendingID {
+				t.Fatalf("intent id = %q, want the created intent %q", id, pendingID)
+			}
 			pendingNone(t, s)
 		})
 	}
@@ -201,7 +206,7 @@ func TestIntents_Do_EveryOperation(t *testing.T) {
 func TestIntents_Do_SucceededOutcome(t *testing.T) {
 	rec := &recordingStore{next: openIntentStore(t)}
 	in := newTestIntents(t, rec, ports.WriteModeLive)
-	_, err := in.Do(context.Background(), Write{Key: intentTestKey(t), Op: model.IntentOperationMerge, HeadSHA: "h"},
+	_, _, err := in.Do(context.Background(), Write{Key: intentTestKey(t), Op: model.IntentOperationMerge, HeadSHA: "h"},
 		func(context.Context, ports.WriteMode) (WriteResult, error) {
 			return WriteResult{ObjectID: "c-1", NewSHA: "m"}, nil
 		})
@@ -230,7 +235,7 @@ func TestIntents_Do_InvalidWriteNothingRecorded(t *testing.T) {
 			rec := &recordingStore{next: openIntentStore(t)}
 			in := newTestIntents(t, rec, ports.WriteModeLive)
 			called := false
-			_, err := in.Do(context.Background(), tc.w, func(context.Context, ports.WriteMode) (WriteResult, error) {
+			_, _, err := in.Do(context.Background(), tc.w, func(context.Context, ports.WriteMode) (WriteResult, error) {
 				called = true
 				return WriteResult{}, nil
 			})
@@ -246,7 +251,7 @@ func TestIntents_Do_CreateIntentFailsNoCall(t *testing.T) {
 	rec := &recordingStore{next: openIntentStore(t), createErr: errCreate}
 	in := newTestIntents(t, rec, ports.WriteModeLive)
 	called := false
-	_, err := in.Do(context.Background(), Write{Key: intentTestKey(t), Op: model.IntentOperationMerge},
+	_, _, err := in.Do(context.Background(), Write{Key: intentTestKey(t), Op: model.IntentOperationMerge},
 		func(context.Context, ports.WriteMode) (WriteResult, error) {
 			called = true
 			return WriteResult{}, nil
@@ -263,7 +268,7 @@ func TestIntents_Do_HeadMovedResolvesFailed(t *testing.T) {
 	s := openIntentStore(t)
 	rec := &recordingStore{next: s}
 	in := newTestIntents(t, rec, ports.WriteModeLive)
-	_, err := in.Do(context.Background(), Write{Key: intentTestKey(t), Op: model.IntentOperationMerge},
+	_, _, err := in.Do(context.Background(), Write{Key: intentTestKey(t), Op: model.IntentOperationMerge},
 		func(context.Context, ports.WriteMode) (WriteResult, error) {
 			return WriteResult{}, fmt.Errorf("merge c-1: %w", ports.ErrHeadMoved)
 		})
@@ -281,7 +286,7 @@ func TestIntents_Do_CallAndResolveErrorsJoined(t *testing.T) {
 	errCall, errResolve := errors.New("forge down"), errors.New("store locked")
 	rec := &recordingStore{next: openIntentStore(t), resolveErr: errResolve}
 	in := newTestIntents(t, rec, ports.WriteModeLive)
-	_, err := in.Do(context.Background(), Write{Key: intentTestKey(t), Op: model.IntentOperationRevert},
+	_, _, err := in.Do(context.Background(), Write{Key: intentTestKey(t), Op: model.IntentOperationRevert},
 		func(context.Context, ports.WriteMode) (WriteResult, error) { return WriteResult{}, errCall })
 	if !errors.Is(err, errCall) || !errors.Is(err, errResolve) {
 		t.Fatalf("err = %v, want both errors", err)
@@ -294,7 +299,7 @@ func TestIntents_Do_ResolveErrorAfterSuccessStaysPending(t *testing.T) {
 	rec := &recordingStore{next: s, resolveErr: errResolve}
 	in := newTestIntents(t, rec, ports.WriteModeLive)
 	calls := 0
-	_, err := in.Do(context.Background(), Write{Key: intentTestKey(t), Op: model.IntentOperationOpenChange},
+	_, _, err := in.Do(context.Background(), Write{Key: intentTestKey(t), Op: model.IntentOperationOpenChange},
 		func(context.Context, ports.WriteMode) (WriteResult, error) {
 			calls++
 			return WriteResult{ObjectID: "c-1"}, nil
@@ -314,7 +319,7 @@ func TestIntents_Do_DryRun(t *testing.T) {
 	s := openIntentStore(t)
 	rec := &recordingStore{next: s}
 	in := newTestIntents(t, rec, ports.WriteModeDryRun)
-	_, err := in.Do(context.Background(), Write{Key: intentTestKey(t), Op: model.IntentOperationPush},
+	_, _, err := in.Do(context.Background(), Write{Key: intentTestKey(t), Op: model.IntentOperationPush},
 		func(_ context.Context, mode ports.WriteMode) (WriteResult, error) {
 			if mode != ports.WriteModeDryRun {
 				t.Errorf("mode = %q, want dry-run", mode)
@@ -339,7 +344,7 @@ func TestIntents_Do_CanceledResolvesFailed(t *testing.T) {
 	rec := &recordingStore{next: s}
 	in := newTestIntents(t, rec, ports.WriteModeLive)
 	ctx, cancel := context.WithCancel(context.Background())
-	_, err := in.Do(ctx, Write{Key: intentTestKey(t), Op: model.IntentOperationPush},
+	_, _, err := in.Do(ctx, Write{Key: intentTestKey(t), Op: model.IntentOperationPush},
 		func(ctx context.Context, _ ports.WriteMode) (WriteResult, error) {
 			cancel()
 			return WriteResult{}, ctx.Err()
@@ -506,7 +511,7 @@ func TestForgeWrites_EachMethodOneCallInIntent(t *testing.T) {
 			return w.UpdateChangeBody(ctx, key, "c-1", "body")
 		}},
 		{"update branch", "UpdateBranchFromBase", model.IntentOperationUpdateBranch, func(ctx context.Context, w *ForgeWrites) error {
-			_, err := w.UpdateBranchFromBase(ctx, key, "c-1", "old")
+			_, _, err := w.UpdateBranchFromBase(ctx, key, "c-1", "ddf/x", "old")
 			return err
 		}},
 		{"post review", "PostReview", model.IntentOperationPostReview, func(ctx context.Context, w *ForgeWrites) error {
@@ -564,9 +569,9 @@ func TestForgeWrites_Evidence(t *testing.T) {
 			return err
 		}, model.Intent{TargetRef: "refs/heads/ddf/x", HeadSHA: "h"}, store.IntentOutcome{ObjectID: "c-1"}},
 		{"update branch", func(ctx context.Context, w *ForgeWrites) error {
-			_, err := w.UpdateBranchFromBase(ctx, key, "c-1", "old")
+			_, _, err := w.UpdateBranchFromBase(ctx, key, "c-1", "ddf/x", "old")
 			return err
-		}, model.Intent{ExpectedOldSHA: "old"}, store.IntentOutcome{ObjectID: "c-1", NewSHA: "new-head"}},
+		}, model.Intent{TargetRef: "refs/heads/ddf/x", ExpectedOldSHA: "old"}, store.IntentOutcome{ObjectID: "c-1", NewSHA: "new-head"}},
 		{"merge", func(ctx context.Context, w *ForgeWrites) error {
 			_, err := w.Merge(ctx, key, "c-1", "h")
 			return err

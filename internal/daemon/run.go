@@ -36,7 +36,9 @@ func (c credentialSource) Credential(ctx context.Context) (ports.Secret, error) 
 
 // runSpec is what one agent run works on. Planner and executor runs leave
 // Revision nil and HeadSHA empty; Deep routes a reviewer to the deep tier
-// when its role has no preferred entry.
+// when its role has no preferred entry. KeepOpen leaves the succeeded final
+// attempt running in the store: the caller finishes it (a sync batch decides
+// between succeeded and discarded only after its workflow check).
 type runSpec struct {
 	Role      model.Role
 	Purpose   model.RunPurpose
@@ -45,6 +47,7 @@ type runSpec struct {
 	Revision  *int
 	HeadSHA   string
 	Deep      bool
+	KeepOpen  bool
 }
 
 // Fixed error texts of failed runs. They never carry adapter error text.
@@ -62,7 +65,8 @@ const (
 // on ctx, and lifecycle.CheckRunTimeout runs after Agent.Run returns. A
 // non-nil owner is the outcome to apply to t instead of using res
 // (needs-owner); err means the run could not be decided. On success run is
-// the finished, succeeded run of res; with an owner outcome it is the last
+// the finished, succeeded run of res (with rs.KeepOpen: the run as it would
+// finish, still running in the store); with an owner outcome it is the last
 // finished run, or the zero run when the bounds refused the start.
 func (e *Engine) runAgent(ctx context.Context, t model.Task, status lifecycle.Status, rs runSpec) (res ports.AgentRunResult, run model.Run, owner *lifecycle.Outcome, err error) {
 	limit, kind, err := e.roleLimit(rs.Role)
@@ -106,8 +110,11 @@ func (e *Engine) runAgent(ctx context.Context, t model.Task, status lifecycle.St
 			return ports.AgentRunResult{}, model.Run{}, nil, err
 		}
 		run = finishedRun(next, res, d, e.deps.Clock.Now())
-		if err := e.deps.Store.FinishRun(ctx, run); err != nil {
-			return ports.AgentRunResult{}, model.Run{}, nil, fmt.Errorf("run %s %s: %w", rs.Role, next.ID, err)
+		keep := rs.KeepOpen && d.err == nil && !d.retry && d.owner == nil
+		if !keep {
+			if err := e.deps.Store.FinishRun(ctx, run); err != nil {
+				return ports.AgentRunResult{}, model.Run{}, nil, fmt.Errorf("run %s %s: %w", rs.Role, next.ID, err)
+			}
 		}
 		switch {
 		case d.err != nil:

@@ -419,15 +419,17 @@ func (e *Engine) execute(ctx context.Context, it tickTask) error {
 }
 
 // revision is one Executor patch to publish: kind is the batch purpose
-// (initial, correction or ci-fix) and change the stored change it revises,
-// nil for the first revision. base is the commit the patch was exported
-// against: the integration tip for the first revision, the change head
-// later.
+// (initial, correction, ci-fix or sync) and change the stored change it
+// revises, nil for the first revision. base is the commit the patch was
+// exported against: the integration tip for the first revision, the change
+// head later, and for a sync batch the daemon's local merge commit M of the
+// integration tip syncTip into the change head.
 type revision struct {
 	runID   string
 	kind    model.RunPurpose
 	change  *model.Change
 	base    string
+	syncTip string
 	patch   []byte
 	summary string
 	wontFix []wontFix
@@ -464,18 +466,33 @@ func (e *Engine) publish(ctx context.Context, t model.Task, rv revision) (model.
 	}
 	branch := changeBranchPrefix + key[:12]
 	branchHead, changedFrom, tip := "", rv.base, rv.base
+	sync := rv.kind == model.RunPurposeSync
+	pusher := e.intents.Pusher(t.Key, e.deps.Pusher)
 	if c := rv.change; c != nil {
-		if rv.base != c.HeadSHA {
-			return t, nil, fmt.Errorf("publish: base %s is not the change head %s", rv.base, c.HeadSHA)
-		}
 		var err error
 		if tip, err = e.integrationTip(ctx); err != nil {
 			return t, nil, err
 		}
-		if changedFrom, err = e.mergeBase(ctx, tip, c.HeadSHA); err != nil {
-			return t, nil, fmt.Errorf("publish: %w", err)
+		switch {
+		case sync:
+			// The revision builds on M; the push is leased on the real
+			// head, which M's first parent must be.
+			if rv.syncTip == "" || rv.base == c.HeadSHA {
+				return t, nil, fmt.Errorf("publish: sync revision on %s without its merge commit", c.HeadSHA)
+			}
+			changedFrom, branchHead = rv.syncTip, rv.base
+			pusher = &syncPusher{inner: pusher, git: e.deps.Git, clone: e.settings.CloneDir, merge: rv.base, head: c.HeadSHA}
+		case rv.base != c.HeadSHA:
+			return t, nil, fmt.Errorf("publish: base %s is not the change head %s", rv.base, c.HeadSHA)
+		default:
+			if changedFrom, err = e.mergeBase(ctx, tip, c.HeadSHA); err != nil {
+				return t, nil, fmt.Errorf("publish: %w", err)
+			}
+			branchHead = c.HeadSHA
 		}
-		branch, branchHead = c.Branch, c.HeadSHA
+		branch = c.Branch
+	} else if sync {
+		return t, nil, errors.New("publish: sync revision without a change")
 	}
 	out, err := e.deps.Publisher.Prepare(ctx, publisher.Input{
 		Key: t.Key, RunID: rv.runID, TaskRef: t.SourceID, Title: t.Title,
@@ -500,7 +517,7 @@ func (e *Engine) publish(ctx context.Context, t model.Task, rv revision) (model.
 		}
 		t.Risk = risk
 		cw := e.intents.ChangeWriter(t.Key, e.intents.Forge(forge), rv.change != nil)
-		info, err := publisher.Publish(ctx, s.Mode, e.intents.Pusher(t.Key, e.deps.Pusher), cw, r)
+		info, err := publisher.Publish(ctx, s.Mode, pusher, cw, r)
 		if err != nil {
 			return t, nil, err
 		}
@@ -524,6 +541,11 @@ func (e *Engine) publish(ctx context.Context, t model.Task, rv revision) (model.
 	case publisher.Failed:
 		o = lifecycle.Outcome{State: t.State, Flag: model.TaskFlagFailed, Reason: string(r.Reason)}
 	case publisher.GateFailed:
+		if sync {
+			// A sync revision has no correction loop.
+			o = *ownerOutcome(status, fmt.Sprintf("local gate failed on a sync revision at verify command %d", r.Index))
+			break
+		}
 		e.deps.Logger.Info("local gate failed; correction batch next", "key", key, "index", r.Index,
 			"exitCode", r.Outcome.ExitCode, "timedOut", r.Outcome.TimedOut)
 		next, err := e.apply(ctx, t, lifecycle.Outcome{State: model.TaskStateFixing,
@@ -540,15 +562,14 @@ func (e *Engine) publish(ctx context.Context, t model.Task, rv revision) (model.
 }
 
 // updateChange stores head as the new head of change c: revision + 1 for a
-// correction batch and unchanged for a CI-fix, the patch-id of head against
-// tip and its CI wait starting now.
+// correction or sync batch and unchanged for a CI-fix, the patch-id of head
+// against tip and its CI wait starting now.
 func (e *Engine) updateChange(ctx context.Context, c model.Change, kind model.RunPurpose, tip, head string) error {
 	switch kind {
-	case model.RunPurposeCorrection:
+	case model.RunPurposeCorrection, model.RunPurposeSync:
 		c.Revision++
 	case model.RunPurposeCIFix:
-	case model.RunPurposePlanning, model.RunPurposeInitial, model.RunPurposeSync, model.RunPurposeReview:
-		// A sync batch revision is part 3 (#162).
+	case model.RunPurposePlanning, model.RunPurposeInitial, model.RunPurposeReview:
 		return fmt.Errorf("update change: revision kind %q on an existing change", kind)
 	default:
 		return fmt.Errorf("update change: unknown revision kind %q", kind)
@@ -585,7 +606,9 @@ func (e *Engine) recordChange(ctx context.Context, t model.Task, id, branch, bas
 }
 
 // checkCI routes a task in ci by the checks of its stored change head:
-// passing checks move it to review, a failed check moves it to fixing (the
+// passing checks move it to review, or to merge when the head is a base
+// merge the daemon recorded (the merge gate's rule 4 decides whether the
+// earlier approvals still hold), a failed check moves it to fixing (the
 // CI-fix batch runs on the next tick), otherwise it stays until the CI wait
 // bound. Without a stored change (dry-run) it stays. There is no automatic
 // check rerun: RerunChecks has no intent operation.
@@ -626,6 +649,14 @@ func (e *Engine) checkCI(ctx context.Context, t model.Task) error {
 	var o lifecycle.Outcome
 	switch {
 	case checksPass(required, head, checks):
+		bms, err := e.deps.Store.ListBaseMerges(ctx, t.Key, change.ID)
+		if err != nil {
+			return err
+		}
+		if slices.ContainsFunc(bms, func(bm store.BaseMerge) bool { return bm.MergeSHA == head }) {
+			o = lifecycle.Outcome{State: model.TaskStateMerge, Reason: "checks passed on a daemon base merge"}
+			break
+		}
 		if o, err = lifecycle.Advance(status); err != nil {
 			return err
 		}

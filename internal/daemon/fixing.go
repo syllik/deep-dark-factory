@@ -17,12 +17,14 @@ import (
 
 // batch is one Executor batch: its purpose, the stored change it revises
 // (nil before the first revision), the commit its run copy is made of and
-// its brief.
+// its brief. keepOpen leaves the succeeded run running for the caller
+// (runSpec.KeepOpen).
 type batch struct {
-	purpose model.RunPurpose
-	change  *model.Change
-	base    string
-	brief   []byte
+	purpose  model.RunPurpose
+	change   *model.Change
+	base     string
+	brief    []byte
+	keepOpen bool
 }
 
 // batchFinding is one blocking finding in a correction brief.
@@ -138,8 +140,9 @@ func (e *Engine) fix(ctx context.Context, it tickTask) error {
 		return e.runBatch(ctx, it, t, batch{purpose: model.RunPurposeCorrection, change: change, base: head, brief: br})
 	}
 
-	// Part 3 (#162): the sync batch for a conflict with the base goes here,
-	// before the owner fallback.
+	if done, err := e.syncBatch(ctx, it, t, stored); done || err != nil {
+		return err
+	}
 	return owner("fixing with nothing to fix")
 }
 
@@ -194,7 +197,7 @@ func latestReview(reviews []model.Review, role model.Role, head func(string) boo
 // (lifecycle.CheckStart: correction batches per change, runs per task).
 func (e *Engine) runBatch(ctx context.Context, it tickTask, t model.Task, b batch) error {
 	for {
-		runID, res, run, owner, err := e.runExecutor(ctx, t, b)
+		runID, res, run, _, owner, err := e.runExecutor(ctx, t, b)
 		if err != nil {
 			return err
 		}
@@ -234,26 +237,27 @@ func (e *Engine) runBatch(ctx context.Context, it tickTask, t model.Task, b batc
 
 // runExecutor runs the Executor for batch b in a run copy of b.base, which
 // is removed when the run ends. runID is the run copy's id, which the
-// Publisher uses as the revision's run id.
-func (e *Engine) runExecutor(ctx context.Context, t model.Task, b batch) (runID string, res ports.AgentRunResult, run *runInfo, owner *lifecycle.Outcome, err error) {
+// Publisher uses as the revision's run id; stored is the stored run of the
+// result (still running with b.keepOpen).
+func (e *Engine) runExecutor(ctx context.Context, t model.Task, b batch) (runID string, res ports.AgentRunResult, run *runInfo, stored model.Run, owner *lifecycle.Outcome, err error) {
 	runID = e.deps.IDs.NewID()
 	dir := filepath.Join(e.settings.ScratchDir, "run-"+runID)
 	if err := e.deps.Git.NewRunCopy(ctx, e.settings.CloneDir, b.base, dir); err != nil {
-		return "", ports.AgentRunResult{}, nil, nil, err
+		return "", ports.AgentRunResult{}, nil, model.Run{}, nil, err
 	}
 	defer func() {
 		if rmErr := os.RemoveAll(dir); rmErr != nil {
 			err = errors.Join(err, fmt.Errorf("remove run copy: %w", rmErr))
 		}
 	}()
-	rs := runSpec{Role: model.RoleExecutor, Purpose: b.purpose, Brief: b.brief, Workspace: os.DirFS(dir)}
+	rs := runSpec{Role: model.RoleExecutor, Purpose: b.purpose, Brief: b.brief, Workspace: os.DirFS(dir), KeepOpen: b.keepOpen}
 	if b.change != nil {
 		rev := b.change.Revision
 		rs.Revision, rs.HeadSHA = &rev, b.change.HeadSHA
 	}
-	res, _, owner, err = e.runAgent(ctx, t, statusOf(t), rs)
+	res, stored, owner, err = e.runAgent(ctx, t, statusOf(t), rs)
 	if err != nil {
-		return "", ports.AgentRunResult{}, nil, nil, err
+		return "", ports.AgentRunResult{}, nil, model.Run{}, nil, err
 	}
-	return runID, res, &runInfo{role: model.RoleExecutor, usage: res.Usage}, owner, nil
+	return runID, res, &runInfo{role: model.RoleExecutor, usage: res.Usage}, stored, owner, nil
 }

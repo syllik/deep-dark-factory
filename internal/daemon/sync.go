@@ -1,0 +1,346 @@
+package daemon
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/syllik/deep-dark-factory/internal/adapters/forge/local"
+	"github.com/syllik/deep-dark-factory/internal/core/lifecycle"
+	"github.com/syllik/deep-dark-factory/internal/core/model"
+	"github.com/syllik/deep-dark-factory/internal/core/ports"
+	"github.com/syllik/deep-dark-factory/internal/core/store"
+	"github.com/syllik/deep-dark-factory/internal/core/workspace/git"
+)
+
+// reasonHeadMoved is the needs-owner reason of a change head that moved
+// outside DDF.
+const reasonHeadMoved = "change head moved outside DDF"
+
+// isAncestor reports whether a is an ancestor of b (or equal to it) in the
+// clean clone.
+func (e *Engine) isAncestor(ctx context.Context, a, b string) (bool, error) {
+	_, err := e.deps.Git.Run(ctx, e.settings.CloneDir, nil, "merge-base", "--is-ancestor", a, b)
+	if err == nil {
+		return true, nil
+	}
+	var ce *git.CommandError
+	if errors.As(err, &ce) && ce.ExitCode == 1 {
+		return false, nil
+	}
+	return false, fmt.Errorf("is %s an ancestor of %s: %w", a, b, err)
+}
+
+// mergeTree merges base into head in the clean clone without touching a
+// ref and returns the merged tree, conflict markers included, and the
+// sorted conflicting paths (none for a clean merge). The --stdin form exits
+// 0 for a conflicted merge too, so its output is always readable.
+func (e *Engine) mergeTree(ctx context.Context, head, base string) (tree string, conflicts []string, err error) {
+	out, err := e.deps.Git.Run(ctx, e.settings.CloneDir, []byte(head+" "+base+"\n"),
+		"merge-tree", "--write-tree", "--no-messages", "--name-only", "-z", "--stdin")
+	if err != nil {
+		return "", nil, fmt.Errorf("merge tree of %s into %s: %w", base, head, err)
+	}
+	fields := slices.DeleteFunc(strings.Split(string(out), "\x00"), func(s string) bool { return s == "" })
+	if len(fields) < 2 || !isPushSHA(fields[1]) {
+		return "", nil, fmt.Errorf("merge tree of %s into %s: unexpected output %q", base, head, out)
+	}
+	switch status, paths := fields[0], fields[2:]; {
+	case status == "1" && len(paths) == 0:
+		return fields[1], nil, nil
+	case status == "0" && len(paths) > 0:
+		return fields[1], slices.Compact(slices.Sorted(slices.Values(paths))), nil
+	}
+	return "", nil, fmt.Errorf("merge tree of %s into %s: unexpected output %q", base, head, out)
+}
+
+// routeSync applies lifecycle.RouteSync of r to t over its stored runs and
+// returns the outcome.
+func (e *Engine) routeSync(ctx context.Context, t model.Task, r lifecycle.SyncResult) (lifecycle.Outcome, error) {
+	runs, err := e.deps.Store.ListRuns(ctx, t.Key)
+	if err != nil {
+		return lifecycle.Outcome{}, err
+	}
+	o, err := lifecycle.RouteSync(statusOf(t), r, runs, e.settings.Limits)
+	if err != nil {
+		return lifecycle.Outcome{}, fmt.Errorf("route sync %s: %w", r, err)
+	}
+	return o, nil
+}
+
+// applySync routes sync result r for t in merge and applies the outcome:
+// up-to-date stays, merged goes to ci, conflict goes to fixing (or
+// needs-owner at the sync bound) and a workflow result is needs-owner.
+func (e *Engine) applySync(ctx context.Context, t model.Task, r lifecycle.SyncResult) error {
+	o, err := e.routeSync(ctx, t, r)
+	if err != nil {
+		return err
+	}
+	switch o.Action {
+	case lifecycle.ActionNone, lifecycle.ActionSyncBatch:
+		// The sync batch runs in fixing on a later tick.
+	case lifecycle.ActionDiscardSyncRun, lifecycle.ActionMerge, lifecycle.ActionBackoff, lifecycle.ActionSync,
+		lifecycle.ActionNotify, lifecycle.ActionCreateChildren, lifecycle.ActionRerunReviewer, lifecycle.ActionAddReviewer,
+		lifecycle.ActionLeave, lifecycle.ActionRetry, lifecycle.ActionRerunCI, lifecycle.ActionOpenRevert, lifecycle.ActionPause:
+		return fmt.Errorf("route sync %s: unexpected action %q", r, o.Action)
+	default:
+		return fmt.Errorf("route sync %s: unknown action %q", r, o.Action)
+	}
+	e.deps.Logger.Info("sync with base", "key", string(t.Key), "result", string(r), "next", string(o.State), "reason", o.Reason)
+	_, err = e.apply(ctx, t, o, nil)
+	return err
+}
+
+// syncWithBase syncs the stored change of t, a task in merge whose gate
+// asked for a sync, with the integration tip (lifecycle.md#sync-with-base).
+// In the clean clone, in order: a head that contains the tip is up to date;
+// a tip that changed a workflow path since the merge base is needs-owner
+// with no forge call; a conflicting merge goes to fixing for a sync batch; a
+// clean merge runs the update-branch intent and records the forge's merge
+// commit as a base merge before the task goes to ci.
+func (e *Engine) syncWithBase(ctx context.Context, t model.Task, change model.Change) error {
+	log := e.deps.Logger.With("key", string(t.Key))
+	clone := e.settings.CloneDir
+	if err := e.deps.Git.Fetch(ctx, clone); err != nil {
+		return err
+	}
+	tip, err := e.integrationTip(ctx)
+	if err != nil {
+		return err
+	}
+	head := change.HeadSHA
+	switch contains, err := e.isAncestor(ctx, tip, head); {
+	case err != nil:
+		return err
+	case contains:
+		return e.applySync(ctx, t, lifecycle.SyncResultUpToDate)
+	}
+	changed, err := e.deps.Git.WorkflowFilesChanged(ctx, clone, tip, head, e.settings.WorkflowPaths)
+	if err != nil {
+		return err
+	}
+	if len(changed) > 0 {
+		log.Warn("base changed workflow files", "paths", changed)
+		return e.applySync(ctx, t, lifecycle.SyncResultWorkflowChanged)
+	}
+	if _, conflicts, err := e.mergeTree(ctx, head, tip); err != nil {
+		return err
+	} else if len(conflicts) > 0 {
+		log.Info("merging the base conflicts", "paths", conflicts)
+		return e.applySync(ctx, t, lifecycle.SyncResultConflict)
+	}
+
+	newHead, intentID, err := e.intents.Forge(e.deps.Forge).UpdateBranchFromBase(ctx, t.Key, change.ID, change.Branch, head)
+	var conflict *local.SyncConflictError
+	switch {
+	case errors.Is(err, local.ErrWorkflowChanged):
+		return e.applySync(ctx, t, lifecycle.SyncResultForgeRefusedWorkflows)
+	case errors.As(err, &conflict):
+		log.Info("forge reports a conflict with the base", "paths", conflict.Paths)
+		return e.applySync(ctx, t, lifecycle.SyncResultConflict)
+	case errors.Is(err, ports.ErrHeadMoved):
+		_, err := e.apply(ctx, t, *ownerOutcome(statusOf(t), reasonHeadMoved), nil)
+		return err
+	case err != nil:
+		return err
+	}
+	if newHead == "" {
+		log.Info("dry-run update-branch; task stays in merge", "head", head)
+		return nil
+	}
+	if newHead == head {
+		return e.applySync(ctx, t, lifecycle.SyncResultUpToDate)
+	}
+	return e.recordBaseMerge(ctx, t, change, newHead, intentID)
+}
+
+// recordBaseMerge records the new head n of change, made by the
+// update-branch intent intentID, as a daemon base merge and moves t to ci.
+// n must be a two-parent commit whose first parent is the old head and whose
+// second parent is contained in the integration tip; anything else is
+// needs-owner with no record.
+func (e *Engine) recordBaseMerge(ctx context.Context, t model.Task, change model.Change, n, intentID string) error {
+	clone := e.settings.CloneDir
+	if err := e.deps.Git.Fetch(ctx, clone); err != nil {
+		return err
+	}
+	tip, err := e.integrationTip(ctx)
+	if err != nil {
+		return err
+	}
+	out, err := e.deps.Git.Run(ctx, clone, nil, "rev-list", "--parents", "-n", "1", n)
+	if err != nil {
+		return fmt.Errorf("parents of base merge %s: %w", n, err)
+	}
+	fields := strings.Fields(string(out))
+	notMerge := func() error {
+		_, err := e.apply(ctx, t, *ownerOutcome(statusOf(t),
+			fmt.Sprintf("update-branch head %s is not a merge of the base into %s", n, change.HeadSHA)), nil)
+		return err
+	}
+	if len(fields) != 3 || fields[0] != n || fields[1] != change.HeadSHA {
+		return notMerge()
+	}
+	b := fields[2]
+	if ok, err := e.isAncestor(ctx, b, tip); err != nil {
+		return err
+	} else if !ok {
+		return notMerge()
+	}
+	now := e.deps.Clock.Now()
+	if err := e.deps.Store.CreateBaseMerge(ctx, store.BaseMerge{Key: t.Key, ChangeID: change.ID, MergeSHA: n, BaseSHA: b,
+		ParentHeadSHA: change.HeadSHA, IntentID: intentID, CreatedAt: now}); err != nil {
+		return fmt.Errorf("record base merge: %w", err)
+	}
+	pid, err := e.deps.Git.PatchID(ctx, clone, tip, n)
+	if err != nil {
+		return fmt.Errorf("record base merge: %w", err)
+	}
+	e.deps.Logger.Info("change synced with the base", "key", string(t.Key), "oldHead", change.HeadSHA, "head", n, "baseSha", b)
+	change.HeadSHA, change.PatchID, change.CISince, change.UpdatedAt = n, pid, &now, now
+	if err := e.deps.Store.UpdateChange(ctx, change); err != nil {
+		return fmt.Errorf("record base merge: %w", err)
+	}
+	return e.applySync(ctx, t, lifecycle.SyncResultMerged)
+}
+
+// syncBrief is the brief of a sync batch: the task brief plus the purpose,
+// the change head, the integration tip merged into it and the conflicting
+// paths, whose conflict markers are in the run copy.
+func syncBrief(it tickTask, head, base string, conflicts []string) ([]byte, error) {
+	b, err := json.Marshal(struct {
+		Title      string           `json:"title"`
+		Body       string           `json:"body"`
+		Spec       string           `json:"spec"`
+		Acceptance []string         `json:"acceptance"`
+		Purpose    model.RunPurpose `json:"purpose"`
+		Head       string           `json:"head"`
+		Base       string           `json:"base"`
+		Conflicts  []string         `json:"conflicts"`
+	}{it.task.Title, it.cand.Body, it.task.Spec, it.task.Acceptance, model.RunPurposeSync, head, base, conflicts})
+	if err != nil {
+		return nil, fmt.Errorf("encode sync brief: %w", err)
+	}
+	return b, nil
+}
+
+// syncBatch runs the conflict sync batch of t in fixing when the stored
+// change (open, at the forge head, checked by fix) does not contain the
+// integration tip and merging the tip conflicts; done is false when the
+// rule does not apply. The Publisher builds only single-parent revisions,
+// so the daemon first writes a local merge commit M of the conflicted
+// merge tree with parents [head, tip]; the Executor resolves the conflicts
+// in a run copy of M and the revision is published on M through a sync
+// pusher leased on the real head. M is never pushed on its own.
+func (e *Engine) syncBatch(ctx context.Context, it tickTask, t model.Task, stored model.Change) (done bool, err error) {
+	clone := e.settings.CloneDir
+	head := stored.HeadSHA
+	tip, err := e.integrationTip(ctx)
+	if err != nil {
+		return false, err
+	}
+	if contains, err := e.isAncestor(ctx, tip, head); err != nil || contains {
+		return false, err
+	}
+	tree, conflicts, err := e.mergeTree(ctx, head, tip)
+	if err != nil || len(conflicts) == 0 {
+		return false, err
+	}
+	m, err := e.deps.Git.CommitTree(ctx, clone, git.CommitInput{Tree: tree, Parents: []string{head, tip},
+		Identity: e.settings.Identity, When: e.deps.Clock.Now(),
+		Message: "Merge branch '" + e.settings.Project.IntegrationBranch + "' into " + stored.Branch})
+	if err != nil {
+		return true, fmt.Errorf("sync batch: %w", err)
+	}
+	br, err := syncBrief(it, head, tip, conflicts)
+	if err != nil {
+		return true, err
+	}
+	e.deps.Logger.Info("sync batch on a local merge commit", "key", string(t.Key), "head", head, "base", tip,
+		"merge", m, "paths", conflicts)
+	runID, res, run, open, owner, err := e.runExecutor(ctx, t, batch{purpose: model.RunPurposeSync, change: &stored,
+		base: m, brief: br, keepOpen: true})
+	if err != nil {
+		return true, err
+	}
+	if owner != nil {
+		_, err := e.apply(ctx, t, *owner, run)
+		return true, err
+	}
+	// The kept-open run is finished on every path below; an error before
+	// its outcome is decided discards it, so it opens no batch.
+	finished := false
+	finish := func(status model.RunStatus) error {
+		finished = true
+		now := e.deps.Clock.Now()
+		open.Status, open.FinishedAt = status, &now
+		return e.deps.Store.FinishRun(context.WithoutCancel(ctx), open)
+	}
+	defer func() {
+		if !finished {
+			err = errors.Join(err, finish(model.RunStatusDiscarded))
+		}
+	}()
+
+	var r executorResult
+	if err := json.Unmarshal(res.Result, &r); err != nil {
+		return true, fmt.Errorf("decode executor result: %w", err)
+	}
+	o, err := lifecycle.RouteExecutor(statusOf(t), r.Verdict)
+	if err != nil {
+		return true, fmt.Errorf("route executor verdict: %w", err)
+	}
+	if o.Flag != "" {
+		if err := finish(model.RunStatusSucceeded); err != nil {
+			return true, err
+		}
+		_, err := e.apply(ctx, t, o, run)
+		return true, err
+	}
+	if t, err = e.apply(ctx, t, o, run); err != nil {
+		return true, err
+	}
+
+	// The workflow check runs again before the push, on a fresh tip: a base
+	// that changed a workflow path since the move to fixing discards the run.
+	if err := e.deps.Git.Fetch(ctx, clone); err != nil {
+		return true, err
+	}
+	fresh, err := e.integrationTip(ctx)
+	if err != nil {
+		return true, err
+	}
+	changed, err := e.deps.Git.WorkflowFilesChanged(ctx, clone, fresh, head, e.settings.WorkflowPaths)
+	if err != nil {
+		return true, err
+	}
+	if len(changed) > 0 {
+		so, err := e.routeSync(ctx, t, lifecycle.SyncResultWorkflowChanged)
+		if err != nil {
+			return true, err
+		}
+		if so.Action != lifecycle.ActionDiscardSyncRun {
+			return true, fmt.Errorf("route sync %s in publishing: unexpected action %q", lifecycle.SyncResultWorkflowChanged, so.Action)
+		}
+		e.deps.Logger.Warn("base changed workflow files during the sync batch; run discarded", "key", string(t.Key), "paths", changed)
+		if err := finish(model.RunStatusDiscarded); err != nil {
+			return true, err
+		}
+		_, err = e.apply(ctx, t, so, nil)
+		return true, err
+	}
+	if err := finish(model.RunStatusSucceeded); err != nil {
+		return true, err
+	}
+	if _, _, err := e.publish(ctx, t, revision{runID: runID, kind: model.RunPurposeSync, change: &stored, base: m,
+		syncTip: tip, patch: res.Patch, summary: r.Summary, wontFix: r.WontFix}); err != nil {
+		// The patch is never stored, so a task left in publishing cannot
+		// resume (#146). The flag is written even when ctx is canceled.
+		_, applyErr := e.apply(context.WithoutCancel(ctx), t, *ownerOutcome(statusOf(t), "publish failed"), nil)
+		return true, errors.Join(err, applyErr)
+	}
+	return true, nil
+}

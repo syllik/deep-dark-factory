@@ -63,8 +63,8 @@ func (e *Engine) merge(ctx context.Context, it tickTask) error {
 		log.Info("merge backs off", "reason", o.Reason)
 		return nil
 	case lifecycle.ActionSync:
-		_, err := e.apply(ctx, t, *ownerOutcome(status, "sync with base is not implemented yet (Task 12b): "+o.Reason), nil)
-		return err
+		log.Info("merge refused; syncing with the base", "reason", o.Reason)
+		return e.syncWithBase(ctx, t, change)
 	case lifecycle.ActionNotify:
 		// The hold flag is set; the owner notification is a later task.
 		_, err := e.apply(ctx, t, o, nil)
@@ -229,6 +229,18 @@ func (e *Engine) gateInput(ctx context.Context, t model.Task, change model.Chang
 	} else {
 		for _, bm := range bms {
 			in.BaseMerges = append(in.BaseMerges, gate.BaseMerge{MergeSHA: bm.MergeSHA, ParentHeadSHA: bm.ParentHeadSHA, BaseSHA: bm.BaseSHA})
+			// Rule 4 compares the patch-id of an earlier reviewed head with
+			// the head's. A parent head without one only makes its reviews
+			// stale (fail closed), so its error is not a failed read.
+			if _, ok := in.PatchIDs[bm.ParentHeadSHA]; ok || in.PatchIDs == nil {
+				continue
+			}
+			pid, err := g.PatchID(ctx, clone, base, bm.ParentHeadSHA)
+			if err != nil {
+				e.deps.Logger.Warn("base merge parent patch-id unreadable", "key", string(t.Key), "head", bm.ParentHeadSHA, "err", err)
+				continue
+			}
+			in.PatchIDs[bm.ParentHeadSHA] = pid
 		}
 	}
 	return in, nil

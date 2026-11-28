@@ -398,7 +398,7 @@ func newEngEnv(t *testing.T, mode ports.WriteMode, adjust func(*daemon.Settings,
 		Project: project, Profile: policy.Profile{Autonomy: policy.AutonomyPropose, LowMaxLines: policy.DefaultLowMaxLines},
 		Routing: routing, AllowedActors: []string{local.LocalOperator.ID}, Limits: lifecycle.DefaultLimits(),
 		Mode: mode, Identity: engIdentity, CloneDir: cloneDir, ScratchDir: scratch, ChangeTemplate: engTemplate,
-		OperatorMax: policy.AutonomyMergeIntegration,
+		OperatorMax: policy.AutonomyMergeIntegration, WorkflowPaths: []string{".ddf/project.yaml"},
 	}
 	d := daemon.Deps{
 		Store: recStore{Store: st, rec: rec}, Forge: recForge{Forge: f, rec: rec}, Sandbox: sb, Agent: agent,
@@ -782,6 +782,9 @@ func TestNew_RefusesInvalidInputs(t *testing.T) {
 		{"relative clone dir", func(s *daemon.Settings, _ *daemon.Deps) { s.CloneDir = "clone.git" }},
 		{"relative scratch dir", func(s *daemon.Settings, _ *daemon.Deps) { s.ScratchDir = "scratch" }},
 		{"empty integration branch", func(s *daemon.Settings, _ *daemon.Deps) { s.Project.IntegrationBranch = "" }},
+		{"no workflow paths", func(s *daemon.Settings, _ *daemon.Deps) { s.WorkflowPaths = nil }},
+		{"absolute workflow path", func(s *daemon.Settings, _ *daemon.Deps) { s.WorkflowPaths = []string{"/.ddf/project.yaml"} }},
+		{"unclean workflow path", func(s *daemon.Settings, _ *daemon.Deps) { s.WorkflowPaths = []string{"../x"} }},
 		{"zero planner timeout", func(s *daemon.Settings, _ *daemon.Deps) { s.Limits.PlannerTimeout = 0 }},
 		{"zero reviewer timeout", func(s *daemon.Settings, _ *daemon.Deps) { s.Limits.ReviewerTimeout = 0 }},
 		{"invalid operator max autonomy", func(s *daemon.Settings, _ *daemon.Deps) { s.OperatorMax = "everything" }},
