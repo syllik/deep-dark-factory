@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 
 	"github.com/syllik/deep-dark-factory/internal/core/lifecycle"
@@ -24,6 +25,7 @@ const (
 	readChecks       = "checks"
 	readReviews      = "reviews"
 	readBaseMerges   = "base-merges"
+	readPauseSet     = "pause"
 )
 
 // merge evaluates the merge gate for a task in merge and, when the refusal
@@ -77,8 +79,8 @@ func (e *Engine) merge(ctx context.Context, it tickTask) error {
 		return err
 	case lifecycle.ActionCreateChildren, lifecycle.ActionRerunReviewer, lifecycle.ActionAddReviewer, lifecycle.ActionLeave,
 		lifecycle.ActionRetry, lifecycle.ActionSyncBatch, lifecycle.ActionDiscardSyncRun,
-		// Pause, revert and CI reruns are Task 12c (#159); they stay
-		// fail-closed here until then.
+		// These come only from lifecycle.RouteMergeCI (the revert scan),
+		// never from refusal routing; they stay fail-closed here.
 		lifecycle.ActionRerunCI, lifecycle.ActionOpenRevert, lifecycle.ActionPause:
 		return fmt.Errorf("route merge refusals: unexpected action %q", o.Action)
 	default:
@@ -135,8 +137,18 @@ func (e *Engine) closeTask(ctx context.Context, t model.Task, mergeSHA string, w
 // closeDone runs the close-task intent again, with the same comment, for a
 // task in done whose stored change has a merge SHA. Tick steps only tasks
 // that Forge.ListCandidateTasks lists, which is the read that proves the
-// forge task is still open. Any other done task is left alone.
+// forge task is still open. A done task with a stored revert change is the
+// revert scan's: its forge task may have been reopened already. Any other
+// done task is left alone.
 func (e *Engine) closeDone(ctx context.Context, t model.Task) error {
+	changes, err := e.deps.Store.ListChanges(ctx, t.Key)
+	if err != nil {
+		return fmt.Errorf("close done: %w", err)
+	}
+	if slices.ContainsFunc(changes, func(c model.Change) bool { return c.Kind == model.ChangeKindRevert }) {
+		e.deps.Logger.Info("done task has a revert; left to the revert scan", "key", string(t.Key))
+		return nil
+	}
 	change, found, err := e.taskChange(ctx, t.Key)
 	if err != nil {
 		return err
@@ -165,9 +177,6 @@ func (e *Engine) gateInput(ctx context.Context, t model.Task, change model.Chang
 	in := gate.Input{
 		OperatorMax: e.settings.OperatorMax,
 		Profile:     e.settings.Profile,
-		// Pause is Task 12c (#159); until then the merge gate never sees
-		// a paused project.
-		Paused: false,
 		Task: gate.Task{Key: t.Key, Forge: t.Forge, Repository: t.Repository, State: t.State, Flags: t.Flags,
 			HitStop: t.HitStop, Risk: t.Risk},
 		Approved: nil,
@@ -175,6 +184,14 @@ func (e *Engine) gateInput(ctx context.Context, t model.Task, change model.Chang
 	failed := func(name string, err error) {
 		e.deps.Logger.Warn("merge gate read failed", "key", string(t.Key), "read", name, "err", err)
 		in.ReadErrors = append(in.ReadErrors, name)
+	}
+	// The pause is read again at gate time, not taken from the tick's read;
+	// an unreadable pause set counts as paused (fail closed).
+	if pause, err := e.readPause(ctx); err != nil {
+		in.Paused = true
+		failed(readPauseSet, err)
+	} else {
+		in.Paused = lifecycle.Paused(pause)
 	}
 
 	head, open := change.HeadSHA, change.Open

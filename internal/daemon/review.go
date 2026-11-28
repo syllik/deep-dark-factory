@@ -172,8 +172,8 @@ func (e *Engine) review(ctx context.Context, it tickTask) error {
 		return err
 	case lifecycle.ActionBackoff, lifecycle.ActionNotify, lifecycle.ActionSync, lifecycle.ActionCreateChildren,
 		lifecycle.ActionMerge, lifecycle.ActionLeave, lifecycle.ActionRetry, lifecycle.ActionSyncBatch, lifecycle.ActionDiscardSyncRun,
-		// Pause, revert and CI reruns are Task 12c (#159); they stay
-		// fail-closed here until then.
+		// These come only from lifecycle.RouteMergeCI (the revert scan),
+		// never from review routing; they stay fail-closed here.
 		lifecycle.ActionRerunCI, lifecycle.ActionOpenRevert, lifecycle.ActionPause:
 		return fmt.Errorf("route review: unexpected action %q", o.Action)
 	}
