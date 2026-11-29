@@ -336,3 +336,76 @@ func TestTick_MergeMovesToDoneBeforeClose(t *testing.T) {
 		t.Errorf("intent and write calls = %v, want merge before close-task", evs)
 	}
 }
+
+func TestTick_MergeDraftChangeHolds(t *testing.T) {
+	e := newEngEnv(t, ports.WriteModeLive, mergeIntegration)
+	e.addInbox(t)
+	e.scriptToMerge()
+	before := mainTip(t, e)
+	task := e.tickUntil(t, 15, model.TaskStateMerge)
+	c := storedChange(t, e, task.Key)
+	if c.Draft {
+		t.Fatalf("stored change draft, want not draft")
+	}
+	editChangeRecord(t, e, c.ID, "draft", true)
+	if err := e.engine.Tick(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	task, err := e.store.GetTask(t.Context(), task.Key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if task.State != model.TaskStateMerge || !slices.Equal(task.Flags, []model.TaskFlag{model.TaskFlagHold}) || task.HitStop {
+		t.Errorf("task = %s %v hitStop %v, want merge with hold", task.State, task.Flags, task.HitStop)
+	}
+	if n := countCreates(e, model.IntentOperationMerge); n != 0 {
+		t.Errorf("merge intents = %d, want 0", n)
+	}
+	if after := mainTip(t, e); after != before {
+		t.Errorf("bare main = %s, want unchanged %s", after, before)
+	}
+	if c := storedChange(t, e, task.Key); c.Draft {
+		t.Errorf("stored change draft, want the stored row unchanged")
+	}
+}
+
+func TestTick_MergeRefusalAsksOncePerHead(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		files    map[string]string
+		category string
+		paths    []string
+		entries  int
+	}{
+		{"unapproved hard stop", map[string]string{"Dockerfile": "FROM scratch\n"}, "hard-stop-unapproved", []string{"Dockerfile"}, 1},
+		{"forbidden path", map[string]string{".github/workflows/ci.yml": "on: push\n"}, "path-policy", []string{".github/workflows/ci.yml"}, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e, _, _, task := refusalEnv(t)
+			head := pushHead(t, e, task, tc.files)
+			// The flagged task takes no further merge step.
+			tickN(t, e, 3)
+			got := getTask(t, e, task.Key)
+			if got.State != model.TaskStateMerge || !slices.Equal(got.Flags, []model.TaskFlag{model.TaskFlagNeedsOwner}) || !got.HitStop {
+				t.Errorf("task = %s %v hitStop %v, want merge with needs-owner and hit_stop", got.State, got.Flags, got.HitStop)
+			}
+			qs := questionsOf(t, e, task.Key)
+			if len(qs) != 1 {
+				t.Fatalf("questions = %+v, want one", qs)
+			}
+			q := qs[0]
+			if q.HeadSHA != head || q.Category != tc.category || !slices.Equal(q.Paths, tc.paths) || len(q.Entries) != tc.entries ||
+				q.AnsweredAt != nil || !strings.Contains(q.Text, head) || q.AskedAt.IsZero() {
+				t.Errorf("question = %+v, want %s on %s for %v", q, tc.category, head, tc.paths)
+			}
+			if tc.entries == 1 {
+				if en := q.Entries[0]; en.Path != "Dockerfile" || en.Deleted || en.Mode != "100644" || en.BlobID == "" {
+					t.Errorf("entry = %+v, want the Dockerfile blob", en)
+				}
+			}
+			if n := countCreates(e, model.IntentOperationMerge); n != 0 {
+				t.Errorf("merge intents = %d, want 0", n)
+			}
+		})
+	}
+}

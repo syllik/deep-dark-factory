@@ -77,6 +77,9 @@ type NewTask struct {
 type ChangeInfo struct {
 	ID, Branch, HeadSHA, Body string
 	Open                      bool
+	// Draft reports a change marked as draft on the forge; the merge gate
+	// refuses it.
+	Draft bool
 }
 
 // PublishRequest opens or updates the change of a task for a pushed head.

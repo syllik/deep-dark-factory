@@ -11,8 +11,16 @@
 // Every agent run is stored, and the run budget is checked before each
 // attempt. In review the required reviewers run on the change head; each
 // review is signed with the review-signing key from the Secrets port, stored,
-// and projected to the forge. In merge the gate is fed only from the store and
-// git, and a passing gate merges the pinned head and closes the task.
+// and projected to the forge. In merge the gate is fed only from the store,
+// git and forge reads (the change's head, open and draft state), and a passing
+// gate merges the pinned head and closes the task. A hard stop or path policy
+// on a head not asked about yet stores one question for that head together
+// with needs-owner and hit_stop; a later refusal on an asked head only stays.
+// For a task flagged needs-owner with an unanswered question, the tick reads
+// the owner answers instead of any other step: the first answer by an allowed
+// actor after the question answers it and clears needs-owner (hit_stop, hold
+// and failed stay), and the gate takes the entries of every answered question
+// as approved hard-stop entries.
 // Correction, CI-fix and sync batches run within their bounds, and Recover
 // reconciles the pending intents on start.
 //

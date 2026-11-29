@@ -234,9 +234,12 @@ type changeRecord struct {
 	Body       string      `json:"body"`
 	Marker     string      `json:"marker"`
 	State      changeState `json:"state"`
-	MergeSHA   string      `json:"mergeSha,omitempty"`
-	RevertOf   string      `json:"revertOf,omitempty"`
-	CreatedAt  time.Time   `json:"createdAt"`
+	// Draft is set only by the operator editing the record; no forge-local
+	// write sets or clears it, and every write keeps it.
+	Draft     bool      `json:"draft,omitempty"`
+	MergeSHA  string    `json:"mergeSha,omitempty"`
+	RevertOf  string    `json:"revertOf,omitempty"`
+	CreatedAt time.Time `json:"createdAt"`
 }
 
 // attemptRecord is checks/<head sha>/<attempt>.json, one attempt of the

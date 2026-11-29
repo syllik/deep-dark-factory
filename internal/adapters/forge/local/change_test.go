@@ -338,3 +338,81 @@ func TestUpdateChangeBody(t *testing.T) {
 		sameSnapshot(t, before, snapshot(t, e.root()))
 	}
 }
+
+func TestFindChangeByTaskKey_Draft(t *testing.T) {
+	key := testKey(t, "1")
+	for _, tc := range []struct {
+		name  string
+		draft any // nil: the field is absent
+		want  bool
+	}{
+		{name: "draft", draft: true, want: true},
+		{name: "explicitly not draft", draft: false},
+		{name: "field absent"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(t)
+			f := e.open(t)
+			r := changeJSON("c1", key, "open", "2026-11-25T10:00:00Z")
+			if tc.draft != nil {
+				r["draft"] = tc.draft
+			}
+			e.writeFile(t, "changes/c1.json", mustJSON(t, r))
+			info, found, err := f.FindChangeByTaskKey(ctx, key)
+			if err != nil || !found {
+				t.Fatalf("find = %+v, %v, %v", info, found, err)
+			}
+			if info.Draft != tc.want {
+				t.Errorf("draft = %v, want %v", info.Draft, tc.want)
+			}
+		})
+	}
+}
+
+func TestFindChangeByTaskKey_NonBooleanDraftRefused(t *testing.T) {
+	key := testKey(t, "1")
+	for _, v := range []any{"true", 1, []any{true}, map[string]any{}} {
+		e := newEnv(t)
+		f := e.open(t)
+		r := changeJSON("c1", key, "open", "2026-11-25T10:00:00Z")
+		r["draft"] = v
+		e.writeFile(t, "changes/c1.json", mustJSON(t, r))
+		if info, found, err := f.FindChangeByTaskKey(ctx, key); err == nil {
+			t.Errorf("draft %#v: find = %+v, %v; want error", v, info, found)
+		}
+	}
+}
+
+func TestChangeWritesKeepDraft(t *testing.T) {
+	e := newEnv(t)
+	f := e.open(t)
+	head1 := e.commitOn(t, "feat/a", "a.txt", "a\n")
+	key := testKey(t, "1")
+	info := publish(t, f, publishReq(key, "feat/a", head1))
+	if m := e.readChange(t, info.ID); m["draft"] != nil {
+		t.Fatalf("a published record holds draft = %v, want the field absent", m["draft"])
+	}
+	// The operator marks the change as draft by editing its record.
+	m := e.readChange(t, info.ID)
+	m["draft"] = true
+	e.writeFile(t, "changes/"+info.ID+".json", mustJSON(t, m))
+
+	head2 := e.commitOn(t, "feat/a", "a.txt", "a2\n")
+	second := publish(t, f, publishReq(key, "feat/a", head2))
+	if !second.Draft {
+		t.Errorf("publish info = %+v, want draft", second)
+	}
+	if m := e.readChange(t, info.ID); m["draft"] != true || m["headSha"] != head2 {
+		t.Errorf("after publish: record = %v, want draft true", m)
+	}
+	if err := f.UpdateChangeBody(ctx, ports.WriteModeLive, info.ID, "New body"); err != nil {
+		t.Fatalf("update change body: %v", err)
+	}
+	if m := e.readChange(t, info.ID); m["draft"] != true || m["body"] != "New body" {
+		t.Errorf("after body update: record = %v, want draft true", m)
+	}
+	got, _, err := f.FindChangeByTaskKey(ctx, key)
+	if err != nil || !got.Draft {
+		t.Errorf("find = %+v, %v; want draft", got, err)
+	}
+}

@@ -81,27 +81,32 @@ func (s *Store) UpdateTask(ctx context.Context, t model.Task, ev model.Event) er
 	if err != nil {
 		return fmt.Errorf("update task %s: %w", t.Key, err)
 	}
-	fl := taskFlags(t.Flags)
-	err = s.inTx(ctx, func(tx *sql.Tx) error {
-		res, err := tx.ExecContext(ctx, updateTaskSQL,
-			string(t.State), fl[0], fl[1], fl[2], nullText(t.Risk), string(t.Priority), boolInt(t.HitStop),
-			ms(t.UpdatedAt), nullMS(t.TeardownAt), payload, string(t.Key))
-		if err != nil {
-			return fmt.Errorf("update task: %w", err)
-		}
-		n, err := res.RowsAffected()
-		if err != nil {
-			return fmt.Errorf("update task: %w", err)
-		}
-		if n == 0 {
-			return ErrNotFound
-		}
-		return insertEvent(ctx, tx, ev)
-	})
+	err = s.inTx(ctx, func(tx *sql.Tx) error { return updateTaskTx(ctx, tx, t, ev, payload) })
 	if err != nil {
 		return fmt.Errorf("update task %s: %w", t.Key, err)
 	}
 	return nil
+}
+
+// updateTaskTx is the write of UpdateTask inside tx: t, already checked
+// with checkTaskEvent, with its encoded payload, then ev. A missing task is
+// ErrNotFound and appends nothing.
+func updateTaskTx(ctx context.Context, tx *sql.Tx, t model.Task, ev model.Event, payload string) error {
+	fl := taskFlags(t.Flags)
+	res, err := tx.ExecContext(ctx, updateTaskSQL,
+		string(t.State), fl[0], fl[1], fl[2], nullText(t.Risk), string(t.Priority), boolInt(t.HitStop),
+		ms(t.UpdatedAt), nullMS(t.TeardownAt), payload, string(t.Key))
+	if err != nil {
+		return fmt.Errorf("update task: %w", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("update task: %w", err)
+	}
+	if n == 0 {
+		return ErrNotFound
+	}
+	return insertEvent(ctx, tx, ev)
 }
 
 // GetTask reads the task with key; a missing task is ErrNotFound.

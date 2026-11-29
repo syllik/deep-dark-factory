@@ -6,9 +6,11 @@ import (
 	"fmt"
 	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/syllik/deep-dark-factory/internal/core/lifecycle"
 	"github.com/syllik/deep-dark-factory/internal/core/model"
+	"github.com/syllik/deep-dark-factory/internal/core/policy"
 	"github.com/syllik/deep-dark-factory/internal/core/policy/gate"
 	"github.com/syllik/deep-dark-factory/internal/core/ports"
 	"github.com/syllik/deep-dark-factory/internal/core/workspace/git"
@@ -26,11 +28,20 @@ const (
 	readReviews      = "reviews"
 	readBaseMerges   = "base-merges"
 	readPauseSet     = "pause"
+	readQuestions    = "questions"
+)
+
+// Question categories of a merge-refusal question.
+const (
+	categoryPathPolicy = string(gate.ReasonPathPolicy)
+	categoryHardStop   = string(gate.ReasonHardStop)
 )
 
 // merge evaluates the merge gate for a task in merge and, when the refusal
 // routing allows it, merges the change pinned to the gate's head, records
 // the merge and closes the task. A stored merge SHA resumes at the close.
+// A hard stop or path policy on a head not asked about yet stores one
+// question for that head together with needs-owner and hit_stop.
 func (e *Engine) merge(ctx context.Context, it tickTask) error {
 	t := it.task
 	forge := e.deps.Forge
@@ -48,13 +59,13 @@ func (e *Engine) merge(ctx context.Context, it tickTask) error {
 		return e.closeMerged(ctx, t, change.MergeSHA, w)
 	}
 
-	in, err := e.gateInput(ctx, t, change)
+	in, questions, err := e.gateInput(ctx, t, change)
 	if err != nil {
 		return err
 	}
 	d := gate.EvaluateMerge(in, e.deps.Verifier)
 	status := statusOf(t)
-	o, err := lifecycle.RouteRefusals(d, status, nil)
+	o, err := lifecycle.RouteRefusals(d, status, askedHeads(questions))
 	if err != nil {
 		return fmt.Errorf("route merge refusals: %w", err)
 	}
@@ -73,7 +84,10 @@ func (e *Engine) merge(ctx context.Context, it tickTask) error {
 		return err
 	case lifecycle.ActionNone:
 		if o.Reason != "" {
-			log.Info("merge refused", "reason", o.Reason, "next", string(o.State))
+			log.Info("merge refused", "reason", o.Reason, "next", string(o.State), "refusals", refusalReasons(d))
+		}
+		if o.AskedHead != "" {
+			return e.ask(ctx, t, o, d)
 		}
 		_, err := e.apply(ctx, t, o, nil)
 		return err
@@ -160,26 +174,102 @@ func (e *Engine) closeDone(ctx context.Context, t model.Task) error {
 	return e.closeTask(ctx, t, change.MergeSHA, e.intents.Forge(e.deps.Forge))
 }
 
+// ask writes the merge-refusal outcome o of decision d, which asks the owner
+// about head o.AskedHead, as one question stored with the needs-owner flag,
+// hit_stop and a flag event in one transaction.
+func (e *Engine) ask(ctx context.Context, t model.Task, o lifecycle.Outcome, d gate.Decision) error {
+	st, err := lifecycle.SetFlag(statusOf(t), o.Flag)
+	if err != nil {
+		return fmt.Errorf("ask: %w", err)
+	}
+	now := e.deps.Clock.Now()
+	next := t
+	next.State, next.Flags, next.HitStop, next.UpdatedAt = o.State, st.Flags, true, now
+	evType := eventFlag
+	if o.State != t.State {
+		evType = eventTransition
+	}
+	category := categoryHardStop
+	if len(d.Paths.Forbidden) > 0 || len(d.Paths.Symlinks) > 0 {
+		category = categoryPathPolicy
+	}
+	paths := slices.Concat(d.Paths.Forbidden, d.Paths.Symlinks)
+	var entries []model.QuestionEntry
+	for _, en := range d.Paths.Unapproved {
+		paths = append(paths, en.Path)
+		entries = append(entries, model.QuestionEntry{Path: en.Path, Deleted: en.Deleted, Mode: string(en.Mode), BlobID: en.BlobID})
+	}
+	slices.Sort(paths)
+	q := model.Question{
+		Key: t.Key, ID: e.deps.IDs.NewID(), Category: category,
+		Text:    fmt.Sprintf("%s (head %s)", o.Reason, o.AskedHead),
+		Paths:   slices.Compact(paths),
+		HeadSHA: o.AskedHead, Entries: entries, AskedAt: now,
+	}
+	if err := e.deps.Store.AskQuestion(ctx, next, q, model.Event{Key: t.Key, Type: evType, At: now}); err != nil {
+		return fmt.Errorf("ask: %w", err)
+	}
+	e.deps.Logger.Warn("task flagged", "key", string(t.Key), "flag", string(o.Flag), "reason", o.Reason,
+		"questionId", q.ID, "head", o.AskedHead)
+	return nil
+}
+
+// askedHeads returns the head of every question that has one, answered or
+// not: the heads already asked about for a hard stop or path policy.
+func askedHeads(qs []model.Question) []string {
+	var out []string
+	for _, q := range qs {
+		if q.HeadSHA != "" {
+			out = append(out, q.HeadSHA)
+		}
+	}
+	return out
+}
+
+// approvedEntries returns the entries of every answered question: the
+// hard-stop entries the owner approved.
+func approvedEntries(qs []model.Question) []policy.HardStopEntry {
+	var out []policy.HardStopEntry
+	for _, q := range qs {
+		if q.AnsweredAt == nil {
+			continue
+		}
+		for _, en := range q.Entries {
+			out = append(out, policy.HardStopEntry{Path: en.Path, Deleted: en.Deleted, Mode: policy.Mode(en.Mode), BlobID: en.BlobID})
+		}
+	}
+	return out
+}
+
+// refusalReasons lists the reasons of d's refusals, joined by ",".
+func refusalReasons(d gate.Decision) string {
+	names := make([]string, 0, len(d.Refusals))
+	for _, r := range d.Refusals {
+		names = append(names, string(r.Reason))
+	}
+	return strings.Join(names, ",")
+}
+
 // gateInput builds the merge gate input of t and its stored change from the
-// store, the clean clone and forge reads only. Each failed read is recorded
-// by name in ReadErrors, which refuses the merge.
-func (e *Engine) gateInput(ctx context.Context, t model.Task, change model.Change) (gate.Input, error) {
+// store, the clean clone and forge reads only, and returns the task's
+// questions with it. Each failed read is recorded by name in ReadErrors,
+// which refuses the merge.
+func (e *Engine) gateInput(ctx context.Context, t model.Task, change model.Change) (gate.Input, []model.Question, error) {
 	forge := e.deps.Forge
 	g := e.deps.Git
 	clone := e.settings.CloneDir
 	if err := g.Fetch(ctx, clone); err != nil {
-		return gate.Input{}, err
+		return gate.Input{}, nil, err
 	}
 	base, err := e.integrationTip(ctx)
 	if err != nil {
-		return gate.Input{}, err
+		return gate.Input{}, nil, err
 	}
 	in := gate.Input{
 		OperatorMax: e.settings.OperatorMax,
 		Profile:     e.settings.Profile,
 		Task: gate.Task{Key: t.Key, Forge: t.Forge, Repository: t.Repository, State: t.State, Flags: t.Flags,
 			HitStop: t.HitStop, Risk: t.Risk},
-		Approved: nil,
 	}
 	failed := func(name string, err error) {
 		e.deps.Logger.Warn("merge gate read failed", "key", string(t.Key), "read", name, "err", err)
@@ -193,17 +283,27 @@ func (e *Engine) gateInput(ctx context.Context, t model.Task, change model.Chang
 	} else {
 		in.Paused = lifecycle.Paused(pause)
 	}
+	// One read of the task's questions gives the asked heads and the
+	// approved hard-stop entries.
+	questions, err := e.deps.Store.ListQuestions(ctx, t.Key)
+	if err != nil {
+		questions = nil
+		failed(readQuestions, err)
+	}
+	in.Approved = approvedEntries(questions)
 
-	head, open := change.HeadSHA, change.Open
+	// The forge's head, open and draft state win; on a failed read the
+	// stored values stay, and the failed read refuses anyway.
+	head, open, draft := change.HeadSHA, change.Open, change.Draft
 	switch info, found, err := forge.FindChangeByTaskKey(ctx, t.Key); {
 	case err != nil:
 		failed(readChange, err)
 	case !found:
 		failed(readChange, errors.New("change not found on the forge"))
 	default:
-		head, open = info.HeadSHA, info.Open
+		head, open, draft = info.HeadSHA, info.Open, info.Draft
 	}
-	in.Change = gate.Change{ID: change.ID, HeadSHA: head, Open: open, Draft: change.Draft, Mergeable: gate.MergeabilityUnknown}
+	in.Change = gate.Change{ID: change.ID, HeadSHA: head, Open: open, Draft: draft, Mergeable: gate.MergeabilityUnknown}
 
 	if contains, ok := e.gitTest(ctx, failed, readBehindBase, "merge-base", "--is-ancestor", base, head); ok {
 		in.Change.Behind = !contains
@@ -260,7 +360,7 @@ func (e *Engine) gateInput(ctx context.Context, t model.Task, change model.Chang
 			in.PatchIDs[bm.ParentHeadSHA] = pid
 		}
 	}
-	return in, nil
+	return in, questions, nil
 }
 
 // gitTest runs a git command in the clean clone whose exit code is its
