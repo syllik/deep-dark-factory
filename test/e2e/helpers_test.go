@@ -56,14 +56,77 @@ func (b *logBuffer) String() string {
 	return b.buf.String()
 }
 
+// clockTrap is the Clock port of the env: it reads the fake clock and runs
+// a hook once, on a chosen Now call, before that call reads the time.
+type clockTrap struct {
+	*fakes.Clock
+
+	mu    sync.Mutex
+	calls int
+	at    int
+	hook  func()
+}
+
+// Now implements ports.Clock.
+func (c *clockTrap) Now() time.Time {
+	c.mu.Lock()
+	c.calls++
+	var h func()
+	if c.hook != nil && c.calls == c.at {
+		h, c.hook = c.hook, nil
+	}
+	c.mu.Unlock()
+	if h != nil {
+		h()
+	}
+	return c.Clock.Now()
+}
+
+// trap makes the n-th Now call from now on (1 for the next one) run hook.
+func (c *clockTrap) trap(n int, hook func()) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.at, c.hook = c.calls+n, hook
+}
+
+// envOption changes the rendered testdata config before daemon.Open.
+type envOption func(t *testing.T, cfg *daemon.Config)
+
+// replaceIn replaces old with new in b and fails the test when old is not
+// there, so an option never silently does nothing.
+func replaceIn(t *testing.T, b []byte, name, old, new string) []byte {
+	t.Helper()
+	if !bytes.Contains(b, []byte(old)) {
+		t.Fatalf("%s has no %q to replace", name, old)
+	}
+	return bytes.ReplaceAll(b, []byte(old), []byte(new))
+}
+
+// withProject replaces old with new in the rendered project.yaml.
+func withProject(old, new string) envOption {
+	return func(t *testing.T, cfg *daemon.Config) {
+		cfg.ProjectYAML = replaceIn(t, cfg.ProjectYAML, "project.yaml", old, new)
+	}
+}
+
+// withProjects replaces old with new in the rendered projects.yaml, for
+// example allowedActors or limits.maxRunsPerTask.
+func withProjects(old, new string) envOption {
+	return func(t *testing.T, cfg *daemon.Config) {
+		cfg.ProjectsYAML = replaceIn(t, cfg.ProjectsYAML, "projects.yaml", old, new)
+	}
+}
+
 // env is one daemon opened through daemon.Open from the testdata config on
 // a bare remote seeded with one commit, plus the outside observers.
 type env struct {
 	cfg    daemon.Config
 	ports  daemon.Ports
 	agent  *fakes.Agent
+	hooks  *hookAgent
 	host   *fake.Host
 	clock  *fakes.Clock
+	trap   *clockTrap
 	logs   *logBuffer
 	daemon *daemon.Daemon
 	git    *git.Runner
@@ -121,9 +184,11 @@ func runGit(t *testing.T, r *git.Runner, dir string, args ...string) string {
 }
 
 // newEnv seeds a bare remote, renders the testdata config with the project
-// autonomy and the operator maximum, opens the daemon with a fake instance
-// lock and runs its recovery, as a starting daemon does.
-func newEnv(t *testing.T, autonomy, maxAutonomy string) *env {
+// autonomy and the operator maximum, applies opts, opens the daemon with a
+// fake instance lock and runs its recovery, as a starting daemon does. The
+// Agent port is the hookAgent over the scripted fake agent and the Clock
+// port is the clockTrap over the fake clock.
+func newEnv(t *testing.T, autonomy, maxAutonomy string, opts ...envOption) *env {
 	t.Helper()
 	ctx := t.Context()
 	bin := gitPath(t)
@@ -156,6 +221,8 @@ func newEnv(t *testing.T, autonomy, maxAutonomy string) *env {
 	agent := fakes.NewAgent(validator)
 	host := fake.NewHost(ports.Capacity{CPUMillis: 1 << 40, MemoryBytes: 1 << 50, DiskBytes: 1 << 50})
 	clock := fakes.NewClock(time.Date(2026, 11, 27, 10, 0, 0, 0, time.UTC))
+	trap := &clockTrap{Clock: clock}
+	hooks := newHookAgent(agent, clock)
 	logs := &logBuffer{}
 	e := &env{
 		cfg: daemon.Config{
@@ -176,25 +243,30 @@ func newEnv(t *testing.T, autonomy, maxAutonomy string) *env {
 			Identity:    identity,
 		},
 		ports: daemon.Ports{
-			Agent:   agent,
+			Agent:   hooks,
 			Sandbox: host.Sandbox("ddfd"),
 			Secrets: fakes.NewSecrets(map[string]string{
 				"agent/" + provider:  "test-secret-agent",
 				"review-signing-key": signingKey(t),
 			}),
-			Clock:  clock,
+			Clock:  trap,
 			IDs:    fakes.NewIDs("id"),
 			Logger: slog.New(slog.NewTextHandler(logs, nil)),
 			Lock:   fakes.NewLock(),
 		},
 		agent:  agent,
+		hooks:  hooks,
 		host:   host,
 		clock:  clock,
+		trap:   trap,
 		logs:   logs,
 		git:    r,
 		bare:   bare,
 		seed:   seed,
 		gitBin: bin,
+	}
+	for _, o := range opts {
+		o(t, &e.cfg)
 	}
 	if err := os.Mkdir(e.cfg.ScratchDir, 0o700); err != nil {
 		t.Fatal(err)
@@ -225,6 +297,45 @@ func newEnv(t *testing.T, autonomy, maxAutonomy string) *env {
 	// The inbox file becomes forge-local task 1.
 	e.key = forgeTaskKey(t, 1)
 	return e
+}
+
+// reopen closes the daemon and opens it again through daemon.Open on the
+// same directories and ports with a fresh instance lock, then recovers it,
+// as a restarted daemon does. The observer store handle stays valid.
+func (e *env) reopen(t *testing.T) {
+	t.Helper()
+	if err := e.daemon.Close(); err != nil {
+		t.Fatalf("close daemon: %v", err)
+	}
+	e.ports.Lock = fakes.NewLock()
+	d, err := daemon.Open(t.Context(), e.cfg, e.ports)
+	if err != nil {
+		t.Fatalf("reopen daemon.Open: %v", err)
+	}
+	e.daemon = d
+	if err := d.Recover(t.Context()); err != nil {
+		t.Fatalf("reopen daemon.Recover: %v", err)
+	}
+}
+
+// pushCommit commits content to path on top of the existing remote branch
+// ref (the integration branch or a change branch), pushes it to the bare
+// remote as a human would and returns the new commit.
+func (e *env) pushCommit(t *testing.T, ref, path, content string) string {
+	t.Helper()
+	dir := filepath.Join(t.TempDir(), "push")
+	runGit(t, e.git, filepath.Dir(dir), "clone", "-q", "--branch", ref, e.bare, dir)
+	full := filepath.Join(dir, filepath.FromSlash(path))
+	if err := os.MkdirAll(filepath.Dir(full), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(full, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, e.git, dir, "add", "--", path)
+	runGit(t, e.git, dir, "commit", "-q", "-m", "human push to "+ref)
+	runGit(t, e.git, dir, "push", "-q", "origin", "HEAD:refs/heads/"+ref)
+	return runGit(t, e.git, dir, "rev-parse", "HEAD")
 }
 
 // forgeTaskKey is the key of forge-local task n, derived from its source as

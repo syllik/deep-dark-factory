@@ -1,6 +1,7 @@
 package e2e
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"io/fs"
@@ -8,6 +9,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"testing"
+	"time"
 )
 
 // forgeTask is the part of a forge-local task record (tasks/<n>.json,
@@ -59,4 +61,76 @@ func (e *env) forgeTaskCount(t *testing.T) int {
 		}
 	}
 	return n
+}
+
+// editRecord rewrites the forge-local JSON record at path through edit, as
+// the operator editing the file would: fields edit does not touch keep
+// their encoded values. The write replaces the file atomically.
+func editRecord(t *testing.T, path string, edit func(map[string]any)) {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.UseNumber()
+	var m map[string]any
+	if err := dec.Decode(&m); err != nil {
+		t.Fatalf("decode %s: %v", path, err)
+	}
+	edit(m)
+	out, err := json.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFileAtomic(t, path, out)
+}
+
+func writeFileAtomic(t *testing.T, path string, b []byte) {
+	t.Helper()
+	tmp := filepath.Join(filepath.Dir(path), ".e2e-tmp-"+filepath.Base(path))
+	if err := os.WriteFile(tmp, b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// editChange edits changes/<id>.json.
+func (e *env) editChange(t *testing.T, id string, edit func(map[string]any)) {
+	t.Helper()
+	editRecord(t, filepath.Join(e.forgeRoot(), "changes", id+".json"), edit)
+}
+
+// editForgeTask edits tasks/<n>.json.
+func (e *env) editForgeTask(t *testing.T, n int, edit func(map[string]any)) {
+	t.Helper()
+	editRecord(t, filepath.Join(e.forgeRoot(), "tasks", formatInt(n)+".json"), edit)
+}
+
+// editCheckAttempt edits check attempt n of head, checks/<head>/<n>.json.
+func (e *env) editCheckAttempt(t *testing.T, head string, n int, edit func(map[string]any)) {
+	t.Helper()
+	editRecord(t, filepath.Join(e.forgeRoot(), "checks", head, formatInt(n)+".json"), edit)
+}
+
+// writeAnswer writes the local operator's answer id with body to forge-local
+// task n, answers/<n>/<id>.json; id matches [A-Za-z0-9._-]{1,64}.
+func (e *env) writeAnswer(t *testing.T, n int, id, body string, at time.Time) {
+	t.Helper()
+	dir := filepath.Join(e.forgeRoot(), "answers", formatInt(n))
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	b, err := json.Marshal(struct {
+		Schema string    `json:"schema"`
+		Body   string    `json:"body"`
+		Author string    `json:"author"`
+		Time   time.Time `json:"time"`
+	}{"ddf.forge-local.answer/v1", body, "local-operator", at})
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFileAtomic(t, filepath.Join(dir, id+".json"), b)
 }

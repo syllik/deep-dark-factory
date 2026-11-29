@@ -1,10 +1,13 @@
 package e2e
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/syllik/deep-dark-factory/internal/core/model"
 	"github.com/syllik/deep-dark-factory/internal/core/ports"
@@ -84,4 +87,76 @@ func decodeBrief(t *testing.T, b []byte, v any) {
 	if err := json.Unmarshal(b, v); err != nil {
 		t.Fatalf("decode brief %s: %v", b, err)
 	}
+}
+
+// agentHook changes one run of a role on top of the scripted fake agent:
+// Advance moves the fake clock forward before the run; Raw, when set, is
+// returned as the result as is, without the fake agent (so no script step
+// is used, no call is recorded and nothing is validated); Plant files are
+// written by the run in addition to the scripted step's patch (Executor
+// only; their paths must differ from the step's edits).
+type agentHook struct {
+	Advance time.Duration
+	Raw     []byte
+	Plant   []fakes.FileEdit
+}
+
+// hookAgent is the Agent port of the env: a ports.Agent over *fakes.Agent
+// that applies the queued hooks of each role, one per run, in order.
+type hookAgent struct {
+	inner *fakes.Agent
+	clock *fakes.Clock
+
+	mu    sync.Mutex
+	hooks map[model.Role][]agentHook
+}
+
+var _ ports.Agent = (*hookAgent)(nil)
+
+func newHookAgent(inner *fakes.Agent, clock *fakes.Clock) *hookAgent {
+	return &hookAgent{inner: inner, clock: clock, hooks: map[model.Role][]agentHook{}}
+}
+
+// on queues hooks for the next runs of role.
+func (a *hookAgent) on(role model.Role, hooks ...agentHook) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.hooks[role] = append(a.hooks[role], hooks...)
+}
+
+func (a *hookAgent) pop(role model.Role) (agentHook, bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	q := a.hooks[role]
+	if len(q) == 0 {
+		return agentHook{}, false
+	}
+	a.hooks[role] = q[1:]
+	return q[0], true
+}
+
+// Run implements ports.Agent.
+func (a *hookAgent) Run(ctx context.Context, r ports.AgentRunRequest) (ports.AgentRunResult, error) {
+	h, ok := a.pop(r.Role)
+	if !ok {
+		return a.inner.Run(ctx, r)
+	}
+	if h.Advance > 0 {
+		if err := a.clock.Advance(h.Advance); err != nil {
+			return ports.AgentRunResult{}, &ports.AgentFailure{Class: ports.AgentFailureFatal, Err: err}
+		}
+	}
+	if h.Raw != nil {
+		return ports.AgentRunResult{Result: append([]byte(nil), h.Raw...)}, nil
+	}
+	res, err := a.inner.Run(ctx, r)
+	if err != nil || len(h.Plant) == 0 {
+		return res, err
+	}
+	p, err := fakes.BuildPatch(r.Workspace, h.Plant)
+	if err != nil {
+		return ports.AgentRunResult{}, &ports.AgentFailure{Class: ports.AgentFailureFatal, Err: fmt.Errorf("plant files: %w", err)}
+	}
+	res.Patch = append(res.Patch, p...)
+	return res, nil
 }
