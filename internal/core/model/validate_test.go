@@ -139,3 +139,31 @@ func TestTaskValidate_FlagsAndAgentDefaults(t *testing.T) {
 		t.Errorf("invalid agent default: got %v", err)
 	}
 }
+
+func TestTaskValidate_Children(t *testing.T) {
+	base := model.Task{Key: model.TaskKey(testKey), Kind: model.TaskKindTask, State: model.TaskStatePlanning, Priority: model.PriorityNormal}
+	cases := []struct {
+		name     string
+		children []model.ChildPlan
+		want     string
+	}{
+		{"valid without key", []model.ChildPlan{{Title: "a", Spec: "s"}}, ""},
+		{"valid with key", []model.ChildPlan{{Title: "a", Spec: "s", Key: model.TaskKey(testKey)}}, ""},
+		{"empty title", []model.ChildPlan{{Title: "a", Spec: "s"}, {Spec: "s"}}, "children[1]"},
+		{"empty spec", []model.ChildPlan{{Title: "a"}}, "children[0]"},
+		{"bad key", []model.ChildPlan{{Title: "a", Spec: "s", Key: "nope"}}, "children[0].key"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			task := base
+			task.Children = tc.children
+			err := task.Validate()
+			switch {
+			case tc.want == "" && err != nil:
+				t.Fatalf("valid children: %v", err)
+			case tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)):
+				t.Fatalf("error = %v, want one naming %s", err, tc.want)
+			}
+		})
+	}
+}

@@ -32,6 +32,14 @@ type taskPayload struct {
 	DependsOn     []string          `json:"dependsOn,omitempty"`
 	AgentDefaults []decisionPayload `json:"agentDefaults,omitempty"`
 	PlannerRisk   model.RiskClass   `json:"plannerRisk,omitempty"`
+	Children      []childPayload    `json:"children,omitempty"`
+}
+
+// childPayload is one model.ChildPlan of a DECOMPOSE.
+type childPayload struct {
+	Title string        `json:"title"`
+	Spec  string        `json:"spec"`
+	Key   model.TaskKey `json:"key,omitempty"`
 }
 
 // decisionPayload is a model.Decision with its time as Unix ms.
@@ -197,6 +205,9 @@ func encodeTaskPayload(t model.Task) (string, error) {
 			Key: d.Key, Question: d.Question, Choice: d.Choice, CreatedAt: ms(d.CreatedAt),
 		})
 	}
+	for _, c := range t.Children {
+		p.Children = append(p.Children, childPayload(c))
+	}
 	return encodePayload(tableTasks, p)
 }
 
@@ -263,6 +274,9 @@ func scanTask(row scanner) (model.Task, error) {
 		t.AgentDefaults = append(t.AgentDefaults, model.Decision{
 			Key: d.Key, Question: d.Question, Choice: d.Choice, CreatedAt: fromMS(d.CreatedAt),
 		})
+	}
+	for _, c := range p.Children {
+		t.Children = append(t.Children, model.ChildPlan(c))
 	}
 	if err := validRecord(tableTasks, t.Validate()); err != nil {
 		return model.Task{}, err

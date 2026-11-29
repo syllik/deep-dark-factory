@@ -335,9 +335,15 @@ func brief(it tickTask) ([]byte, error) {
 	return b, nil
 }
 
-// plan runs the Planner on a task in planning and routes its verdict.
+// plan runs the Planner on a task in planning and routes its verdict; a
+// DECOMPOSE within maxAutoChildren stores the children plan and creates the
+// children. A task with a stored plan only creates its missing children.
 func (e *Engine) plan(ctx context.Context, it tickTask) error {
 	t := it.task
+	if len(t.Children) > 0 {
+		// A stored DECOMPOSE plan is never planned again.
+		return e.createChildren(ctx, it)
+	}
 	status := statusOf(t)
 	br, err := brief(it)
 	if err != nil {
@@ -364,10 +370,6 @@ func (e *Engine) plan(ctx context.Context, it tickTask) error {
 	if err != nil {
 		return fmt.Errorf("route planner verdict: %w", err)
 	}
-	if o.Action == lifecycle.ActionCreateChildren {
-		// Child creation is a later task; the owner decides meanwhile.
-		o.Flag, o.Reason = model.TaskFlagNeedsOwner, fmt.Sprintf("decompose into %d children", len(r.Children))
-	}
 	t.Spec, t.Acceptance, t.Zones, t.DependsOn = r.Spec, r.Acceptance, r.Zones, r.DependsOn
 	if r.RiskProposal != "" {
 		risk, err := model.ParseRiskClass(r.RiskProposal)
@@ -380,6 +382,14 @@ func (e *Engine) plan(ctx context.Context, it tickTask) error {
 	t.AgentDefaults = nil
 	for _, d := range r.AgentDefaults {
 		t.AgentDefaults = append(t.AgentDefaults, model.Decision{Key: t.Key, Question: d.Question, Choice: d.Choice, CreatedAt: now})
+	}
+	if o.Action == lifecycle.ActionCreateChildren {
+		t.Children = nil
+		for _, c := range r.Children {
+			t.Children = append(t.Children, model.ChildPlan{Title: c.Title, Spec: c.Spec})
+		}
+		it.task = t
+		return e.decompose(ctx, it, run)
 	}
 	_, err = e.apply(ctx, t, o, run)
 	return err
