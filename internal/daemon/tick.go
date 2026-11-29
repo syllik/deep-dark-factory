@@ -635,10 +635,14 @@ func (e *Engine) recordChange(ctx context.Context, t model.Task, id, branch, bas
 // checkCI routes a task in ci by the checks of its stored change head:
 // passing checks move it to review, or to merge when the head is a base
 // merge the daemon recorded (the merge gate's rule 4 decides whether the
-// earlier approvals still hold), a failed check moves it to fixing (the
-// CI-fix batch runs on the next tick), otherwise it stays until the CI wait
-// bound. Without a stored change (dry-run) it stays. There is no automatic
-// check rerun: RerunChecks has no intent operation.
+// earlier approvals still hold), otherwise it stays until the CI wait
+// bound. Without a stored change (dry-run) it stays.
+//
+// spec §5.2 CI: the first red of a head reruns its failed checks once
+// through a rerun-checks intent and the task stays in ci; a red on a head
+// that already has a rerun-checks intent (any status) moves it to fixing
+// (the CI-fix batch runs on the next tick). Checks that pass after a
+// succeeded live rerun are recorded as flakes.
 func (e *Engine) checkCI(ctx context.Context, t model.Task) error {
 	forge := e.deps.Forge
 	change, found, err := e.taskChange(ctx, t.Key)
@@ -673,9 +677,13 @@ func (e *Engine) checkCI(ctx context.Context, t model.Task) error {
 		return err
 	}
 	required := e.settings.Profile.RequiredChecks
+	failed := failedChecks(required, head, checks)
 	var o lifecycle.Outcome
 	switch {
 	case checksPass(required, head, checks):
+		if err := e.recordFlakes(ctx, t.Key, change, head); err != nil {
+			return err
+		}
 		bms, err := e.deps.Store.ListBaseMerges(ctx, t.Key, change.ID)
 		if err != nil {
 			return err
@@ -687,7 +695,18 @@ func (e *Engine) checkCI(ctx context.Context, t model.Task) error {
 		if o, err = lifecycle.Advance(status); err != nil {
 			return err
 		}
-	case len(failedChecks(required, head, checks)) > 0:
+	case len(failed) > 0:
+		reruns, err := e.headReruns(ctx, t.Key, head)
+		if err != nil {
+			return err
+		}
+		if len(reruns) == 0 {
+			if err := e.intents.Forge(forge).RerunChecks(ctx, t.Key, head, failed); err != nil {
+				return err
+			}
+			e.deps.Logger.Info("required check red; checks rerun once", "key", string(t.Key), "head", head, "checks", failed)
+			return nil
+		}
 		o = lifecycle.Outcome{State: model.TaskStateFixing, Reason: "checks failed"}
 	case change.CISince == nil:
 		o = *ownerOutcome(status, "change has no ci wait start")
@@ -698,6 +717,50 @@ func (e *Engine) checkCI(ctx context.Context, t model.Task) error {
 	}
 	_, err = e.apply(ctx, t, o, nil)
 	return err
+}
+
+// headReruns returns the rerun-checks intents of key on head, of any
+// status, dry-run included.
+func (e *Engine) headReruns(ctx context.Context, key model.TaskKey, head string) ([]model.Intent, error) {
+	intents, err := e.deps.Store.ListIntents(ctx, key)
+	if err != nil {
+		return nil, err
+	}
+	var out []model.Intent
+	for _, in := range intents {
+		if in.Operation == model.IntentOperationRerunChecks && in.HeadSHA == head {
+			out = append(out, in)
+		}
+	}
+	return out, nil
+}
+
+// recordFlakes records each check named by a succeeded live rerun-checks
+// intent of key on head as a flake of change (spec §5.2 CI): it was red,
+// and it passed on its one rerun.
+func (e *Engine) recordFlakes(ctx context.Context, key model.TaskKey, change model.Change, head string) error {
+	reruns, err := e.headReruns(ctx, key, head)
+	if err != nil {
+		return err
+	}
+	for _, in := range reruns {
+		if in.Status != model.IntentStatusSucceeded || in.DryRun {
+			continue
+		}
+		var args rerunArgs
+		if err := json.Unmarshal(in.Args, &args); err != nil {
+			return fmt.Errorf("record flakes: intent %s args: %w", in.ID, err)
+		}
+		now := e.deps.Clock.Now()
+		for _, name := range args.Checks {
+			f := store.Flake{TestID: name, Key: key, ChangeID: change.ID, HeadSHA: head, SeenAt: now}
+			if err := e.deps.Store.RecordFlake(ctx, f); err != nil {
+				return err
+			}
+			e.deps.Logger.Info("flake recorded", "key", string(key), "head", head, "check", name)
+		}
+	}
+	return nil
 }
 
 // failedChecks returns the names of the required checks (every check when

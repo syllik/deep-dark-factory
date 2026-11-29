@@ -254,7 +254,7 @@ func TestTick_RevertOnRedAfterRerun(t *testing.T) {
 	cf.set(sha, "red")
 
 	mustTick(t, e.engine)
-	if !slices.Equal(e.rec.outside, []string{""}) {
+	if !slices.Equal(e.rec.outside, []string{"rerun-checks"}) {
 		t.Errorf("writes outside an intent = %q, want one rerun", e.rec.outside)
 	}
 	if n := cf.rerunCount(sha); n != 1 {

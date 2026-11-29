@@ -21,6 +21,9 @@
 // actor after the question answers it and clears needs-owner (hit_stop, hold
 // and failed stay), and the gate takes the entries of every answered question
 // as approved hard-stop entries.
+// In ci the first red of a change head reruns its failed checks once through
+// a rerun-checks intent; a pass after that rerun records the checks as
+// flakes, and only a second red on the same head goes to a CI-fix.
 // Correction, CI-fix and sync batches run within their bounds, and Recover
 // reconciles the pending intents on start.
 //

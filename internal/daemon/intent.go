@@ -150,8 +150,9 @@ func (in *Intents) Do(ctx context.Context, w Write, call func(ctx context.Contex
 
 // ForgeWrites exposes each ports.Forge write that has a spec §4.5 intent
 // operation, each run once inside Intents.Do in the Intents mode.
-// RerunChecks and SetProjectionLabels have no intent operation and are not
-// exposed.
+// SetProjectionLabels has no intent operation and is not exposed. The one
+// rerun of a DDF merge commit (revert.go) still calls ports.Forge.RerunChecks
+// directly and records its merge-ci-rerun event instead of an intent.
 type ForgeWrites struct {
 	forge ports.Forge
 	in    *Intents
@@ -248,6 +249,20 @@ func (f *ForgeWrites) PostReview(ctx context.Context, key model.TaskKey, r ports
 	return f.do(ctx, Write{Key: key, Op: model.IntentOperationPostReview, Args: r, HeadSHA: r.HeadSHA},
 		func(ctx context.Context, mode ports.WriteMode) (WriteResult, error) {
 			return WriteResult{ObjectID: r.ChangeID}, f.forge.PostReview(ctx, mode, r)
+		})
+}
+
+type rerunArgs struct {
+	HeadSHA string   `json:"headSha"`
+	Checks  []string `json:"checks"`
+}
+
+// RerunChecks reruns the checks of change head headSHA once
+// (rerun-checks); checks are the failed check names the rerun is for.
+func (f *ForgeWrites) RerunChecks(ctx context.Context, key model.TaskKey, headSHA string, checks []string) error {
+	return f.do(ctx, Write{Key: key, Op: model.IntentOperationRerunChecks, Args: rerunArgs{HeadSHA: headSHA, Checks: checks}, HeadSHA: headSHA},
+		func(ctx context.Context, mode ports.WriteMode) (WriteResult, error) {
+			return WriteResult{}, f.forge.RerunChecks(ctx, mode, headSHA)
 		})
 }
 

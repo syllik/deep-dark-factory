@@ -131,3 +131,47 @@ func TestStore_Reopen(t *testing.T) {
 		t.Fatalf("pending after reopen = %+v", got)
 	}
 }
+
+func TestIntents_ListIntents(t *testing.T) {
+	s, _ := newTestStore(t)
+	task, other := newTask(t, "1"), newTask(t, "2")
+	mustCreate(t, s, task)
+	mustCreate(t, s, other)
+	b, a, c := newIntent(task.Key, "b", t0), newIntent(task.Key, "a", t0), newIntent(task.Key, "c", t0.Add(-time.Second))
+	o := newIntent(other.Key, "o", t0.Add(-time.Hour))
+	for _, in := range []model.Intent{b, a, c, o} {
+		if err := s.CreateIntent(t.Context(), in); err != nil {
+			t.Fatalf("CreateIntent %s: %v", in.ID, err)
+		}
+	}
+	at := t0.Add(time.Minute)
+	if err := s.ResolveIntent(t.Context(), "a", model.IntentStatusSucceeded, store.IntentOutcome{NewSHA: "n"}, at); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ResolveIntent(t.Context(), "c", model.IntentStatusFailed, store.IntentOutcome{ErrorClass: "error"}, at); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.ListIntents(t.Context(), task.Key)
+	if err != nil {
+		t.Fatalf("ListIntents: %v", err)
+	}
+	ids := make([]string, len(got))
+	for i, in := range got {
+		ids[i] = in.ID
+	}
+	if !reflect.DeepEqual(ids, []string{"c", "a", "b"}) {
+		t.Fatalf("ListIntents ids = %v, want [c a b]", ids)
+	}
+	wantStatus := []model.IntentStatus{model.IntentStatusFailed, model.IntentStatusSucceeded, model.IntentStatusPending}
+	for i, in := range got {
+		if in.Status != wantStatus[i] || in.Key != task.Key {
+			t.Errorf("intent %s = status %s key %s, want %s %s", in.ID, in.Status, in.Key, wantStatus[i], task.Key)
+		}
+	}
+	if got[1].NewSHA != "n" || got[1].ResolvedAt == nil || !got[1].ResolvedAt.Equal(at) || got[0].ErrorClass != "error" {
+		t.Errorf("resolved outcomes = %+v / %+v", got[1], got[0])
+	}
+	if got, err := s.ListIntents(t.Context(), newTask(t, "404").Key); err != nil || len(got) != 0 {
+		t.Fatalf("ListIntents unknown task = %+v, %v", got, err)
+	}
+}

@@ -432,6 +432,7 @@ const (
 	IntentOperationUpdateChange IntentOperation = "update-change"
 	IntentOperationPostReview   IntentOperation = "post-review"
 	IntentOperationUpdateBranch IntentOperation = "update-branch"
+	IntentOperationRerunChecks  IntentOperation = "rerun-checks"
 	IntentOperationMerge        IntentOperation = "merge"
 	IntentOperationRevert       IntentOperation = "revert"
 	IntentOperationCloseTask    IntentOperation = "close-task"
@@ -440,7 +441,7 @@ const (
 
 // ParseIntentOperation returns the IntentOperation spelled s; an unknown or empty value is an error.
 func ParseIntentOperation(s string) (IntentOperation, error) {
-	return parseEnum("intent operation", s, []IntentOperation{IntentOperationCreateTask, IntentOperationPush, IntentOperationOpenChange, IntentOperationUpdateChange, IntentOperationPostReview, IntentOperationUpdateBranch, IntentOperationMerge, IntentOperationRevert, IntentOperationCloseTask, IntentOperationReopenTask})
+	return parseEnum("intent operation", s, []IntentOperation{IntentOperationCreateTask, IntentOperationPush, IntentOperationOpenChange, IntentOperationUpdateChange, IntentOperationPostReview, IntentOperationUpdateBranch, IntentOperationRerunChecks, IntentOperationMerge, IntentOperationRevert, IntentOperationCloseTask, IntentOperationReopenTask})
 }
 
 // UnmarshalText implements encoding.TextUnmarshaler through ParseIntentOperation.

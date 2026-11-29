@@ -116,8 +116,8 @@ func TestEnums_RoundTripAndRejectUnknown(t *testing.T) {
 				[]model.PauseReason{model.PauseReasonOwner, model.PauseReasonCredential, model.PauseReasonRevertRed, model.PauseReasonRuntime, model.PauseReasonSecurity}, model.ParsePauseReason)
 		}},
 		{"IntentOperation spec §4.5", func(t *testing.T) {
-			checkEnum(t, "create-task push open-change update-change post-review update-branch merge revert close-task reopen-task",
-				[]model.IntentOperation{model.IntentOperationCreateTask, model.IntentOperationPush, model.IntentOperationOpenChange, model.IntentOperationUpdateChange, model.IntentOperationPostReview, model.IntentOperationUpdateBranch, model.IntentOperationMerge, model.IntentOperationRevert, model.IntentOperationCloseTask, model.IntentOperationReopenTask}, model.ParseIntentOperation)
+			checkEnum(t, "create-task push open-change update-change post-review update-branch rerun-checks merge revert close-task reopen-task",
+				[]model.IntentOperation{model.IntentOperationCreateTask, model.IntentOperationPush, model.IntentOperationOpenChange, model.IntentOperationUpdateChange, model.IntentOperationPostReview, model.IntentOperationUpdateBranch, model.IntentOperationRerunChecks, model.IntentOperationMerge, model.IntentOperationRevert, model.IntentOperationCloseTask, model.IntentOperationReopenTask}, model.ParseIntentOperation)
 		}},
 	}
 	for _, tt := range tests {
