@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"time"
 
@@ -142,10 +143,7 @@ func newChild(key model.TaskKey, src model.TaskSource, parent model.Task, c mode
 // is one createChildren may repair into the child: no parent, in inbox,
 // planning or ready, with no flags, no children plan and no hard stop.
 func repairableChild(t model.Task) bool {
-	switch t.State {
-	case model.TaskStateInbox, model.TaskStatePlanning, model.TaskStateReady:
-	default:
-		return false
-	}
-	return t.ParentKey == "" && len(t.Flags) == 0 && len(t.Children) == 0 && !t.HitStop
+	repairable := []model.TaskState{model.TaskStateInbox, model.TaskStatePlanning, model.TaskStateReady}
+	return slices.Contains(repairable, t.State) &&
+		t.ParentKey == "" && len(t.Flags) == 0 && len(t.Children) == 0 && !t.HitStop
 }
