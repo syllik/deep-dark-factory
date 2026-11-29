@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"time"
 
 	"github.com/syllik/deep-dark-factory/internal/core/model"
 	"github.com/syllik/deep-dark-factory/internal/core/ports"
@@ -15,8 +16,9 @@ import (
 
 // Event types of a DECOMPOSE.
 const (
-	eventDecompose    = "decompose"
-	eventChildCreated = "child-created"
+	eventDecompose     = "decompose"
+	eventChildCreated  = "child-created"
+	eventChildRepaired = "child-repaired"
 )
 
 // childMarkerKey is the key in the create-task marker of the 1-based index
@@ -53,9 +55,17 @@ func (e *Engine) decompose(ctx context.Context, it tickTask, run *runInfo) error
 // child's key on the parent. A plan whose children all have keys writes
 // nothing. In dry-run no forge task is created and nothing is stored.
 //
+// A task already stored at the child's key is handled in one of three ways:
+// a child of this parent is kept unchanged; a task without a parent in
+// inbox, planning or ready with no flags, no children plan and no hard stop
+// (a child taken in at intake before it was stored) is repaired, with one
+// UpdateTask, into the child this step would have stored; any other task
+// records no key and sets the parent to needs-owner.
+//
 // Restart safety: the plan is stored before any forge write, the forge
 // returns the existing object for the same marker, and a stored child is
-// kept; a pending create-task intent holds the parent for recovery.
+// kept or repaired; a pending create-task intent holds the parent for
+// recovery.
 func (e *Engine) createChildren(ctx context.Context, it tickTask) error {
 	parent := it.task
 	writes := e.intents.Forge(e.deps.Forge)
@@ -79,15 +89,26 @@ func (e *Engine) createChildren(ctx context.Context, it tickTask) error {
 			return fmt.Errorf("create child %d: %w", i+1, err)
 		}
 		now := e.deps.Clock.Now()
-		_, err = e.deps.Store.GetTask(ctx, childKey)
+		got, err := e.deps.Store.GetTask(ctx, childKey)
 		switch {
 		case err == nil:
-		case errors.Is(err, store.ErrNotFound):
-			child := model.Task{
-				Key: childKey, Forge: src.Forge, Repository: src.Repository, SourceKind: src.SourceKind, SourceID: src.SourceID,
-				Kind: model.TaskKindTask, ParentKey: parent.Key, State: model.TaskStateReady, Priority: parent.Priority,
-				Title: c.Title, Spec: c.Spec, CreatedAt: now, UpdatedAt: now,
+			switch {
+			case got.ParentKey == parent.Key:
+			case repairableChild(got):
+				repaired := newChild(childKey, src, parent, c, now)
+				repaired.CreatedAt = got.CreatedAt
+				if err := e.deps.Store.UpdateTask(ctx, repaired,
+					model.Event{Key: childKey, Type: eventChildRepaired, At: now}); err != nil {
+					return fmt.Errorf("create child %d: %w", i+1, err)
+				}
+				e.deps.Logger.Info("stored child repaired", "key", string(parent.Key), "child", string(childKey))
+			default:
+				reason := fmt.Sprintf("stored task at child %d key %s is not a child of this parent", i+1, childKey)
+				_, err := e.apply(ctx, parent, *ownerOutcome(statusOf(parent), reason), nil)
+				return err
 			}
+		case errors.Is(err, store.ErrNotFound):
+			child := newChild(childKey, src, parent, c, now)
 			if err := e.deps.Store.CreateTask(ctx, child, model.Event{Key: childKey, Type: eventIntake, At: now}); err != nil {
 				return fmt.Errorf("create child %d: %w", i+1, err)
 			}
@@ -105,4 +126,26 @@ func (e *Engine) createChildren(ctx context.Context, it tickTask) error {
 		e.deps.Logger.Info("child task created", "key", string(parent.Key), "child", string(childKey), "sourceId", src.SourceID)
 	}
 	return nil
+}
+
+// newChild is the child task createChildren stores for plan child c of
+// parent at key from forge source src, created and updated at now.
+func newChild(key model.TaskKey, src model.TaskSource, parent model.Task, c model.ChildPlan, now time.Time) model.Task {
+	return model.Task{
+		Key: key, Forge: src.Forge, Repository: src.Repository, SourceKind: src.SourceKind, SourceID: src.SourceID,
+		Kind: model.TaskKindTask, ParentKey: parent.Key, State: model.TaskStateReady, Priority: parent.Priority,
+		Title: c.Title, Spec: c.Spec, CreatedAt: now, UpdatedAt: now,
+	}
+}
+
+// repairableChild reports whether stored task t at a created child's key
+// is one createChildren may repair into the child: no parent, in inbox,
+// planning or ready, with no flags, no children plan and no hard stop.
+func repairableChild(t model.Task) bool {
+	switch t.State {
+	case model.TaskStateInbox, model.TaskStatePlanning, model.TaskStateReady:
+	default:
+		return false
+	}
+	return t.ParentKey == "" && len(t.Flags) == 0 && len(t.Children) == 0 && !t.HitStop
 }

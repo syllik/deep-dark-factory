@@ -80,10 +80,11 @@ type wontFix struct {
 // Tick runs one pass: in live mode the revert scan, then, unless the
 // persisted global pause set is non-empty, ingest, intake of new candidates,
 // the answer step for every listed task flagged needs-owner and at most one
-// step for every listed task without flags and without a pending intent.
-// Any error ends the tick (fail closed); the next tick starts from the
-// stored state. With a Lock set, Tick refuses to run until
-// Recover has succeeded on this engine.
+// step for every listed task without flags and without a pending intent,
+// each on the task re-read from the store right before it. Any error ends
+// the tick (fail closed); the next tick starts from the stored state. With
+// a Lock set, Tick refuses to run until Recover has succeeded on this
+// engine.
 func (e *Engine) Tick(ctx context.Context) error {
 	if e.deps.Lock != nil && !e.recovered.Load() {
 		return errors.New("tick: recovery has not succeeded on this engine")
@@ -149,6 +150,12 @@ func (e *Engine) Tick(ctx context.Context) error {
 		}
 	}
 	for _, it := range items {
+		// An earlier step of this tick may have rewritten the task (a parent repairing its child, #179).
+		t, err := e.deps.Store.GetTask(ctx, it.task.Key)
+		if err != nil {
+			return fmt.Errorf("tick: task %s: %w", it.task.Key, err)
+		}
+		it.task = t
 		if slices.Contains(it.task.Flags, model.TaskFlagNeedsOwner) {
 			// The answer step is the step of a task flagged needs-owner.
 			if err := e.answer(ctx, it.task); err != nil {

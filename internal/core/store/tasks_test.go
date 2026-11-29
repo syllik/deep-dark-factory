@@ -182,6 +182,27 @@ func TestTask_Update(t *testing.T) {
 	}
 }
 
+func TestTask_UpdateSetsParentKeyOnce(t *testing.T) {
+	s, _ := newTestStore(t)
+	p1, p2, task := newTask(t, "p1"), newTask(t, "p2"), newTask(t, "1")
+	mustCreate(t, s, p1)
+	mustCreate(t, s, p2)
+	mustCreate(t, s, task)
+	for _, parent := range []model.TaskKey{p1.Key, p2.Key, ""} {
+		task.ParentKey = parent
+		if err := s.UpdateTask(t.Context(), task, taskEvent(task, "update")); err != nil {
+			t.Fatalf("UpdateTask parent %q: %v", parent, err)
+		}
+		got, err := s.GetTask(t.Context(), task.Key)
+		if err != nil {
+			t.Fatalf("GetTask: %v", err)
+		}
+		if got.ParentKey != p1.Key {
+			t.Fatalf("after UpdateTask parent %q: parent = %q, want %q", parent, got.ParentKey, p1.Key)
+		}
+	}
+}
+
 func TestTask_InvalidWritesNothing(t *testing.T) {
 	s, _ := newTestStore(t)
 	if _, err := s.GetTask(t.Context(), taskKey(t, "none")); !errors.Is(err, store.ErrNotFound) {

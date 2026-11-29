@@ -15,8 +15,8 @@ const (
 	taskColumns = "task_key, forge, repository, source_kind, source_id, kind, parent_key, state, " +
 		"flag_needs_owner, flag_hold, flag_failed, risk, priority, hit_stop, created_at, updated_at, teardown_at, payload"
 	insertTaskSQL = "INSERT INTO tasks (" + taskColumns + ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
-	updateTaskSQL = "UPDATE tasks SET state = ?, flag_needs_owner = ?, flag_hold = ?, flag_failed = ?, risk = ?, " +
-		"priority = ?, hit_stop = ?, updated_at = ?, teardown_at = ?, payload = ? WHERE task_key = ?"
+	updateTaskSQL = "UPDATE tasks SET parent_key = COALESCE(parent_key, ?), state = ?, flag_needs_owner = ?, " +
+		"flag_hold = ?, flag_failed = ?, risk = ?, priority = ?, hit_stop = ?, updated_at = ?, teardown_at = ?, payload = ? WHERE task_key = ?"
 	getTaskSQL   = "SELECT " + taskColumns + " FROM tasks WHERE task_key = ?"
 	listTasksSQL = "SELECT " + taskColumns + " FROM tasks ORDER BY created_at, task_key"
 )
@@ -81,6 +81,8 @@ func (s *Store) CreateTask(ctx context.Context, t model.Task, ev model.Event) er
 // UpdateTask writes the mutable columns and the payload of t and appends ev
 // in one transaction. A missing task is ErrNotFound and appends nothing.
 // Clearing HitStop fails on the schema trigger and changes nothing.
+// ParentKey is written only while the stored parent_key is empty; a stored
+// parent is never changed or cleared, and Kind is never written.
 func (s *Store) UpdateTask(ctx context.Context, t model.Task, ev model.Event) error {
 	if err := checkTaskEvent(t, ev); err != nil {
 		return fmt.Errorf("update task: %w", err)
@@ -101,7 +103,7 @@ func (s *Store) UpdateTask(ctx context.Context, t model.Task, ev model.Event) er
 // ErrNotFound and appends nothing.
 func updateTaskTx(ctx context.Context, tx *sql.Tx, t model.Task, ev model.Event, payload string) error {
 	fl := taskFlags(t.Flags)
-	res, err := tx.ExecContext(ctx, updateTaskSQL,
+	res, err := tx.ExecContext(ctx, updateTaskSQL, nullText(t.ParentKey),
 		string(t.State), fl[0], fl[1], fl[2], nullText(t.Risk), string(t.Priority), boolInt(t.HitStop),
 		ms(t.UpdatedAt), nullMS(t.TeardownAt), payload, string(t.Key))
 	if err != nil {
