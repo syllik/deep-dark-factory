@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/syllik/deep-dark-factory/internal/core/lifecycle"
 	"github.com/syllik/deep-dark-factory/internal/core/model"
 	"github.com/syllik/deep-dark-factory/internal/core/ports"
 	"github.com/syllik/deep-dark-factory/internal/daemon"
@@ -18,8 +19,8 @@ import (
 )
 
 // ciForge overrides the checks of chosen commits ("red" or "pending"),
-// counts check reads and reruns per commit, can fail Revert and records the
-// change IDs Revert returns.
+// counts check reads and reruns per commit, can fail Revert and ReopenTask
+// and records the change IDs Revert returns.
 type ciForge struct {
 	ports.Forge
 	mu        sync.Mutex
@@ -27,6 +28,7 @@ type ciForge struct {
 	reads     map[string]int
 	reruns    map[string]int
 	revertErr error
+	reopenErr error
 	revertIDs []string
 }
 
@@ -87,6 +89,16 @@ func (f *ciForge) Revert(ctx context.Context, mode ports.WriteMode, key model.Ta
 		f.mu.Unlock()
 	}
 	return info, err
+}
+
+func (f *ciForge) ReopenTask(ctx context.Context, mode ports.WriteMode, source model.TaskSource, comment string) error {
+	f.mu.Lock()
+	err := f.reopenErr
+	f.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	return f.Forge.ReopenTask(ctx, mode, source, comment)
 }
 
 // revertStore wraps the engine store: it fails the next CreateChange of a
@@ -639,5 +651,165 @@ func TestTick_RevertScanDryRun(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// pastWindow sets the clock 1 ms past the revert window of a merge at
+// mergedAt.
+func pastWindow(e *engEnv, mergedAt time.Time) {
+	e.clock.Set(mergedAt.Add(lifecycle.RevertRedWindow + time.Millisecond))
+}
+
+func TestTick_RevertResumesAfterWindow(t *testing.T) {
+	cases := []struct {
+		name   string
+		inject func(*ciForge, *revertStore)
+		clear  func(*ciForge, *revertStore)
+		fault  string
+	}{
+		{"reopen intent fails",
+			func(cf *ciForge, _ *revertStore) {
+				cf.mu.Lock()
+				cf.reopenErr = errors.New("injected reopen fault")
+				cf.mu.Unlock()
+			},
+			func(cf *ciForge, _ *revertStore) {
+				cf.mu.Lock()
+				cf.reopenErr = nil
+				cf.mu.Unlock()
+			},
+			"injected reopen fault"},
+		{"task update fails",
+			func(_ *ciForge, rs *revertStore) {
+				rs.mu.Lock()
+				rs.failReopenUpdate = 1
+				rs.mu.Unlock()
+			},
+			func(_ *ciForge, rs *revertStore) {
+				rs.mu.Lock()
+				rs.failReopenUpdate = 0
+				rs.mu.Unlock()
+			},
+			"injected reopen update fault"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			e, cf, rs := revertEnv(t, nil)
+			task, sha := doneWithMerge(t, e)
+			mergedAt := *storedChange(t, e, task.Key).MergedAt
+			cf.set(sha, "red")
+			mustTick(t, e.engine) // the rerun
+			tc.inject(cf, rs)
+			if err := e.engine.Tick(t.Context()); err == nil || !strings.Contains(err.Error(), tc.fault) {
+				t.Fatalf("tick err = %v, want %q", err, tc.fault)
+			}
+			if rv := revertChanges(t, e, task.Key); len(rv) != 1 {
+				t.Fatalf("revert changes = %+v, want one", rv)
+			}
+			if got := getTask(t, e, task.Key); got.State != model.TaskStateDone || len(got.Flags) != 0 {
+				t.Fatalf("task = %s %v, want done without flags", got.State, got.Flags)
+			}
+
+			tc.clear(cf, rs)
+			pastWindow(e, mergedAt)
+			closes, reads := countCreates(e, model.IntentOperationCloseTask), cf.readCount(sha)
+			mustTick(t, e.engine)
+			wantReadyOwner(t, getTask(t, e, task.Key))
+			if n := countCreates(e, model.IntentOperationReopenTask); n != 2 {
+				t.Errorf("reopen-task intents = %d, want 2", n)
+			}
+			if n := countCreates(e, model.IntentOperationRevert); n != 1 {
+				t.Errorf("revert intents = %d, want 1", n)
+			}
+			if n := countCreates(e, model.IntentOperationCloseTask); n != closes {
+				t.Errorf("close-task intents = %d, want %d", n, closes)
+			}
+			if n := cf.readCount(sha); n != reads {
+				t.Errorf("check reads of %s = %d, want %d (no read past the window)", sha, n, reads)
+			}
+			if e.candidateKey(t) != task.Key {
+				t.Error("reopened task is not listed")
+			}
+		})
+	}
+}
+
+func TestTick_RevertReplayPastWindowNeedsOwner(t *testing.T) {
+	logs := &syncBuffer{}
+	e, cf, rs := revertEnv(t, withLogs(logs))
+	task, sha := doneWithMerge(t, e)
+	mergedAt := *storedChange(t, e, task.Key).MergedAt
+	cf.set(sha, "red")
+	mustTick(t, e.engine) // the rerun
+	rs.mu.Lock()
+	rs.failRevertCreate = 1
+	rs.mu.Unlock()
+	if err := e.engine.Tick(t.Context()); err == nil || !strings.Contains(err.Error(), "injected revert change fault") {
+		t.Fatalf("tick err = %v, want the injected fault", err)
+	}
+
+	pastWindow(e, mergedAt)
+	reads := cf.readCount(sha)
+	mustTick(t, e.engine)
+	got := getTask(t, e, task.Key)
+	if got.State != model.TaskStateDone || !slices.Equal(got.Flags, []model.TaskFlag{model.TaskFlagNeedsOwner}) {
+		t.Errorf("task = %s %v, want done with needs-owner", got.State, got.Flags)
+	}
+	if rv := revertChanges(t, e, task.Key); len(rv) != 0 {
+		t.Errorf("revert changes = %+v, want none", rv)
+	}
+	if n := countCreates(e, model.IntentOperationRevert); n != 1 {
+		t.Errorf("revert intents = %d, want 1", n)
+	}
+	if n := countCreates(e, model.IntentOperationReopenTask); n != 0 {
+		t.Errorf("reopen-task intents = %d, want 0", n)
+	}
+	if n := cf.readCount(sha); n != reads {
+		t.Errorf("check reads of %s = %d, want %d", sha, n, reads)
+	}
+	cf.mu.Lock()
+	ids := slices.Clone(cf.revertIDs)
+	cf.mu.Unlock()
+	if len(ids) != 1 {
+		t.Fatalf("revert change ids = %v, want one", ids)
+	}
+	if out := logs.String(); !strings.Contains(out, sha) || !strings.Contains(out, ids[0]) {
+		t.Errorf("logs do not name merge commit %s and revert change %s", sha, ids[0])
+	}
+
+	calls := len(e.rec.eventStrings())
+	mustTick(t, e.engine)
+	if tail := e.rec.eventStrings()[calls:]; slices.ContainsFunc(tail, func(s string) bool { return strings.HasPrefix(s, "create ") }) {
+		t.Errorf("later tick created intents: %v", tail)
+	}
+	if again := getTask(t, e, task.Key); again.State != got.State || !slices.Equal(again.Flags, got.Flags) {
+		t.Errorf("task after a later tick = %s %v, want %s %v", again.State, again.Flags, got.State, got.Flags)
+	}
+}
+
+func TestTick_MergeCommitPastWindowNoAction(t *testing.T) {
+	e, cf, _ := revertEnv(t, nil)
+	task, sha := doneWithMerge(t, e)
+	mergedAt := *storedChange(t, e, task.Key).MergedAt
+	cf.set(sha, "red")
+	mustTick(t, e.engine) // the rerun
+	cf.set(sha, "green")
+	mustTick(t, e.engine)
+
+	pastWindow(e, mergedAt)
+	reads := cf.readCount(sha)
+	for range 2 {
+		mustTick(t, e.engine)
+	}
+	if got := getTask(t, e, task.Key); got.State != model.TaskStateDone || len(got.Flags) != 0 {
+		t.Errorf("task = %s %v, want done without flags", got.State, got.Flags)
+	}
+	for _, op := range []model.IntentOperation{model.IntentOperationRevert, model.IntentOperationReopenTask} {
+		if n := countCreates(e, op); n != 0 {
+			t.Errorf("%s intents = %d, want 0", op, n)
+		}
+	}
+	if n := cf.readCount(sha); n != reads {
+		t.Errorf("check reads of %s = %d, want %d", sha, n, reads)
 	}
 }
