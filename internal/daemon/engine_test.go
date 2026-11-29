@@ -244,8 +244,9 @@ func (s recStore) UpdateTask(ctx context.Context, t model.Task, ev model.Event) 
 	return nil
 }
 
-// recForge wraps the forge and records every write. RerunChecks and
-// SetProjectionLabels have no intent operation; they record as an empty
+// recForge wraps the forge and records every write. RerunChecks records as
+// rerun-checks, so a merge-commit rerun (no intent) counts as outside.
+// SetProjectionLabels has no intent operation; it records as an empty
 // operation, which never has a pending intent.
 type recForge struct {
 	ports.Forge
@@ -273,7 +274,7 @@ func (f recForge) UpdateBranchFromBase(ctx context.Context, mode ports.WriteMode
 }
 
 func (f recForge) RerunChecks(ctx context.Context, mode ports.WriteMode, headSHA string) error {
-	f.rec.write("", mode)
+	f.rec.write(model.IntentOperationRerunChecks, mode)
 	return f.Forge.RerunChecks(ctx, mode, headSHA)
 }
 

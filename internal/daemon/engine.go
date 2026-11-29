@@ -43,6 +43,9 @@ type Store interface {
 	CreateBaseMerge(ctx context.Context, bm store.BaseMerge) error
 	ListBaseMerges(ctx context.Context, key model.TaskKey, changeID string) ([]store.BaseMerge, error)
 	PendingIntents(ctx context.Context) ([]model.Intent, error)
+	ListIntents(ctx context.Context, key model.TaskKey) ([]model.Intent, error)
+	RecordFlake(ctx context.Context, f store.Flake) error
+	ListFlakes(ctx context.Context, key model.TaskKey) ([]store.Flake, error)
 	AppendEvent(ctx context.Context, ev model.Event) error
 	ListTasks(ctx context.Context) ([]model.Task, error)
 	ListEvents(ctx context.Context, key model.TaskKey) ([]model.Event, error)

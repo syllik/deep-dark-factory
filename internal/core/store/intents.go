@@ -19,6 +19,7 @@ const (
 	getIntentSQL    = "SELECT " + intentColumns + " FROM intents WHERE intent_id = ?"
 	resolveSQL      = "UPDATE intents SET status = ?, resolved_at = ?, payload = ? WHERE intent_id = ? AND status = 'pending'"
 	pendingSQL      = "SELECT " + intentColumns + " FROM intents WHERE status = 'pending' ORDER BY created_at, intent_id"
+	listIntentsSQL  = "SELECT " + intentColumns + " FROM intents WHERE task_key = ? ORDER BY created_at, intent_id"
 )
 
 // ErrIntentResolved reports a resolve of an intent that is no longer
@@ -139,6 +140,31 @@ func (s *Store) PendingIntents(ctx context.Context) (intents []model.Intent, err
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("pending intents: %w", err)
+	}
+	return intents, nil
+}
+
+// ListIntents returns every intent of task key, of any status, ordered by
+// created_at, then intent_id. Any undecodable row fails the whole read.
+func (s *Store) ListIntents(ctx context.Context, key model.TaskKey) (intents []model.Intent, err error) {
+	rows, err := s.db.QueryContext(ctx, listIntentsSQL, string(key))
+	if err != nil {
+		return nil, fmt.Errorf("list intents %s: %w", key, err)
+	}
+	defer func() {
+		if cerr := rows.Close(); cerr != nil && err == nil {
+			intents, err = nil, fmt.Errorf("close intents rows: %w", cerr)
+		}
+	}()
+	for rows.Next() {
+		in, err := scanIntent(rows)
+		if err != nil {
+			return nil, fmt.Errorf("list intents %s: %w", key, err)
+		}
+		intents = append(intents, in)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list intents %s: %w", key, err)
 	}
 	return intents, nil
 }

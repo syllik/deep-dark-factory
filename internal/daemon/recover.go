@@ -354,6 +354,20 @@ func (e *Engine) reconcileIntent(ctx context.Context, t model.Task, in model.Int
 		}
 		// ChangeInfo cannot tell merged from closed.
 		return holdForOwner, nil
+	case model.IntentOperationRerunChecks:
+		// A head whose checks are not completed red reran, or its red was
+		// overtaken: either way the one rerun counts as spent.
+		if in.HeadSHA == "" {
+			return holdForOwner, nil
+		}
+		checks, err := e.deps.Forge.ReadChecks(ctx, in.HeadSHA)
+		if err != nil {
+			return verdict{}, err
+		}
+		if len(failedChecks(e.settings.Profile.RequiredChecks, in.HeadSHA, checks)) == 0 {
+			return succeeded("", ""), nil
+		}
+		return holdForOwner, nil
 	case model.IntentOperationCloseTask:
 		var a taskCommentArgs
 		if err := json.Unmarshal(in.Args, &a); err != nil || a.Source.SourceID == "" {

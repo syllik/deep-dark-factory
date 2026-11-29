@@ -227,7 +227,7 @@ func TestIntents_Do_InvalidWriteNothingRecorded(t *testing.T) {
 		name string
 		w    Write
 	}{
-		{"unknown operation", Write{Key: intentTestKey(t), Op: "rerun-checks"}},
+		{"unknown operation", Write{Key: intentTestKey(t), Op: "set-labels"}},
 		{"unencodable args", Write{Key: intentTestKey(t), Op: model.IntentOperationPush, Args: make(chan int)}},
 	}
 	for _, tc := range cases {
