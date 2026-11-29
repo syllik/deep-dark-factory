@@ -334,3 +334,45 @@ func TestTask_ListAllFailsClosed(t *testing.T) {
 		t.Fatalf("ListTasks error = %v, want ErrDecode", err)
 	}
 }
+
+// #175: the children plan of a DECOMPOSE round-trips through GetTask and
+// ListTasks; a payload without children still decodes to none.
+func TestTask_ChildrenRoundTrip(t *testing.T) {
+	s, path := newTestStore(t)
+	plain := newTask(t, "plain")
+	mustCreate(t, s, plain)
+	parent := newTask(t, "parent")
+	parent.State = model.TaskStatePlanning
+	parent.Children = []model.ChildPlan{{Title: "c1", Spec: "s1", Key: plain.Key}, {Title: "c2", Spec: "s2"}}
+	mustCreate(t, s, parent)
+	got, err := s.GetTask(t.Context(), parent.Key)
+	if err != nil {
+		t.Fatalf("GetTask: %v", err)
+	}
+	if want := utcTask(parent); !reflect.DeepEqual(got, want) {
+		t.Fatalf("GetTask =\n%+v\nwant\n%+v", got, want)
+	}
+	list, err := s.ListTasks(t.Context())
+	if err != nil {
+		t.Fatalf("ListTasks: %v", err)
+	}
+	var listed model.Task
+	for _, task := range list {
+		if task.Key == parent.Key {
+			listed = task
+		}
+	}
+	if !reflect.DeepEqual(listed.Children, parent.Children) {
+		t.Fatalf("listed children = %+v, want %+v", listed.Children, parent.Children)
+	}
+	var payload string
+	if err := rawDB(t, path).QueryRowContext(t.Context(), "SELECT payload FROM tasks WHERE source_id = 'plain'").Scan(&payload); err != nil {
+		t.Fatalf("raw query: %v", err)
+	}
+	if strings.Contains(payload, "children") {
+		t.Fatalf("payload %s, want no children", payload)
+	}
+	if got, err := s.GetTask(t.Context(), plain.Key); err != nil || got.Children != nil {
+		t.Fatalf("GetTask plain = %+v, %v; want no children", got.Children, err)
+	}
+}

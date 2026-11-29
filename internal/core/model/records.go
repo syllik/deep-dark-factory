@@ -30,11 +30,22 @@ type Task struct {
 	DependsOn     []string   `json:"dependsOn,omitempty"`
 	AgentDefaults []Decision `json:"agentDefaults,omitempty"`
 	PlannerRisk   RiskClass  `json:"plannerRisk,omitempty"`
-	CreatedAt     time.Time  `json:"createdAt"`
-	UpdatedAt     time.Time  `json:"updatedAt"`
+	// Children is the Planner's DECOMPOSE plan of a request; empty means
+	// none.
+	Children  []ChildPlan `json:"children,omitempty"`
+	CreatedAt time.Time   `json:"createdAt"`
+	UpdatedAt time.Time   `json:"updatedAt"`
 	// TeardownAt records when the task's run cell was destroyed and
 	// verified (spec §4.5 teardown record).
 	TeardownAt *time.Time `json:"teardownAt,omitempty"`
+}
+
+// ChildPlan is one child of a DECOMPOSE plan.
+type ChildPlan struct {
+	Title string `json:"title"`
+	Spec  string `json:"spec"`
+	// Key is the stored child's key once created; empty until then.
+	Key TaskKey `json:"key,omitempty"`
 }
 
 // RoutingEntry is the routing entry a run used (spec §7.2).

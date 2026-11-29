@@ -36,7 +36,7 @@ func validate(record string, checks ...fieldCheck) error {
 }
 
 // Validate reports a missing, unknown or duplicate enum value, an invalid
-// key or an invalid agent default.
+// key, an invalid agent default or an invalid child plan.
 func (t Task) Validate() error {
 	checks := []fieldCheck{
 		required("key", t.Key, ParseTaskKey),
@@ -64,6 +64,14 @@ func (t Task) Validate() error {
 			}
 			return nil
 		})
+	}
+	for i, c := range t.Children {
+		checks = append(checks, func(record string) error {
+			if c.Title == "" || c.Spec == "" {
+				return fmt.Errorf("validate %s: field children[%d]: empty title or spec", record, i)
+			}
+			return nil
+		}, optional(fmt.Sprintf("children[%d].key", i), c.Key, ParseTaskKey))
 	}
 	return validate("task", checks...)
 }
