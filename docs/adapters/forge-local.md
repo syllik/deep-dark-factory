@@ -37,6 +37,7 @@ Status: implemented in M2
 - Permissions: owned by `ddf`; directories mode 0700, files mode 0600.
 - Format marker: a file `format` holding `ddf.forge-local/v1`. A missing `format` file in a non-empty directory, or any other value, makes the adapter refuse to start (fail-closed). An empty directory is initialised with the marker.
 - The daemon alone writes task, change, review and check records and the counter; it runs as a single instance under its instance lock, so task numbers come from one counter. `ddf ask` and `ddf answer` only add new, uniquely named files to `inbox/` and `answers/<n>/` (atomic writes, below) and never change an existing file.
+- The one exception: the operator marks a forge-local change as draft by editing its change record to set `"draft": true` (the forge-local equivalent of converting a pull request to draft), and clears it the same way. No daemon write sets or clears `draft`, and every daemon write of the record keeps it.
 
 ```text
 <data>/forge-local/<project id>/
@@ -60,7 +61,7 @@ Status: implemented in M2
 |---|---|
 | task (`tasks/<n>.json`) | number; kind `task` \| `request`; title; body; state `open` \| `closed`; labels; parent key; task-key marker when DDF created it; created by; source file name and content digest (inbox ones); comments |
 | answer (`answers/<n>/<unique>.json`) | body; author; time |
-| change (`changes/<id>.json`) | id; kind `change` \| `revert`; branch; base branch; head SHA; title; body; task-key marker; state `open` \| `merged` \| `closed`; merge SHA; `revertOf` |
+| change (`changes/<id>.json`) | id; kind `change` \| `revert`; branch; base branch; head SHA; title; body; task-key marker; state `open` \| `merged` \| `closed`; `draft` (optional boolean, absent is not draft); merge SHA; `revertOf` |
 | check attempt (`checks/<head sha>/<attempt>.json`) | name `verify`; head SHA; attempt number; status `running` \| `passed` \| `failed` \| `lost`; run ID; start and finish times |
 | review projection (`reviews/…/<reviewer id>.json`) | change id; head SHA; reviewer; verdict; body |
 

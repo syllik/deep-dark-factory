@@ -10,7 +10,7 @@ GitHub is the first forge adapter, not the core abstraction. Rationale: [spec §
 
 Every forge adapter implements these operations ([spec §4.2](../specs/2026-11-03-ddf-v1-design.md#42-ports-and-v1-adapters)):
 
-- list candidate tasks; read intake actor; create task (with task-key marker); find change by task key;
+- list candidate tasks; read intake actor; create task (with task-key marker); find change by task key (with its head, open and draft state);
 - publish change; update change body; update branch from base;
 - read checks for a head; rerun checks;
 - post review; read answers and their authors;

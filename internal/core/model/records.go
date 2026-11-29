@@ -142,17 +142,31 @@ type Finding struct {
 }
 
 // Question is a question to the owner, such as a Planner ASK, and its
-// answer once given (spec §5.2 owner answers).
+// answer once given (spec §5.2 owner answers). HeadSHA is the change head a
+// merge-refusal question asks about and Entries its unapproved hard-stop
+// entries; an answer approves exactly those entries.
 type Question struct {
-	Key         TaskKey    `json:"key"`
-	ID          string     `json:"id"`
-	Category    string     `json:"category"`
-	Text        string     `json:"text"`
-	Paths       []string   `json:"paths,omitempty"`
-	Answer      string     `json:"answer,omitempty"`
-	AnswerActor string     `json:"answerActor,omitempty"`
-	AskedAt     time.Time  `json:"askedAt"`
-	AnsweredAt  *time.Time `json:"answeredAt,omitempty"`
+	Key         TaskKey         `json:"key"`
+	ID          string          `json:"id"`
+	Category    string          `json:"category"`
+	Text        string          `json:"text"`
+	Paths       []string        `json:"paths,omitempty"`
+	HeadSHA     string          `json:"headSha,omitempty"`
+	Entries     []QuestionEntry `json:"entries,omitempty"`
+	Answer      string          `json:"answer,omitempty"`
+	AnswerActor string          `json:"answerActor,omitempty"`
+	AskedAt     time.Time       `json:"askedAt"`
+	AnsweredAt  *time.Time      `json:"answeredAt,omitempty"`
+}
+
+// QuestionEntry is one hard-stop entry a question asks about; it mirrors
+// policy.HardStopEntry, which model cannot import. Mode and BlobID are empty
+// when Deleted.
+type QuestionEntry struct {
+	Path    string `json:"path"`
+	Deleted bool   `json:"deleted,omitempty"`
+	Mode    string `json:"mode,omitempty"`
+	BlobID  string `json:"blobId,omitempty"`
 }
 
 // Decision is an AGENT-DEFAULT decision proposed by the Planner for a task

@@ -51,6 +51,9 @@ type Store interface {
 	SetPauseReason(ctx context.Context, reason model.PauseReason, detail string, at time.Time) (bool, error)
 	ListPauseReasons(ctx context.Context) ([]store.PauseReason, error)
 	ClearPauseReasons(ctx context.Context, reasons ...model.PauseReason) ([]model.PauseReason, error)
+	ListQuestions(ctx context.Context, key model.TaskKey) ([]model.Question, error)
+	AskQuestion(ctx context.Context, t model.Task, q model.Question, ev model.Event) error
+	AnswerQuestion(ctx context.Context, t model.Task, q model.Question, ev model.Event) error
 }
 
 var _ Store = (*store.Store)(nil)
