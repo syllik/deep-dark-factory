@@ -3,6 +3,7 @@ package daemon
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -18,20 +19,49 @@ import (
 // the persisted Rerun flag of lifecycle.RouteMergeCI.
 const eventMergeCIRerun = "merge-ci-rerun"
 
-// mergeCommit is one DDF merge commit the revert scan watches: the merged
-// change of kind change of a task in done.
+// mergeCommitAction is what the revert scan does with one mergeCommit.
+type mergeCommitAction int
+
+const (
+	// mergeCommitResume resumes a stored revert at the reopen step.
+	mergeCommitResume mergeCommitAction = iota
+	// mergeCommitRoute reads the checks and routes a red result.
+	mergeCommitRoute
+	// mergeCommitOrphan checks for a forge revert that was never recorded.
+	mergeCommitOrphan
+)
+
+// mergeCommit is one DDF merge commit the revert scan visits: a merged
+// change of kind change of a task in done, with what the scan does with it.
+// revertID is the paired stored revert change of a resume.
 type mergeCommit struct {
-	task   model.Task
-	change model.Change
+	task     model.Task
+	change   model.Change
+	action   mergeCommitAction
+	revertID string
 }
 
 // revertScan applies the revert rule (spec §5.2 Revert,
-// lifecycle.md#revert) to every DDF merge commit merged within
-// lifecycle.RevertRedWindow before now, once per live tick. paused is the
-// tick's pause read: while paused no check run starts, but an in-flight
-// revert still converges. Commits DDF did not merge are never read, so a
-// human merge is never attributed. Any error ends the tick, except a failed
-// revert, which flags the task for the owner.
+// lifecycle.md#revert) to the DDF merge commits of tasks in done, once per
+// live tick. It visits three sets:
+//   - resume: the task's latest merged change of kind change has a stored
+//     revert change created at or after its merge. The scan resumes at the
+//     reopen step whatever the merge age, with no check read and no routing,
+//     so it never counts as a prior revert.
+//   - route: a merged change within lifecycle.RevertRedWindow before now with
+//     no paired stored revert change. Its checks are read and a red result
+//     is routed through lifecycle.RouteMergeCI.
+//   - orphan revert: a merged change outside the window with no paired stored
+//     revert change, whose merge commit had the one rerun and whose task has
+//     a succeeded live revert intent of that commit created at or after the
+//     merge. The forge revert change was opened but never recorded, so the
+//     task is flagged for the owner and stays in done; no forge write and no
+//     check read happen.
+//
+// paused is the tick's pause read: while paused no check run starts, but an
+// in-flight revert still converges. Commits DDF did not merge are never read,
+// so a human merge is never attributed. Any error ends the tick, except a
+// failed revert, which flags the task for the owner.
 func (e *Engine) revertScan(ctx context.Context, paused bool) error {
 	if e.settings.Mode != ports.WriteModeLive {
 		return nil
@@ -50,7 +80,6 @@ func (e *Engine) revertScan(ctx context.Context, paused bool) error {
 		return fmt.Errorf("revert scan: %w", err)
 	}
 	var commits []mergeCommit
-	reverts := map[model.TaskKey][]model.Change{}
 	for _, t := range tasks {
 		if t.State != model.TaskStateDone || slices.Contains(t.Flags, model.TaskFlagNeedsOwner) || held[t.Key] {
 			continue
@@ -59,13 +88,27 @@ func (e *Engine) revertScan(ctx context.Context, paused bool) error {
 		if err != nil {
 			return fmt.Errorf("revert scan: %w", err)
 		}
+		var reverts, merged []model.Change
 		for _, c := range changes {
 			switch {
 			case c.Kind == model.ChangeKindRevert:
-				reverts[t.Key] = append(reverts[t.Key], c)
-			case c.Kind == model.ChangeKindChange && c.MergeSHA != "" && c.MergedAt != nil &&
-				now.Sub(*c.MergedAt) <= lifecycle.RevertRedWindow:
-				commits = append(commits, mergeCommit{task: t, change: c})
+				reverts = append(reverts, c)
+			case c.Kind == model.ChangeKindChange && c.MergeSHA != "" && c.MergedAt != nil:
+				merged = append(merged, c)
+			}
+		}
+		for i, c := range merged {
+			rv, paired := revertOf(reverts, c)
+			switch {
+			case paired && i == len(merged)-1:
+				commits = append(commits, mergeCommit{task: t, change: c, action: mergeCommitResume, revertID: rv.ID})
+			case paired:
+				// Only the latest merge resumes: an older merge and its revert
+				// never reopen a task merged again since.
+			case now.Sub(*c.MergedAt) <= lifecycle.RevertRedWindow:
+				commits = append(commits, mergeCommit{task: t, change: c, action: mergeCommitRoute})
+			default:
+				commits = append(commits, mergeCommit{task: t, change: c, action: mergeCommitOrphan})
 			}
 		}
 	}
@@ -73,26 +116,96 @@ func (e *Engine) revertScan(ctx context.Context, paused bool) error {
 		return cmp.Or(a.change.MergedAt.Compare(*b.change.MergedAt), cmp.Compare(a.task.Key, b.task.Key))
 	})
 	ranChecks := false
+	var reruns map[string]bool
+	flagged := map[model.TaskKey]bool{}
 	for _, mc := range commits {
-		if rv, ok := revertOf(reverts[mc.task.Key], mc.change); ok {
-			// The revert was already opened: resume at the reopen step,
-			// without routing again, so it never counts as a prior revert.
-			if err := e.resumeReverted(ctx, mc.task, mc.change.MergeSHA, rv.ID); err != nil {
+		switch mc.action {
+		case mergeCommitResume:
+			if err := e.resumeReverted(ctx, mc.task, mc.change.MergeSHA, mc.revertID); err != nil {
 				return fmt.Errorf("revert scan: %w", err)
 			}
-			continue
-		}
-		if !paused && !ranChecks && e.deps.Checks != nil {
-			ranChecks = true
-			if err := e.deps.Checks.RunChecks(ctx); err != nil {
-				return fmt.Errorf("revert scan: %w", err)
+		case mergeCommitRoute:
+			if !paused && !ranChecks && e.deps.Checks != nil {
+				ranChecks = true
+				if err := e.deps.Checks.RunChecks(ctx); err != nil {
+					return fmt.Errorf("revert scan: %w", err)
+				}
 			}
-		}
-		if err := e.routeMergeCommit(ctx, mc, now); err != nil {
-			return fmt.Errorf("revert scan: merge commit %s: %w", mc.change.MergeSHA, err)
+			if err := e.routeMergeCommit(ctx, mc, now); err != nil {
+				return fmt.Errorf("revert scan: merge commit %s: %w", mc.change.MergeSHA, err)
+			}
+		case mergeCommitOrphan:
+			if flagged[mc.task.Key] {
+				continue
+			}
+			if reruns == nil {
+				if reruns, err = e.mergeCIReruns(ctx); err != nil {
+					return fmt.Errorf("revert scan: %w", err)
+				}
+			}
+			if !reruns[mc.change.MergeSHA] {
+				continue
+			}
+			done, err := e.flagOrphanRevert(ctx, mc)
+			if err != nil {
+				return fmt.Errorf("revert scan: merge commit %s: %w", mc.change.MergeSHA, err)
+			}
+			flagged[mc.task.Key] = done
+		default:
+			return fmt.Errorf("revert scan: unknown merge commit action %d", mc.action)
 		}
 	}
 	return nil
+}
+
+// mergeCIReruns returns the merge commits named by a merge-ci-rerun global
+// event.
+func (e *Engine) mergeCIReruns(ctx context.Context) (map[string]bool, error) {
+	events, err := e.deps.Store.ListEvents(ctx, "")
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]bool{}
+	for _, ev := range events {
+		if ev.Type == eventMergeCIRerun && len(ev.Commits) == 1 {
+			out[ev.Commits[0]] = true
+		}
+	}
+	return out, nil
+}
+
+// flagOrphanRevert flags the task of mc for the owner, keeping it in done,
+// when a succeeded live revert intent of its merge commit was created at or
+// after the merge: the forge revert change exists but was never recorded
+// within the window. It reports whether the task was flagged.
+func (e *Engine) flagOrphanRevert(ctx context.Context, mc mergeCommit) (bool, error) {
+	sha := mc.change.MergeSHA
+	intents, err := e.deps.Store.ListIntents(ctx, mc.task.Key)
+	if err != nil {
+		return false, err
+	}
+	for _, in := range intents {
+		if in.Operation != model.IntentOperationRevert || in.Status != model.IntentStatusSucceeded || in.DryRun ||
+			in.CreatedAt.Before(*mc.change.MergedAt) {
+			continue
+		}
+		var args revertArgs
+		if err := json.Unmarshal(in.Args, &args); err != nil {
+			return false, fmt.Errorf("revert intent %s args: %w", in.ID, err)
+		}
+		if args.MergeSHA != sha {
+			continue
+		}
+		reason := fmt.Sprintf("revert change %s of merge commit %s opened on the forge but not recorded within the 24 h window",
+			in.ObjectID, sha)
+		e.deps.Logger.Warn("unrecorded revert change; task needs the owner", "key", string(mc.task.Key),
+			"mergeSha", sha, "changeId", in.ObjectID)
+		if _, err := e.apply(ctx, mc.task, *ownerOutcome(statusOf(mc.task), reason), nil); err != nil {
+			return false, err
+		}
+		return true, nil
+	}
+	return false, nil
 }
 
 // revertOf returns the stored revert change of the task created at or after
