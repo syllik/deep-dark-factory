@@ -9,6 +9,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/syllik/deep-dark-factory/internal/adapters/forge/local"
 	"github.com/syllik/deep-dark-factory/internal/core/model"
 	"github.com/syllik/deep-dark-factory/internal/core/ports"
 	"github.com/syllik/deep-dark-factory/internal/daemon"
@@ -260,6 +261,222 @@ func TestTick_DecomposeRestartNoDuplicates(t *testing.T) {
 	}
 	if n := len(createTaskIntents(t, e, parentKey)); n != 3 {
 		t.Errorf("create-task intents = %d, want 3 (child 1 twice, child 2 once)", n)
+	}
+}
+
+// restartAfterChildFailure runs a DECOMPOSE of 2 children whose child 1
+// store write fails after the forge created it, reopens the store and
+// returns the parent key and the key of child 1 on the forge.
+func restartAfterChildFailure(t *testing.T, e *engEnv, fired *bool) (parentKey, childKey model.TaskKey) {
+	t.Helper()
+	e.addInbox(t)
+	e.agent.Script(model.RolePlanner, fakes.AgentStep{Result: plannerDecompose(2)})
+	tickEngine(t, e.engine, 2)
+	if err := e.engine.Tick(t.Context()); err == nil || !*fired {
+		t.Fatalf("tick 3 err = %v fired=%v, want the injected failure", err, *fired)
+	}
+	parentKey = parentKeyOf(t, e)
+	cands, err := e.forge.ListCandidateTasks(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range cands {
+		key, err := model.NewTaskKey(c.Source)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if key != parentKey {
+			if childKey != "" {
+				t.Fatalf("forge candidates = %+v, want the parent and child 1", cands)
+			}
+			childKey = key
+		}
+	}
+	if childKey == "" {
+		t.Fatalf("forge candidates = %+v, want child 1", cands)
+	}
+	e.reopenStore(t)
+	return parentKey, childKey
+}
+
+// The forge created child 1 but storing it failed; a restarted engine that
+// allows the daemon actor takes child 1 in at intake, then repairs it into
+// the parent's child.
+func TestTick_DecomposeRestartChildTakenIn(t *testing.T) {
+	fired := false
+	allowDaemon := func(s *daemon.Settings, _ *daemon.Deps) {
+		s.AllowedActors = append(append([]string(nil), s.AllowedActors...), local.Daemon.ID)
+	}
+	e := newEngEnv(t, ports.WriteModeLive, func(s *daemon.Settings, d *daemon.Deps) {
+		allowDaemon(s, d)
+		d.Store = failChildStore{Store: d.Store, mu: &sync.Mutex{}, fired: &fired}
+	})
+	parentKey, childKey := restartAfterChildFailure(t, e, &fired)
+	eng := e.newEngine(t, allowDaemon)
+	tickEngine(t, eng, 1)
+	events, err := e.store.ListEvents(t.Context(), childKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var types []string
+	for _, ev := range events {
+		types = append(types, ev.Type)
+	}
+	if want := []string{"intake", "child-repaired"}; !slices.Equal(types, want) {
+		t.Errorf("child 1 event types = %v, want %v", types, want)
+	}
+	parent := checkChildren(t, e, parentKey, 2)
+	if parent.Children[0].Key != childKey {
+		t.Errorf("child 1 key = %s, want %s", parent.Children[0].Key, childKey)
+	}
+	for i, c := range parent.Children {
+		child, err := e.store.GetTask(t.Context(), c.Key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if child.State != model.TaskStateReady {
+			t.Errorf("child %d state = %s, want ready", i+1, child.State)
+		}
+	}
+	if n := plannerCalls(e); n != 1 {
+		t.Errorf("planner calls = %d, want 1", n)
+	}
+}
+
+// failGetStore fails the 2nd GetTask of key once.
+type failGetStore struct {
+	daemon.Store
+	key model.TaskKey
+	mu  *sync.Mutex
+	n   *int
+}
+
+func (s failGetStore) GetTask(ctx context.Context, key model.TaskKey) (model.Task, error) {
+	s.mu.Lock()
+	fire := false
+	if key == s.key {
+		*s.n++
+		fire = *s.n == 2
+	}
+	s.mu.Unlock()
+	if fire {
+		return model.Task{}, errors.New("injected child read failure")
+	}
+	return s.Store.GetTask(ctx, key)
+}
+
+// Child 1 is taken in at intake but the parent's step fails in the same
+// tick; in the next tick the parent repairs child 1 before child 1's own
+// step, which must act on the repaired child, not the inbox snapshot.
+func TestTick_DecomposeRepairedChildStepsFresh(t *testing.T) {
+	fired := false
+	allowDaemon := func(s *daemon.Settings, _ *daemon.Deps) {
+		s.AllowedActors = append(append([]string(nil), s.AllowedActors...), local.Daemon.ID)
+	}
+	e := newEngEnv(t, ports.WriteModeLive, func(s *daemon.Settings, d *daemon.Deps) {
+		allowDaemon(s, d)
+		d.Store = failChildStore{Store: d.Store, mu: &sync.Mutex{}, fired: &fired}
+	})
+	parentKey, childKey := restartAfterChildFailure(t, e, &fired)
+	calls := 0
+	eng := e.newEngine(t, func(s *daemon.Settings, d *daemon.Deps) {
+		allowDaemon(s, d)
+		d.Store = failGetStore{Store: d.Store, key: childKey, mu: &sync.Mutex{}, n: &calls}
+	})
+	if err := eng.Tick(t.Context()); err == nil || calls < 2 {
+		t.Fatalf("tick 1 err = %v calls=%d, want the injected read failure", err, calls)
+	}
+	tickEngine(t, eng, 1)
+	child, err := e.store.GetTask(t.Context(), childKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if child.State != model.TaskStateReady || child.ParentKey != parentKey ||
+		child.Title != "Child 1" || child.Spec != "Do part 1." {
+		t.Errorf("child 1 = %s parent=%s title=%q spec=%q, want ready under %s with the plan's title and spec",
+			child.State, child.ParentKey, child.Title, child.Spec, parentKey)
+	}
+	events, err := e.store.ListEvents(t.Context(), childKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var types []string
+	for _, ev := range events {
+		types = append(types, ev.Type)
+	}
+	repaired := slices.Index(types, "child-repaired")
+	if !slices.Contains(types, "intake") || repaired < 0 || slices.Contains(types[repaired:], "transition") {
+		t.Errorf("child 1 event types = %v, want intake, child-repaired and no transition after it", types)
+	}
+	tickEngine(t, eng, 1)
+	checkChildren(t, e, parentKey, 2)
+	if n := plannerCalls(e); n != 1 {
+		t.Errorf("planner calls = %d, want 1", n)
+	}
+}
+
+// A task stored at child 1's key that belongs to another parent is not
+// repaired: the parent records no key and goes to needs-owner.
+func TestTick_DecomposeStoredChildNotOursNeedsOwner(t *testing.T) {
+	fired := false
+	e := newEngEnv(t, ports.WriteModeLive, func(_ *daemon.Settings, d *daemon.Deps) {
+		d.Store = failChildStore{Store: d.Store, mu: &sync.Mutex{}, fired: &fired}
+	})
+	parentKey, childKey := restartAfterChildFailure(t, e, &fired)
+	stored, err := e.store.GetTask(t.Context(), parentKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := e.clock.Now()
+	otherSrc := model.TaskSource{Forge: stored.Forge, Repository: stored.Repository, SourceKind: stored.SourceKind, SourceID: "999"}
+	otherKey, err := model.NewTaskKey(otherSrc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := model.Task{
+		Key: otherKey, Forge: otherSrc.Forge, Repository: otherSrc.Repository, SourceKind: otherSrc.SourceKind,
+		SourceID: otherSrc.SourceID, Kind: model.TaskKindTask, State: model.TaskStateInbox, Priority: model.PriorityNormal,
+		Title: "other", CreatedAt: now, UpdatedAt: now,
+	}
+	if err := e.store.CreateTask(t.Context(), other, model.Event{Key: otherKey, Type: "intake", At: now}); err != nil {
+		t.Fatal(err)
+	}
+	cands, err := e.forge.ListCandidateTasks(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var src model.TaskSource
+	for _, c := range cands {
+		if key, _ := model.NewTaskKey(c.Source); key == childKey {
+			src = c.Source
+		}
+	}
+	stored = model.Task{
+		Key: childKey, Forge: src.Forge, Repository: src.Repository, SourceKind: src.SourceKind, SourceID: src.SourceID,
+		Kind: model.TaskKindTask, ParentKey: otherKey, State: model.TaskStateInbox, Priority: model.PriorityNormal,
+		Title: "x", CreatedAt: now, UpdatedAt: now,
+	}
+	if err := e.store.CreateTask(t.Context(), stored, model.Event{Key: childKey, Type: "intake", At: now}); err != nil {
+		t.Fatal(err)
+	}
+	eng := e.newEngine(t, nil)
+	tickEngine(t, eng, 1)
+	parent, err := e.store.GetTask(t.Context(), parentKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(parent.Flags, model.TaskFlagNeedsOwner) {
+		t.Errorf("parent flags = %v, want needs-owner", parent.Flags)
+	}
+	if len(parent.Children) != 2 || parent.Children[0].Key != "" {
+		t.Errorf("parent children = %+v, want child 1 without a key", parent.Children)
+	}
+	got, err := e.store.GetTask(t.Context(), childKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.ParentKey != otherKey || got.Title != "x" {
+		t.Errorf("stored task at child 1 key = %+v, want its parent and title kept", got)
 	}
 }
 
