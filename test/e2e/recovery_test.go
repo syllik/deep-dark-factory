@@ -197,9 +197,11 @@ func TestE2E_RestartMidRunRecovers(t *testing.T) {
 // store, after it), so no intent is left pending, and the ticks after the
 // restart create no second task and no second change.
 //
-// The crash leaves the task in publishing. Its patch is never stored, so
-// after the restart only the owner can decide (#146): the engine flags the
-// task needs-owner instead of publishing again.
+// The crash leaves the task in publishing. Its patch is never stored, and
+// both crash points come after the revision's push intent succeeded, so
+// the forge outcome of the revision is not provably empty and the owner
+// decides (#146, #190): the engine flags the task needs-owner instead of
+// publishing again or rerunning the Executor.
 func TestE2E_RestartMidIntentNoDuplicateTaskOrChange(t *testing.T) {
 	cases := []struct {
 		name string
@@ -304,5 +306,93 @@ func TestE2E_RestartMidIntentNoDuplicateTaskOrChange(t *testing.T) {
 				t.Errorf("stored changes = %+v, want the adopted change %s at %s", stored, info.ID, info.HeadSHA)
 			}
 		})
+	}
+}
+
+// TestE2E_RestartInPublishingBeforePushReruns (#190): the daemon dies after
+// the task's transition to publishing and before the revision's push
+// intent exists, so the revision wrote nothing to the forge. After the
+// restart the task returns to running with no flag, the Executor runs again
+// within the run budget and the task is merged, with one task and one
+// change on the forge and no intent left pending.
+func TestE2E_RestartInPublishingBeforePushReruns(t *testing.T) {
+	e := newEnv(t, "merge-integration", "merge-integration")
+	e.addInbox(t)
+	e.script()
+	e.recoveryCrashWhen(func() bool {
+		task, found := e.task(t)
+		if !found || task.State != model.TaskStatePublishing {
+			return false
+		}
+		ins, err := e.obs.ListIntents(t.Context(), e.key)
+		if err != nil {
+			t.Errorf("list intents: %v", err)
+			return false
+		}
+		return !slices.ContainsFunc(ins, func(in model.Intent) bool { return in.Operation == model.IntentOperationPush })
+	}, nil)
+	e.recoveryTickUntilCrash(t)
+
+	task, found := e.task(t)
+	if !found || task.State != model.TaskStatePublishing || len(task.Flags) != 0 {
+		t.Fatalf("task at the crash = %s %v found %v, want publishing without flags", task.State, task.Flags, found)
+	}
+	ins, err := e.obs.ListIntents(t.Context(), e.key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, in := range ins {
+		if in.Operation == model.IntentOperationPush || in.Operation == model.IntentOperationOpenChange {
+			t.Fatalf("intents at the crash = %+v, want no push or open-change intent", ins)
+		}
+	}
+	atCrash := len(e.executorRuns(t, model.RunPurposeInitial))
+	if atCrash != 1 {
+		t.Fatalf("executor runs at the crash = %d, want 1", atCrash)
+	}
+	if n := e.recoveryCount(t, "changes"); n != 0 {
+		t.Fatalf("forge-local change records at the crash = %d, want 0", n)
+	}
+
+	e.reopen(t)
+	e.agent.Script(model.RoleExecutor, executorWrite("Added hello.txt.", "hello\n"))
+	e.tick(t)
+	if task, _ = e.task(t); task.State != model.TaskStateRunning || len(task.Flags) != 0 {
+		t.Fatalf("task after the first tick after the restart = %s %v, want running without flags", task.State, task.Flags)
+	}
+
+	task = e.tickUntil(t, model.TaskStateDone)
+	if len(task.Flags) != 0 || task.HitStop {
+		t.Errorf("task flags %v hitStop %v, want none", task.Flags, task.HitStop)
+	}
+	if strings.Contains(e.logs.String(), "task in publishing without its patch") {
+		t.Errorf("logs give the needs-owner publishing reason:\n%s", e.logs.String())
+	}
+	if n := len(e.executorRuns(t, model.RunPurposeInitial)); n <= atCrash {
+		t.Errorf("executor runs = %d, want more than %d at the crash", n, atCrash)
+	}
+	all, err := e.obs.ListRuns(t.Context(), e.key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := len(all); n > 12 {
+		t.Errorf("runs of the task = %d, want within maxRunsPerTask 12", n)
+	}
+	e.recoveryNoPendingIntents(t)
+	tasks, err := e.obs.ListTasks(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(tasks) != 1 || tasks[0].Key != e.key {
+		t.Errorf("stored tasks = %+v, want only %s", tasks, e.key)
+	}
+	if n := e.forgeTaskCount(t); n != 1 {
+		t.Errorf("forge-local task records = %d, want 1", n)
+	}
+	if n := e.recoveryCount(t, "changes"); n != 1 {
+		t.Errorf("forge-local change records = %d, want 1", n)
+	}
+	if c := e.change(t); c.MergeSHA == "" {
+		t.Errorf("stored change = %+v, want merged", c)
 	}
 }

@@ -250,10 +250,7 @@ func (e *Engine) step(ctx context.Context, it tickTask, dec scheduler.Decision) 
 	case model.TaskStateCI:
 		return e.checkCI(ctx, t)
 	case model.TaskStatePublishing:
-		// A task left in publishing lost its in-memory patch, which is
-		// never stored; only the owner can decide (#146).
-		_, err := e.apply(ctx, t, *ownerOutcome(statusOf(t), "task in publishing without its patch"), nil)
-		return err
+		return e.recoverPublishing(ctx, t)
 	case model.TaskStateReview:
 		return e.review(ctx, it)
 	case model.TaskStateMerge:
