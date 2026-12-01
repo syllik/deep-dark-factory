@@ -150,7 +150,8 @@ func TestRouteMerge(t *testing.T) {
 	})
 	t.Run("task closed leaves", func(t *testing.T) {
 		got, err := lifecycle.RouteMerge(m, lifecycle.MergeResultTaskClosed)
-		check(t, got, err, lifecycle.Outcome{State: model.TaskStateMerge, Action: lifecycle.ActionLeave, Reason: "task-closed"})
+		check(t, got, err, lifecycle.Outcome{State: model.TaskStateMerge, Flag: model.TaskFlagHold,
+			Action: lifecycle.ActionLeave, Reason: "task closed by a human"})
 	})
 	t.Run("not in merge", func(t *testing.T) {
 		_, err := lifecycle.RouteMerge(st(model.TaskStateCI), lifecycle.MergeResultMerged)
@@ -158,6 +159,32 @@ func TestRouteMerge(t *testing.T) {
 	})
 	t.Run("unknown result", func(t *testing.T) {
 		_, err := lifecycle.RouteMerge(m, "bogus")
+		checkErr(t, err, lifecycle.ErrInvalidInput)
+	})
+}
+
+func TestRouteTaskClosed(t *testing.T) {
+	for _, s := range []model.TaskState{
+		model.TaskStateInbox, model.TaskStatePlanning, model.TaskStateReady, model.TaskStateWaiting,
+		model.TaskStateRunning, model.TaskStatePublishing, model.TaskStateCI, model.TaskStateReview,
+		model.TaskStateFixing, model.TaskStateMerge,
+	} {
+		t.Run(string(s), func(t *testing.T) {
+			got, err := lifecycle.RouteTaskClosed(st(s))
+			check(t, got, err, lifecycle.Outcome{State: s, Flag: model.TaskFlagHold,
+				Action: lifecycle.ActionLeave, Reason: "task closed by a human"})
+		})
+	}
+	t.Run("done", func(t *testing.T) {
+		_, err := lifecycle.RouteTaskClosed(st(model.TaskStateDone))
+		checkErr(t, err, lifecycle.ErrInvalidTransition)
+	})
+	t.Run("flagged", func(t *testing.T) {
+		_, err := lifecycle.RouteTaskClosed(st(model.TaskStateMerge, model.TaskFlagNeedsOwner))
+		checkErr(t, err, lifecycle.ErrFlagged)
+	})
+	t.Run("unknown state", func(t *testing.T) {
+		_, err := lifecycle.RouteTaskClosed(st("bogus"))
 		checkErr(t, err, lifecycle.ErrInvalidInput)
 	})
 }

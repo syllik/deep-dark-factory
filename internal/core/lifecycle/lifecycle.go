@@ -156,7 +156,21 @@ func RouteMerge(s Status, r MergeResult) (Outcome, error) {
 	case MergeResultHeadMoved:
 		return Outcome{State: model.TaskStateCI, Reason: string(r)}, nil
 	case MergeResultTaskClosed:
-		return Outcome{State: s.State, Action: ActionLeave, Reason: string(r)}, nil
+		return RouteTaskClosed(s)
 	}
 	return Outcome{}, fmt.Errorf("%w: merge result %q", ErrInvalidInput, r)
+}
+
+// RouteTaskClosed routes a task whose forge task a human closed
+// (lifecycle.md#merge-refusals): it leaves the conveyor with the flag hold,
+// its state unchanged and its open change left for the human. A task in
+// done is closed by DDF itself and is ErrInvalidTransition.
+func RouteTaskClosed(s Status) (Outcome, error) {
+	if err := validate(s); err != nil {
+		return Outcome{}, err
+	}
+	if s.State == model.TaskStateDone {
+		return Outcome{}, fmt.Errorf("%w: task closed in state %s", ErrInvalidTransition, s.State)
+	}
+	return Outcome{State: s.State, Flag: model.TaskFlagHold, Action: ActionLeave, Reason: "task closed by a human"}, nil
 }

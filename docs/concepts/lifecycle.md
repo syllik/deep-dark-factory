@@ -153,7 +153,7 @@ Gate refusals map to transitions ([spec §5.2](../specs/2026-11-03-ddf-v1-design
 | `hit_stop` set (§6.6 condition 2) and no other row applies, including the owner-answered revision and a head already asked about | stay, no new `needs-owner`: the change waits at `propose` for a human to merge or close it (§6.4) |
 | flag or global pause | stay |
 | change converted to draft or closed by a human | `hold`, notify |
-| task closed by a human | leaves the conveyor; open change left for the human |
+| task closed by a human | leaves the conveyor (`hold`, no forge write); open change left for the human |
 | mergeable state unknown, forge read error | stay, backoff |
 | head moved during merge | `ci` for the new head |
 

@@ -81,7 +81,10 @@ type wontFix struct {
 // persisted global pause set is non-empty, ingest, intake of new candidates,
 // the answer step for every listed task flagged needs-owner and at most one
 // step for every listed task without flags and without a pending intent,
-// each on the task re-read from the store right before it. Any error ends
+// each on the task re-read from the store right before it. Before the
+// steps, every stored task without flags, not in done and without a pending
+// intent whose key is not among the candidates (its forge task was closed
+// by a human) leaves the conveyor with hold and no forge write. Any error ends
 // the tick (fail closed); the next tick starts from the stored state. With
 // a Lock set, Tick refuses to run until Recover has succeeded on this
 // engine.
@@ -117,11 +120,13 @@ func (e *Engine) Tick(ctx context.Context) error {
 		return fmt.Errorf("tick: list candidate tasks: %w", err)
 	}
 	var items []tickTask
+	listed := map[model.TaskKey]bool{}
 	for _, c := range cands {
 		key, err := model.NewTaskKey(c.Source)
 		if err != nil {
 			return fmt.Errorf("tick: %w", err)
 		}
+		listed[key] = true
 		t, err := e.deps.Store.GetTask(ctx, key)
 		switch {
 		case err == nil:
@@ -148,6 +153,9 @@ func (e *Engine) Tick(ctx context.Context) error {
 		if _, ok := held[in.Key]; !ok {
 			held[in.Key] = in.ID
 		}
+	}
+	if err := e.leaveClosed(ctx, listed, held); err != nil {
+		return fmt.Errorf("tick: %w", err)
 	}
 	for _, it := range items {
 		// An earlier step of this tick may have rewritten the task (a parent repairing its child, #179).
