@@ -299,8 +299,9 @@ func TestE2E_MergeRefusals(t *testing.T) {
 		e := refusalAtMerge(t)
 		e.editForgeTask(t, 1, func(m map[string]any) { m["state"] = "closed" })
 
+		// The first tick sets hold; a flagged task gets no later step.
 		for range 3 {
-			refusalWant(t, e.refusalStep(t), model.TaskStateMerge)
+			refusalWant(t, e.refusalStep(t), model.TaskStateMerge, model.TaskFlagHold)
 		}
 		e.refusalNoMerge(t, e.seed)
 		f := e.reopenForge(t)

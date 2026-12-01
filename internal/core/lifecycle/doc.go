@@ -13,6 +13,8 @@
 //   - the task flags needs-owner, hold and failed (SetFlag, ClearFlag): a
 //     flagged task is off the conveyor, and every transition and verdict
 //     routing function refuses it with ErrFlagged and moves nothing;
+//   - a task closed by a human (RouteTaskClosed): it leaves the conveyor
+//     with hold, its state unchanged;
 //   - the outcome of a merge attempt (RouteMerge) and the mapping of
 //     gate.Decision refusals to transitions (RouteRefusals,
 //     lifecycle.md#merge-refusals);
