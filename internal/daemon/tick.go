@@ -543,6 +543,13 @@ func (e *Engine) publish(ctx context.Context, t model.Task, rv revision) (model.
 	} else if sync {
 		return t, nil, errors.New("publish: sync revision without a change")
 	}
+	if rv.kind == model.RunPurposeCorrection && rv.change != nil && s.Mode == ports.WriteModeLive {
+		// Stored before any forge write, so a crash after the push cannot
+		// lose it; the change body's list is lost to a later CI-fix (#166).
+		if err := e.storeWontFix(ctx, t, *rv.change, rv.wontFix); err != nil {
+			return t, nil, err
+		}
+	}
 	out, err := e.deps.Publisher.Prepare(ctx, publisher.Input{
 		Key: t.Key, RunID: rv.runID, TaskRef: t.SourceID, Title: t.Title,
 		Branch: branch, BaseBranch: s.Project.IntegrationBranch, BranchHead: branchHead,

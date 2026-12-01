@@ -715,3 +715,10 @@ Source: planner result of #157 (https://github.com/syllik/deep-dark-factory/issu
 - 2026-12-01 AGENT-DEFAULT: Which stored tasks are checked? → Only tasks on the conveyor: not done, no flags, no pending intent; done tasks are closed by DDF itself, flagged tasks are already off the conveyor, a pending intent is recovery's to reconcile. Task: #186.
 - 2026-12-01 AGENT-DEFAULT: What happens when the human reopens the forge task later? → Nothing automatic: the task stays flagged hold; resuming it is a later owner-facing feature. Task: #186.
 - 2026-12-01 AGENT-DEFAULT: Is the execution cell torn down when the task leaves the conveyor this way? → Not in this change: no flag sets teardown today and runs are not live between ticks; teardown on leave stays with the task-cell work (Issue #33). Task: #186.
+
+## 2026-12-02 Follow-up: keep the correction wontFix list across CI-fix revisions (Issue #166)
+
+- 2026-12-02 AGENT-DEFAULT: Where does the correction's wontFix list survive a CI-fix revision? → In the findings payload field wontFixReason (spec section 4 findings table), set by a new store method; no store column or migration. The forge change body keeps its Won't fix list as extra untrusted data. Task: #166.
+- 2026-12-02 AGENT-DEFAULT: When is the wontFix list stored? → Before a live correction revision of an existing change is published, so a crash after the push cannot lose it; a later correction batch on the same head overwrites it (unnamed blocking findings get an empty reason). Dry-run stores nothing. Task: #166.
+- 2026-12-02 AGENT-DEFAULT: Which findings get a wontFix reason? → The blocking findings of the latest review of each required role on the corrected head, matched by finding id; an id that names several of them sets each; an id that names none is not stored (it stays in the change body). Task: #166.
+- 2026-12-02 AGENT-DEFAULT: Is the stored reason sanitized? → Yes: redacted with the Publisher's secret pattern table and sanitized to one line, as the change body's Won't fix lines are. Task: #166.

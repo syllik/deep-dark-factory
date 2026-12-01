@@ -271,3 +271,63 @@ func TestReview_DecodeFailsClosed(t *testing.T) {
 		})
 	}
 }
+
+func TestReview_SetWontFixReasons(t *testing.T) {
+	s, _, key := reviewSetup(t)
+	r := newReview(key, "rv1", model.RoleR1, 1)
+	r.Verdict, r.BlockingCount = model.ReviewVerdictRequestChanges, 2
+	f1 := newFinding(r, "f1", true)
+	f1.Severity, f1.Category, f1.SecurityLevel = model.SeverityP0, model.FindingCategorySecurity, model.SecurityLevelHigh
+	f1.PriorID, f1.Routed, f1.Location, f1.FixHint = "old-f", model.FindingRouteFixing, "a.go:1", "check it"
+	f2 := newFinding(r, "f2", true)
+	f3 := newFinding(r, "f3", false)
+	mustCreateReview(t, s, r, f1, f2, f3)
+	list := func() []model.Finding {
+		t.Helper()
+		got, err := s.ListFindings(t.Context(), "rv1")
+		if err != nil {
+			t.Fatalf("ListFindings: %v", err)
+		}
+		return got
+	}
+
+	if err := s.SetWontFixReasons(t.Context(), key, "rv1", map[string]string{"f1": "by design", "f2": "out of scope"}); err != nil {
+		t.Fatalf("SetWontFixReasons: %v", err)
+	}
+	w1, w2 := f1, f2
+	w1.WontFixReason, w2.WontFixReason = "by design", "out of scope"
+	if got, want := list(), []model.Finding{w1, w2, f3}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("after set =\n%+v\nwant\n%+v", got, want)
+	}
+	stored, err := s.GetReview(t.Context(), "rv1")
+	if err != nil || !reflect.DeepEqual(stored, utcReview(r)) {
+		t.Fatalf("review changed: %+v, %v", stored, err)
+	}
+
+	// An empty reason clears it; an unnamed finding keeps its reason.
+	if err := s.SetWontFixReasons(t.Context(), key, "rv1", map[string]string{"f1": ""}); err != nil {
+		t.Fatalf("SetWontFixReasons clear: %v", err)
+	}
+	if got, want := list(), []model.Finding{f1, w2, f3}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("after clear =\n%+v\nwant\n%+v", got, want)
+	}
+
+	other := taskKey(t, "2")
+	for name, tc := range map[string]struct {
+		key     model.TaskKey
+		review  string
+		reasons map[string]string
+	}{
+		"unknown review":          {key, "missing", map[string]string{"f1": "x"}},
+		"unknown finding":         {key, "rv1", map[string]string{"nope": "x"}},
+		"unknown and valid named": {key, "rv1", map[string]string{"f1": "x", "f3": "y", "nope": "z"}},
+		"wrong task key":          {other, "rv1", map[string]string{"f1": "x"}},
+	} {
+		if err := s.SetWontFixReasons(t.Context(), tc.key, tc.review, tc.reasons); !errors.Is(err, store.ErrNotFound) {
+			t.Errorf("%s: err = %v, want ErrNotFound", name, err)
+		}
+		if got, want := list(), []model.Finding{f1, w2, f3}; !reflect.DeepEqual(got, want) {
+			t.Fatalf("%s: wrote =\n%+v\nwant\n%+v", name, got, want)
+		}
+	}
+}

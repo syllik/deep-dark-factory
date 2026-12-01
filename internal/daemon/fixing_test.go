@@ -205,12 +205,154 @@ func TestTick_CorrectionBatchToMerge(t *testing.T) {
 		!second.PriorFindings[0].Blocking || second.PriorFindings[0].HeadSHA != rev1.HeadSHA {
 		t.Errorf("re-review brief head %s prior %+v, want f1 of %s", second.Head, second.PriorFindings, rev1.HeadSHA)
 	}
+	if len(second.PriorFindings) == 1 && second.PriorFindings[0].WontFixReason != "the greeting text is final" {
+		t.Errorf("re-review prior f1 wontFixReason = %q, want the Executor's reason", second.PriorFindings[0].WontFixReason)
+	}
 	if !strings.Contains(second.ChangeBody, "- f1: the greeting text is final") {
 		t.Errorf("re-review change body = %q, want the won't-fix line", second.ChangeBody)
 	}
 	rs := storedReviews(t, e, task, rev2)
 	if len(rs) != 2 || rs[1].Round != 2 || rs[1].HeadSHA != rev2.HeadSHA || rs[1].Verdict != model.ReviewVerdictApprove {
 		t.Errorf("stored reviews = %+v, want round 2 APPROVE on %s", rs, rev2.HeadSHA)
+	}
+}
+
+// executorCIFix is a COMPLETE Executor step of a CI-fix batch writing
+// content to hello.txt, with its own summary and no wontFix.
+func executorCIFix(content string) fakes.AgentStep {
+	res := `{"schema":"ddf.executor.result/v1","verdict":"COMPLETE","summary":"Fixed the build.",` +
+		`"verify":{"commands":["make verify"],"passed":true}}`
+	return fakes.AgentStep{Result: []byte(res), Edits: []fakes.FileEdit{{Path: "hello.txt", Content: []byte(content)}}}
+}
+
+// r1Calls returns the agent calls of r1 in call order.
+func r1Calls(e *engEnv) []ports.AgentRunRequest {
+	var out []ports.AgentRunRequest
+	for _, c := range e.agent.Calls() {
+		if c.Role == model.RoleR1 {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// storedFinding returns the stored finding id of the first stored review of
+// the change of task.
+func storedFinding(t *testing.T, e *engEnv, task model.Task, c model.Change, id string) model.Finding {
+	t.Helper()
+	rs := storedReviews(t, e, task, c)
+	if len(rs) == 0 {
+		t.Fatal("no stored review")
+	}
+	fs, err := e.store.ListFindings(t.Context(), rs[0].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range fs {
+		if f.ID == id {
+			return f
+		}
+	}
+	t.Fatalf("stored findings %+v have no %s", fs, id)
+	return model.Finding{}
+}
+
+func TestTick_WontFixSurvivesCIFix(t *testing.T) {
+	// Heads in read order: revision 1 (passes), the correction head (fails),
+	// the CI-fix head (passes).
+	e := newEngEnv(t, ports.WriteModeLive, func(_ *daemon.Settings, d *daemon.Deps) {
+		d.Forge = newFailChecksForgeFrom(d.Forge, 1, 1)
+	})
+	e.addInbox(t)
+	e.scriptHappyPath()
+	e.agent.Script(model.RoleR1, fakes.AgentStep{Result: []byte(reviewerFinding("f1", ""))},
+		fakes.AgentStep{Result: []byte(reviewerApprove)})
+	e.agent.Script(model.RoleExecutor, executorFix("hello world\n", "f1", "the greeting text is final"),
+		executorCIFix("hello world!\n"))
+	task := e.tickUntil(t, 12, model.TaskStateFixing)
+	rev1 := storedChange(t, e, task.Key)
+
+	// The correction batch, then its head's checks fail: rerun once, then fixing.
+	e.tickUntil(t, 1, model.TaskStateCI)
+	rev2 := storedChange(t, e, task.Key)
+	if rev2.Revision != 2 {
+		t.Fatalf("stored change = %+v, want revision 2", rev2)
+	}
+	if f := storedFinding(t, e, task, rev1, "f1"); f.WontFixReason != "the greeting text is final" {
+		t.Errorf("stored f1 after the correction = %+v, want the wontFix reason", f)
+	}
+	task = e.tickUntil(t, 4, model.TaskStateFixing)
+
+	// The CI-fix batch publishes a new head of revision 2 with its own body.
+	task = e.tickUntil(t, 1, model.TaskStateCI)
+	calls := executorCalls(e)
+	if len(calls) != 3 {
+		t.Fatalf("executor calls = %d, want 3", len(calls))
+	}
+	var b batchBriefOf
+	decodeBrief(t, calls[2].Brief, &b)
+	if b.Purpose != model.RunPurposeCIFix || b.Head != rev2.HeadSHA {
+		t.Fatalf("third brief = %+v, want ci-fix on %s", b, rev2.HeadSHA)
+	}
+	rev2fix := storedChange(t, e, task.Key)
+	if rev2fix.Revision != 2 || rev2fix.HeadSHA == rev2.HeadSHA {
+		t.Fatalf("stored change = %+v, want revision 2 at a new head", rev2fix)
+	}
+	info, found, err := e.forge.FindChangeByTaskKey(t.Context(), task.Key)
+	if err != nil || !found || info.HeadSHA != rev2fix.HeadSHA {
+		t.Fatalf("forge change = %+v found %v err %v, want head %s", info, found, err, rev2fix.HeadSHA)
+	}
+	if strings.Contains(info.Body, "- f1: the greeting text is final") {
+		t.Errorf("change body after the ci-fix = %q, want no won't-fix line", info.Body)
+	}
+
+	// The re-review still sees the reason in its prior findings.
+	task = e.tickUntil(t, 4, model.TaskStateMerge)
+	r1 := r1Calls(e)
+	if len(r1) != 2 {
+		t.Fatalf("r1 calls = %d, want 2", len(r1))
+	}
+	var second struct {
+		Head          string          `json:"head"`
+		PriorFindings []model.Finding `json:"priorFindings"`
+		ChangeBody    string          `json:"changeBody"`
+	}
+	decodeBrief(t, r1[1].Brief, &second)
+	if second.Head != rev2fix.HeadSHA || len(second.PriorFindings) != 1 || second.PriorFindings[0].ID != "f1" ||
+		second.PriorFindings[0].WontFixReason != "the greeting text is final" {
+		t.Errorf("re-review brief head %s prior %+v, want f1 with the wontFix reason", second.Head, second.PriorFindings)
+	}
+	if strings.Contains(second.ChangeBody, "- f1: the greeting text is final") {
+		t.Errorf("re-review change body = %q, want the old path to have lost the line", second.ChangeBody)
+	}
+	if f := storedFinding(t, e, task, rev1, "f1"); f.WontFixReason != "the greeting text is final" {
+		t.Errorf("stored f1 = %+v, want the wontFix reason", f)
+	}
+}
+
+func TestTick_WontFixClearedByNextCorrection(t *testing.T) {
+	// The first correction's gate fails, so a second correction batch runs
+	// on the same head without wontFix and clears the stored reason.
+	host := newGateHost()
+	e := newEngEnv(t, ports.WriteModeLive, gateHost(host))
+	e.addInbox(t)
+	e.scriptHappyPath()
+	e.agent.Script(model.RoleR1, fakes.AgentStep{Result: []byte(reviewerFinding("f1", ""))})
+	e.agent.Script(model.RoleExecutor, executorFix("hello world\n", "f1", "the greeting text is final"),
+		executorFix("hello world!\n"))
+	task := e.tickUntil(t, 12, model.TaskStateFixing)
+	rev1 := storedChange(t, e, task.Key)
+	host.ScriptRun(e.key, fake.RunStep{Outcome: ports.CellRunOutcome{ExitCode: 2}})
+
+	task = tickOnce(t, e)
+	if task.State != model.TaskStateCI || len(task.Flags) != 0 {
+		t.Fatalf("task = %s %v, want ci", task.State, task.Flags)
+	}
+	if n := len(executorRuns(t, e, task.Key, model.RunPurposeCorrection)); n != 2 {
+		t.Fatalf("correction runs = %d, want 2", n)
+	}
+	if f := storedFinding(t, e, task, rev1, "f1"); f.WontFixReason != "" {
+		t.Errorf("stored f1 = %+v, want the reason cleared", f)
 	}
 }
 
@@ -264,17 +406,22 @@ func TestTick_CorrectionBatchBound(t *testing.T) {
 	}
 }
 
-// failChecksForge reports the completed checks of the first n distinct heads
-// it reads as failed.
+// failChecksForge reports the completed checks of n distinct heads it reads
+// as failed, after the first skip distinct heads.
 type failChecksForge struct {
 	ports.Forge
 	mu    *sync.Mutex
+	skip  int
 	n     int
 	heads map[string]bool
 }
 
 func newFailChecksForge(inner ports.Forge, n int) failChecksForge {
-	return failChecksForge{Forge: inner, mu: &sync.Mutex{}, n: n, heads: map[string]bool{}}
+	return newFailChecksForgeFrom(inner, 0, n)
+}
+
+func newFailChecksForgeFrom(inner ports.Forge, skip, n int) failChecksForge {
+	return failChecksForge{Forge: inner, mu: &sync.Mutex{}, skip: skip, n: n, heads: map[string]bool{}}
 }
 
 func (f failChecksForge) ReadChecks(ctx context.Context, head string) ([]ports.Check, error) {
@@ -286,7 +433,8 @@ func (f failChecksForge) ReadChecks(ctx context.Context, head string) ([]ports.C
 	defer f.mu.Unlock()
 	if len(cs) > 0 && cs[0].Completed {
 		if _, seen := f.heads[head]; !seen {
-			f.heads[head] = len(f.heads) < f.n
+			i := len(f.heads)
+			f.heads[head] = i >= f.skip && i < f.skip+f.n
 		}
 	}
 	if !f.heads[head] {

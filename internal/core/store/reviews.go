@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -29,8 +30,11 @@ const (
 
 	findingColumns = "review_id, finding_id, task_key, role, head_sha, severity, category, security_level, blocking, " +
 		"prior_id, routed, payload"
-	insertFindingSQL = "INSERT INTO findings (" + findingColumns + ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
-	listFindingsSQL  = "SELECT " + findingColumns + " FROM findings WHERE review_id = ? ORDER BY finding_id"
+	insertFindingSQL     = "INSERT INTO findings (" + findingColumns + ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+	listFindingsSQL      = "SELECT " + findingColumns + " FROM findings WHERE review_id = ? ORDER BY finding_id"
+	reviewTaskKeySQL     = "SELECT task_key FROM reviews WHERE review_id = ?"
+	getFindingPayloadSQL = "SELECT payload FROM findings WHERE review_id = ? AND finding_id = ?"
+	setFindingPayloadSQL = "UPDATE findings SET payload = ? WHERE review_id = ? AND finding_id = ?"
 )
 
 // ErrReviewRound reports a review whose round is not the next round of its
@@ -198,6 +202,58 @@ func (s *Store) ListFindings(ctx context.Context, reviewID string) (findings []m
 		return nil, fmt.Errorf("list findings %s: %w", reviewID, err)
 	}
 	return findings, nil
+}
+
+// SetWontFixReasons sets, in one transaction, the wontFixReason of each named
+// finding of review reviewID of task key (finding id -> reason; an empty
+// reason clears it). Only the ddf.finding/v1 payload is rewritten; no column
+// and no other payload field changes, and the signed findings digest does
+// not cover wontFixReason. A review that does not exist for key, or a named
+// finding that does not exist in it, is ErrNotFound and nothing is written.
+func (s *Store) SetWontFixReasons(ctx context.Context, key model.TaskKey, reviewID string, reasons map[string]string) error {
+	ids := make([]string, 0, len(reasons))
+	for id := range reasons {
+		ids = append(ids, id)
+	}
+	slices.Sort(ids)
+	err := s.inTx(ctx, func(tx *sql.Tx) error {
+		var stored string
+		if err := tx.QueryRowContext(ctx, reviewTaskKeySQL, reviewID).Scan(&stored); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return ErrNotFound
+			}
+			return err
+		}
+		if stored != string(key) {
+			return fmt.Errorf("review of another task: %w", ErrNotFound)
+		}
+		for _, id := range ids {
+			var raw string
+			if err := tx.QueryRowContext(ctx, getFindingPayloadSQL, reviewID, id).Scan(&raw); err != nil {
+				if errors.Is(err, sql.ErrNoRows) {
+					return fmt.Errorf("finding %s: %w", id, ErrNotFound)
+				}
+				return fmt.Errorf("finding %s: %w", id, err)
+			}
+			var p findingPayload
+			if err := decodePayload(tableFindings, raw, &p, &p.Schema, model.SchemaIDFinding); err != nil {
+				return fmt.Errorf("finding %s: %w", id, err)
+			}
+			p.WontFixReason = reasons[id]
+			payload, err := encodePayload(tableFindings, p)
+			if err != nil {
+				return fmt.Errorf("finding %s: %w", id, err)
+			}
+			if _, err := tx.ExecContext(ctx, setFindingPayloadSQL, payload, reviewID, id); err != nil {
+				return fmt.Errorf("finding %s: %w", id, err)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return fmt.Errorf("set wontFix reasons %s: %w", reviewID, err)
+	}
+	return nil
 }
 
 // checkReview validates a review and its findings before a write.

@@ -40,6 +40,8 @@ type Store interface {
 	CreateReview(ctx context.Context, r model.Review, findings []model.Finding) error
 	ListReviews(ctx context.Context, key model.TaskKey, changeID string) ([]model.Review, error)
 	ListFindings(ctx context.Context, reviewID string) ([]model.Finding, error)
+	// SetWontFixReasons sets the wontFixReason of named findings of a review (#166).
+	SetWontFixReasons(ctx context.Context, key model.TaskKey, reviewID string, reasons map[string]string) error
 	CreateBaseMerge(ctx context.Context, bm store.BaseMerge) error
 	ListBaseMerges(ctx context.Context, key model.TaskKey, changeID string) ([]store.BaseMerge, error)
 	PendingIntents(ctx context.Context) ([]model.Intent, error)
