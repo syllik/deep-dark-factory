@@ -460,7 +460,11 @@ func (e *Engine) execute(ctx context.Context, it tickTask) error {
 	if err != nil {
 		return err
 	}
-	br, err := brief(it)
+	answers, err := e.ownerAnswers(ctx, it.task.Key)
+	if err != nil {
+		return err
+	}
+	br, err := executorBrief(it, answers)
 	if err != nil {
 		return err
 	}
@@ -505,7 +509,9 @@ func agentNotes(summary string, wontFix []wontFix) string {
 // Ready, publishes it through the intents (open-change for the first
 // revision, update-change later) and moves the task to ci. On a local gate
 // failure the task moves to fixing and the stored task and the failure are
-// returned, so the caller runs a correction batch.
+// returned, so the caller runs a correction batch. The entries of every
+// answered question are passed as approved hard-stop entries; a path-policy
+// or hard-stop refusal records one publish-time question (askPublishStop).
 func (e *Engine) publish(ctx context.Context, t model.Task, rv revision) (model.Task, *publisher.GateFailed, error) {
 	forge := e.deps.Forge
 	s := e.settings
@@ -550,12 +556,18 @@ func (e *Engine) publish(ctx context.Context, t model.Task, rv revision) (model.
 			return t, nil, err
 		}
 	}
+	// The hard-stop entries the owner approved: an answered publish-time
+	// question lets the rerun revision with the same entries publish.
+	questions, err := e.deps.Store.ListQuestions(ctx, t.Key)
+	if err != nil {
+		return t, nil, fmt.Errorf("publish: %w", err)
+	}
 	out, err := e.deps.Publisher.Prepare(ctx, publisher.Input{
 		Key: t.Key, RunID: rv.runID, TaskRef: t.SourceID, Title: t.Title,
 		Branch: branch, BaseBranch: s.Project.IntegrationBranch, BranchHead: branchHead,
 		Base: rv.base, ChangedFrom: changedFrom, Patch: rv.patch, Profile: s.Profile, PlannerRisk: t.PlannerRisk,
 		Template: s.ChangeTemplate, Verify: s.Project.Verify, Registries: s.Project.Registries,
-		AgentNotes: agentNotes(rv.summary, rv.wontFix), Identity: s.Identity,
+		AgentNotes: agentNotes(rv.summary, rv.wontFix), Identity: s.Identity, Approved: approvedEntries(questions),
 	})
 	if err != nil {
 		return t, nil, err
@@ -593,6 +605,11 @@ func (e *Engine) publish(ctx context.Context, t model.Task, rv revision) (model.
 			return t, nil, err
 		}
 	case publisher.NeedsOwner:
+		if r.Stop == publisher.StopPathPolicy || r.Stop == publisher.StopHardStop {
+			// An answerable stop: one question with the flag (spec §6.4, §6.5).
+			next, err := e.askPublishStop(ctx, t, r)
+			return next, nil, err
+		}
 		o = lifecycle.Outcome{State: t.State, Flag: model.TaskFlagNeedsOwner, SetHitStop: r.HitStop, Reason: string(r.Stop)}
 	case publisher.Failed:
 		o = lifecycle.Outcome{State: t.State, Flag: model.TaskFlagFailed, Reason: string(r.Reason)}
