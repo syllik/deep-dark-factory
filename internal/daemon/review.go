@@ -316,9 +316,9 @@ func (e *Engine) runReviewer(ctx context.Context, t model.Task, status lifecycle
 
 // reviewBrief is the reviewer brief of one role: the task brief plus the
 // head, its diff from the merge base, its checks, the reviewer roles, the
-// findings of that role's prior review (empty on a first review) and the
-// forge change body as untrusted data, which carries the Executor's wontFix
-// list.
+// findings of that role's prior review (empty on a first review), which
+// carry the Executor's wontFix reasons of the last correction batch
+// (wontFixReason, #166), and the forge change body as extra untrusted data.
 func reviewBrief(it tickTask, head, diff string, checks []ports.Check, required []policy.Reviewer,
 	priorFindings []model.Finding, changeBody string) ([]byte, error) {
 	cs := make([]reviewCheck, 0, len(checks))
