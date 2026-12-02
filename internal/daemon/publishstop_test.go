@@ -480,10 +480,10 @@ func TestTick_PublishStopSyncBriefCarriesAnswer(t *testing.T) {
 	s.agent.Script(model.RoleExecutor,
 		executorWrites(stopEdit{"hello.txt", "hello merged\n"}, stopEdit{stopWorkflow, "on: push\n"}),
 		executorWrites(stopEdit{"hello.txt", "hello merged\n"}))
-	task := s.tickUntil(t, 15, model.TaskStateMerge)
+	s.tickUntil(t, 15, model.TaskStateMerge)
 	pushBase(t, s.engEnv, map[string]string{"hello.txt": "base hello\n"})
 	tickOnce(t, s.engEnv) // merge sees the conflict: fixing
-	task = tickOnce(t, s.engEnv)
+	task := tickOnce(t, s.engEnv)
 	q := wantPublishStop(t, s.engEnv, task, "path-policy")
 	rev1 := storedChange(t, s.engEnv, task.Key)
 
