@@ -208,19 +208,21 @@ func (e *Engine) recordBaseMerge(ctx context.Context, t model.Task, change model
 }
 
 // syncBrief is the brief of a sync batch: the task brief plus the purpose,
-// the change head, the integration tip merged into it and the conflicting
-// paths, whose conflict markers are in the run copy.
-func syncBrief(it tickTask, head, base string, conflicts []string) ([]byte, error) {
+// the change head, the integration tip merged into it, the conflicting
+// paths, whose conflict markers are in the run copy, and the owner answers
+// to publish-time questions (omitted when none).
+func syncBrief(it tickTask, head, base string, conflicts []string, answers []ownerAnswer) ([]byte, error) {
 	b, err := json.Marshal(struct {
-		Title      string           `json:"title"`
-		Body       string           `json:"body"`
-		Spec       string           `json:"spec"`
-		Acceptance []string         `json:"acceptance"`
-		Purpose    model.RunPurpose `json:"purpose"`
-		Head       string           `json:"head"`
-		Base       string           `json:"base"`
-		Conflicts  []string         `json:"conflicts"`
-	}{it.task.Title, it.cand.Body, it.task.Spec, it.task.Acceptance, model.RunPurposeSync, head, base, conflicts})
+		Title        string           `json:"title"`
+		Body         string           `json:"body"`
+		Spec         string           `json:"spec"`
+		Acceptance   []string         `json:"acceptance"`
+		Purpose      model.RunPurpose `json:"purpose"`
+		Head         string           `json:"head"`
+		Base         string           `json:"base"`
+		Conflicts    []string         `json:"conflicts"`
+		OwnerAnswers []ownerAnswer    `json:"ownerAnswers,omitempty"`
+	}{it.task.Title, it.cand.Body, it.task.Spec, it.task.Acceptance, model.RunPurposeSync, head, base, conflicts, answers})
 	if err != nil {
 		return nil, fmt.Errorf("encode sync brief: %w", err)
 	}
@@ -235,7 +237,7 @@ func syncBrief(it tickTask, head, base string, conflicts []string) ([]byte, erro
 // merge tree with parents [head, tip]; the Executor resolves the conflicts
 // in a run copy of M and the revision is published on M through a sync
 // pusher leased on the real head. M is never pushed on its own.
-func (e *Engine) syncBatch(ctx context.Context, it tickTask, t model.Task, stored model.Change) (done bool, err error) {
+func (e *Engine) syncBatch(ctx context.Context, it tickTask, t model.Task, stored model.Change, answers []ownerAnswer) (done bool, err error) {
 	clone := e.settings.CloneDir
 	head := stored.HeadSHA
 	tip, err := e.integrationTip(ctx)
@@ -255,7 +257,7 @@ func (e *Engine) syncBatch(ctx context.Context, it tickTask, t model.Task, store
 	if err != nil {
 		return true, fmt.Errorf("sync batch: %w", err)
 	}
-	br, err := syncBrief(it, head, tip, conflicts)
+	br, err := syncBrief(it, head, tip, conflicts, answers)
 	if err != nil {
 		return true, err
 	}

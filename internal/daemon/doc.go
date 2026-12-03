@@ -21,6 +21,16 @@
 // actor after the question answers it and clears needs-owner (hit_stop, hold
 // and failed stay), and the gate takes the entries of every answered question
 // as approved hard-stop entries.
+// A path-policy or hard-stop refusal of the Publisher stores one publish-time
+// question (no head, since nothing was published) with needs-owner and
+// hit_stop; the task stays in publishing. An allowed answer to it moves the
+// task back to running, or to fixing when it has a stored change, in the same
+// transaction, and every later Executor brief carries the answered
+// publish-time questions as ownerAnswers. Publish passes the entries of every
+// answered question to the Publisher as approved, so a rerun with the same
+// hard-stop entries is published while a forbidden path or symlink is
+// refused again; hit_stop keeps the change from merging autonomously. Any
+// other headless question is left alone (fail closed).
 // In ci the first red of a change head reruns its failed checks once through
 // a rerun-checks intent; a pass after that rerun records the checks as
 // flakes, and only a second red on the same head goes to a CI-fix.
