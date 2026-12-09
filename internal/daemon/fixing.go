@@ -48,9 +48,10 @@ type gateFailure struct {
 }
 
 // batchBrief is the brief of a correction or CI-fix batch: the task brief
-// plus the purpose and the head, and either the failed check names (ci-fix),
-// the blocking findings or the local gate failure (correction).
-func batchBrief(it tickTask, purpose model.RunPurpose, head string, failed []string, findings []model.Finding, gate *publisher.GateFailed) ([]byte, error) {
+// plus the purpose and the head, either the failed check names (ci-fix),
+// the blocking findings or the local gate failure (correction), and the
+// owner answers to publish-time questions (omitted when none).
+func batchBrief(it tickTask, purpose model.RunPurpose, head string, failed []string, findings []model.Finding, gate *publisher.GateFailed, answers []ownerAnswer) ([]byte, error) {
 	var fs []batchFinding
 	for _, f := range findings {
 		fs = append(fs, batchFinding{ID: f.ID, Role: f.Role, Severity: f.Severity, Category: f.Category,
@@ -70,7 +71,8 @@ func batchBrief(it tickTask, purpose model.RunPurpose, head string, failed []str
 		FailedChecks []string         `json:"failedChecks,omitempty"`
 		Findings     []batchFinding   `json:"findings,omitempty"`
 		GateFailure  *gateFailure     `json:"gateFailure,omitempty"`
-	}{it.task.Title, it.cand.Body, it.task.Spec, it.task.Acceptance, purpose, head, failed, fs, gf})
+		OwnerAnswers []ownerAnswer    `json:"ownerAnswers,omitempty"`
+	}{it.task.Title, it.cand.Body, it.task.Spec, it.task.Acceptance, purpose, head, failed, fs, gf, answers})
 	if err != nil {
 		return nil, fmt.Errorf("encode %s brief: %w", purpose, err)
 	}
@@ -116,12 +118,16 @@ func (e *Engine) fix(ctx context.Context, it tickTask) error {
 	}
 	change := &stored
 
+	answers, err := e.ownerAnswers(ctx, t.Key)
+	if err != nil {
+		return err
+	}
 	checks, err := forge.ReadChecks(ctx, head)
 	if err != nil {
 		return err
 	}
 	if failed := failedChecks(e.settings.Profile.RequiredChecks, head, checks); len(failed) > 0 {
-		br, err := batchBrief(it, model.RunPurposeCIFix, head, failed, nil, nil)
+		br, err := batchBrief(it, model.RunPurposeCIFix, head, failed, nil, nil, answers)
 		if err != nil {
 			return err
 		}
@@ -133,14 +139,14 @@ func (e *Engine) fix(ctx context.Context, it tickTask) error {
 		return err
 	}
 	if len(findings) > 0 {
-		br, err := batchBrief(it, model.RunPurposeCorrection, head, nil, findings, nil)
+		br, err := batchBrief(it, model.RunPurposeCorrection, head, nil, findings, nil, answers)
 		if err != nil {
 			return err
 		}
 		return e.runBatch(ctx, it, t, batch{purpose: model.RunPurposeCorrection, change: change, base: head, brief: br})
 	}
 
-	if done, err := e.syncBatch(ctx, it, t, stored); done || err != nil {
+	if done, err := e.syncBatch(ctx, it, t, stored, answers); done || err != nil {
 		return err
 	}
 	return owner("fixing with nothing to fix")
@@ -227,7 +233,11 @@ func (e *Engine) runBatch(ctx context.Context, it tickTask, t model.Task, b batc
 		if gf == nil {
 			return nil
 		}
-		br, err := batchBrief(it, model.RunPurposeCorrection, b.base, nil, nil, gf)
+		answers, err := e.ownerAnswers(ctx, t.Key)
+		if err != nil {
+			return err
+		}
+		br, err := batchBrief(it, model.RunPurposeCorrection, b.base, nil, nil, gf, answers)
 		if err != nil {
 			return err
 		}
