@@ -2,7 +2,7 @@
 
 Purpose: how DDF runs a project on a plain Git remote with no forge: tasks, changes, review projections, CI and merge, with forge-local's own storage outside the DDF store.
 
-Status: implemented in M2
+Status: implemented in M2, tested only with `sandbox-fake`. Not implemented yet: `ssh://` remotes and their [SSH credential](#ssh-credential) (refused at start), the `ddf` commands, notifications and Telegram answers, projection labels set by the daemon, and run logs for verify output.
 
 `forge-local` is used for fully offline operation and as the forge of DDF's own end-to-end tests. Rationale: [spec §10.1](../specs/2026-11-03-ddf-v1-design.md#101-forge-local), port contract in [spec §4.2](../specs/2026-11-03-ddf-v1-design.md#42-ports-and-v1-adapters).
 
@@ -127,4 +127,4 @@ A forge-local task source ([spec §4.5](../specs/2026-11-03-ddf-v1-design.md#45-
 - A `file://` remote needs no credential. On the Linux container profile the bare repository's path must be reachable inside the control-plane container, through a mount the operator adds.
 - An `ssh://` remote uses one dedicated SSH deploy key per project, with write access to that repository only, plus a pinned known_hosts for its host. Both live in the `secrets` mount and are read through `secrets-file` ([setup.md](../operator/setup.md#secrets-layout), [security-model.md](../operator/security-model.md#secrets)).
 - Only the daemon's git on the host uses them: identities only from that key, `StrictHostKeyChecking=yes` against the pinned known_hosts, batch mode (no prompts), no ssh-agent, no `~/.ssh` and no user ssh config.
-- The key never enters a container or a run copy and is never passed as a command argument or environment value; it reaches ssh only as a file readable by `ddf` alone. Plan Task 10 picks the mechanism within these rules.
+- The key never enters a container or a run copy and is never passed as a command argument or environment value; it reaches ssh only as a file readable by `ddf` alone. The mechanism is not chosen yet; until it is, the adapter refuses `ssh://` remotes.

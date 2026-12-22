@@ -8,7 +8,7 @@ DDF is open source under the MIT license. It is not a Fabro fork and does not us
 
 ## Status
 
-V1 in development. The design is approved; milestone M1 (documentation) is in progress.
+V1 in development. Milestones M0 to M2 are done: the design, the documentation and the offline core, which takes a task from intake to merge in tests, with fakes in place of agents and containers. Next is M3, real execution. There is nothing to install or run yet.
 
 ## Documentation
 

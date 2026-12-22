@@ -4,6 +4,8 @@ Short summary of the DDF V1 architecture; the full design and rationale are in [
 
 Status: normative (summary of spec §4; the spec wins on any difference).
 
+This page describes V1 as designed. Built in M2: the core modules except `context`, the adapters `forge-local` ([limits](docs/adapters/forge-local.md)) and `sandbox-fake`, and the daemon engine in `internal/daemon/`. Not built yet: `context`, every other adapter, both entry points, admission against host capacity (Issue #34) and the lifecycle behaviour listed in Issue #229.
+
 ## Core
 
 The core has no network, forge or provider access. Modules:
