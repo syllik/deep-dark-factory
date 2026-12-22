@@ -2,13 +2,13 @@
 
 Purpose: the task-by-task plan for milestone M3: real agents in real, isolated containers, driven by the daemon through `forge-local`.
 
-Status: accepted when the owner merges the PR of Issue #207; 5 of the 16 owner decisions are made, 11 are open ([Owner decisions](#owner-decisions))
+Status: accepted (Issue #207, PR #213); extended by Issue #223 with the findings of the M2 milestone audit; 5 of the 16 owner decisions are made, 11 are open ([Owner decisions](#owner-decisions))
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking. Subagents never commit, push or change GitHub; the orchestrator session commits, opens PRs and closes Issues. Every task runs by [manual mode](../orchestrator/manual-mode.md) and the owner merges. Code follows the [code conventions](../development/code-conventions.md).
 
-Base: `master` at `79434f2`. Every `file:line` is at that commit. PR #203 (#200) merged later and changed `internal/daemon/{run,tick,fixing,sync,wontfix}.go`, so line numbers there may have shifted.
+Base: `master` at `79434f2`. Every `file:line` is at that commit, unless it is marked (`81bf3b1`), the commit of the [M2 milestone audit](https://github.com/syllik/deep-dark-factory/issues/191#issuecomment-7957344670). PR #203 (#200) merged later and changed `internal/daemon/{run,tick,fixing,sync,wontfix}.go`, so line numbers there may have shifted.
 
-Short references: `spec:N` is line N of `docs/specs/2026-11-03-ddf-v1-design.md`. `daemon/` and `core/` are short for the paths under `internal/`; `store/`, `lifecycle/`, `scheduler/`, `ports/`, `publisher/` and `model/` for the paths under `internal/core/`. All are at `79434f2`.
+Short references: `spec:N` is line N of `docs/specs/2026-11-03-ddf-v1-design.md`. `daemon/` and `core/` are short for the paths under `internal/`; `store/`, `lifecycle/`, `scheduler/`, `ports/`, `publisher/` and `model/` for the paths under `internal/core/`. All are at `79434f2` unless marked.
 
 Claim labels: **(code)** read in this repository; **(docs)** read in vendor docs or source; **(unverified)** not checked, with the task that checks it. Nothing here was run on a container host.
 
@@ -20,6 +20,7 @@ Claim labels: **(code)** read in this repository; **(docs)** read in vendor docs
 - **Egress sidecar** (`cmd/ddf-egress`): the only peer an agent container can reach. It holds the real provider key, forwards to one fixed host and filters the requests.
 - **One port contract** (Task 7) lands before any adapter.
 - **One engine goroutine** makes every store, git and forge change; only agent runs happen beside it (Task 29a). A result is applied only after the task, the change and the pause set are read again.
+- **A flagged task is never silent** (Task 42): each flag change leaves one attention record that `ddfd` prints, and one engine operation puts the task back on the conveyor by a fixed rule per cause.
 - New logic goes into new packages. `internal/daemon` gets small wiring PRs in one serial lane.
 
 **Written for** the five decided points as decided and the 11 open ones as recommended. Where an owner decision or the spike can change the plan, [Branches](#branches-what-changes-the-plan) says how.
@@ -32,7 +33,7 @@ Claim labels: **(code)** read in this repository; **(docs)** read in vendor docs
 
 | Criterion or content | Tasks | Shown by |
 |---|---|---|
-| Exit: one real task on a fixture repository through `forge-local`, real model, both adapters | 5-20, 23-33 | 39 |
+| Exit: one real task on a fixture repository through `forge-local`, real model, both adapters | 5-20, 23-33, 42 | 39 |
 | Exit: isolation probes pass (`security-model.md:78-88`; `spec:528`, `spec:669`: every profile, in M3 the Linux one) | 11, 12, 16-20 | 38 |
 | Named M3 probes of §16 item 4 (`spec:691`) that need no credential | 18, 24, 25 | 37 |
 | `claude-executor-output`, `opencode-executor-output`, the remote-settings part of `claude-config-isolation` | 24, 25 | 39 (they need a real credential) |
@@ -44,6 +45,20 @@ Claim labels: **(code)** read in this repository; **(docs)** read in vendor docs
 | Content: internal events beside the tick | 28a-29b | 29a |
 
 Re-adoption, drain and internal events are M3 content by owner decision (`.ai/decisions.md:279`, `:285`, `:292`), not exit criteria. This plan keeps them.
+
+**Findings of the M2 audit** (F-numbers of the audit; none is an exit criterion):
+
+| Finding | Where in this plan | Shown by |
+|---|---|---|
+| F1: a flagged task without a question is silent and has no exit | 10 (stored cause), 42, 33 (prints and calls it) | 42, 33 |
+| F3: profile and operator settings are read only at start | 33 | 33 |
+| F4: one failing task stops the tick for the tasks after it | 29a | 29a |
+| F6: agent text in the daemon log | #224, in M2, before Tasks 24 and 25 | #224 |
+| F7: recovery destroys cells its store does not know | 7 (contract), 8, 12, 33; the store side is an M5 question | 7, 12 |
+| F9: the task text is read again for every brief | 14 prepares it; the fix is #228, before `forge-github` | 14 |
+| F10: the fakes are kinder than reality | 7 (strict `Run`), 43 (failing fakes, crash matrix), 36 (test time limit) | 7, 43, 36 |
+| F12, scratch part | 31 | 31 |
+| F2, F8 (#226); F5, F14 (#227); F11 (#229); F13 and the rest of F12 (#50) | not M3 work, see [point 4](#4-what-moves-out-of-m3) | - |
 
 ## Global Constraints
 
@@ -114,6 +129,7 @@ How it works:
 | `:91` | trusted code = daemon + adapters on the host | plus the egress sidecar |
 | `:95` | control plane holds the secrets | one provider key per run may live in that run's sidecar |
 | `:103`, `:154`, `:561` | an interrupted run is discarded; leases open | re-adoption; no lease returns |
+| `:213` | an owner answer resumes a task from `needs-owner`; nothing says how a flag without a question, `hold` or `failed` ends | the attention record and the requeue rule per cause (Task 42) |
 | `:463`, `:483`, `:491` | result always from `/out/result.json` | read-only roles return it as the final message |
 | `:469`, `:538` | per-run token "with no port change", valid against a "control-plane endpoint" | valid only against the cell's sidecar; the port does change |
 | `:481` | adapter delivers the credential as environment | the per-run token plus base URL |
@@ -125,6 +141,8 @@ How it works:
 | `:537` | registries reachable; each profile's own mechanism | the sidecar on both profiles; a project with `registries` is refused until the filter lands |
 | `:539` | exact values loaded into the container | also the real key held by the sidecar |
 | `:557`, `:559` | what a pause does to running work is not said | the rule of D25 |
+| `:561` | recovery destroys every resource whose task the store does not know | only resources of its own DDF instance (Task 7) |
+| `:565` | a forge error fails closed with backoff | an error in the step of one task does not stop the others; the limit of Task 29a; reads for the whole tick still fail closed |
 | `:572` | sanitized CLI output | names the transcript (#122) |
 | `:623` | sensitive paths | adds `cmd/ddf-egress/**` and the paths of D16 |
 | `:654` | M5 row: acceptance on a small always-on arm64 Linux host | a small x86_64 Linux host or VM with 1 vCPU and 1-2 GB; arm64 later. The colima profile's probes of §16 item 5 belong to this row |
@@ -164,8 +182,8 @@ WaitRun(ctx, cellID, step) (CellRunOutcome, error)       // also for a cell of a
 ReadOutput(ctx, cellID, step, stream, w, maxBytes) (truncated bool, err error)
 EgressReport(ctx, cellID) ([]EgressEvent, error)         // Kind: refused-by-sidecar | upstream
 GetFiles(ctx, cellID, names, maxBytes) (…)               // an oversize file is an error
-ListCells(ctx, filter) ([]CellInfo, error)               // by labels, run ID among them
-DestroyCell(ctx, cellID) error                           // verified
+ListCells(ctx, filter) ([]CellInfo, error)               // own instance only; by labels, run ID among them
+DestroyCell(ctx, cellID) error                           // own instance only; verified
 
 // isolation.go
 type Isolation interface {
@@ -194,6 +212,7 @@ Points the contract settles:
 | Provider key | the credential source returns what goes into the container plus an opaque `ProviderAccess` that the adapter passes on |
 | Who destroys the cell | the daemon, after the result is stored and published. Otherwise a restart could not read the patch again. The runner destroys only a cell whose agent step never started |
 | Values to redact | the values the credential source hands out during the run are recorded in memory (#211); per-run tokens also carry a fixed prefix added to the redaction patterns. Nothing secret is stored. After a restart nothing is recorded, so a resumed run fails closed until its values come through the credential source again |
+| Instance | A sandbox is opened for exactly one DDF instance ID and puts it on everything it creates. Listing, kill, destroy and teardown by task key see only that instance; an empty ID is an error. So recovery cannot reach the cells of another `ddfd` or of a Docker test on the same runtime. The ID outlives a restart (Task 33); each Docker test run uses its own. It is not the runtime's instance ID of Tasks 10 and 20 |
 
 Also in the contract: `RoutingEntry.Adapter`; usage on `AgentFailure`, with cache tokens and cost; a distinct invalid-result marker, so that the one retry of §5.3 can happen.
 
@@ -201,7 +220,7 @@ Also in the contract: `RoutingEntry.Adapter`; usage on `AgentFailure`, with cach
 
 ### 3. The daemon lane: one serial order
 
-Fifteen PRs touch `internal/daemon`. They merge in this order:
+Sixteen PRs touch `internal/daemon`. They merge in this order:
 
 | # | Task | Why here |
 |---|---|---|
@@ -215,11 +234,14 @@ Fifteen PRs touch `internal/daemon`. They merge in this order:
 | 8 | 28b: stored steps instead of in-memory loops | |
 | 9 | 29a: **runs beside the tick**, events | **sole owner of "runs do not block Tick"** (Tasks 34 and 35 need it) |
 | 10 | 29b: admission for every run (#87) | parallel runs without admission would overload the host |
-| 11 | 30: guard, credentials, run log, pause rule | |
-| 12 | 31: teardown | |
-| 13 | 32: limits and capacity | |
-| 14 | 34: re-adoption | Task 33 (`ddfd`, `wire.go` only) runs beside it |
-| 15 | 35: drain | |
+| 11 | 42: requeue and attention records | touches every place that sets a flag, so it needs the lane alone; after 29b, because a requeued task asks for admission; before the rehearsal |
+| 12 | 30: guard, credentials, run log, pause rule | |
+| 13 | 31: teardown | |
+| 14 | 32: limits and capacity | |
+| 15 | 34: re-adoption | Task 33 (`ddfd`; in the daemon only `settings.go`, `engine.go`, `loop.go`, `pause.go` and `wire.go`) runs beside it |
+| 16 | 35: drain | |
+
+Task 43 adds only new test files, one of them in `internal/daemon`, so it is not a lane item.
 
 #202 and #201 are not here: the owner put both in the current M2 wave (#191, 2026-12-22).
 
@@ -232,7 +254,7 @@ Fifteen PRs touch `internal/daemon`. They merge in this order:
 5. The run row stays `running` until its result is applied. A restart can then still find the result in the cell.
 6. A local gate that was cancelled, or whose cell the guard refused, means "not applied yet": no flag, the row stays `running`, the result stays in the cell. Today every `publish` error sets `needs-owner` (`daemon/fixing.go:227-232`).
 
-Point 3 and point 4 follow the recommended option of D25.
+Point 3 and point 4 follow the recommended option of D25. Changed settings (Task 33) count like a pause in points 1 and 3.
 
 **Kept out of the daemon package, with low risk.** These are new packages with narrow inputs; no existing code moves:
 
@@ -264,10 +286,15 @@ Teardown becomes a **sweep** at each tick ("which finished runs and tasks still 
 | ARM: arm64 images, an arm64 test host, arm64 acceptance | later, no milestone fixed | D1 (decided): M3 is written for x86_64 |
 | Building a project's `image` | M5 design task | M3 refuses a profile with `image` (D12) |
 | VM per run (#149), stronger runtime key, opencode 2.x | after M3 | D6 (decided) |
+| Unknown outcome of a forge write, merged state in the Forge port, reconciling in the tick (#226: F2, F8) | the M4 entry at the latest, before `forge-github` | `forge-local` gives a clear answer in normal operation. Task 43 records today's end of these cases, and Task 42 never guesses one |
+| Steps that wait forever without a flag, two rules for passed checks (#227: F5, F14) | the M4 entry at the latest | a record does not disappear from `forge-local` by itself |
+| Task text stored at intake (#228: F9) | before `forge-github` | on `forge-local` only the local operator writes tasks. Task 14 prepares the place |
+| Documented lifecycle behaviour without code (#229: F11) | per item, decided there | Task 29b passes the Planner's `dependsOn` to the scheduler; children of a DECOMPOSE still get no dependencies |
+| One store for several projects (F7) | M5, a question to settle before a second project is connected | `ListTasks` has no project filter (`daemon/closed.go:19-36`, `daemon/revert.go:78`), so two engines on one store would put each other's tasks on `hold`. M3 runs one project |
 
 Kept, because an exit criterion or a named M3 probe needs them: the hermetic CLI probes, the run log (opencode `UnknownError` needs its stderr, `spec:491`).
 
-**Tasks 3 and 4 (#168, #169).** D2 puts them first in M3. Nothing in the exit run needs them, and Tasks 7 and 9 depend on them mainly through shared files. So if the daemon lane runs late, a move to M4 is possible, but only by a new owner decision; Task 10 then adds the change ID of a run.
+**Tasks 3 and 4 (#168, #169).** D2 puts them first in M3, and this plan keeps them there. Nothing in the exit run needs them, and Tasks 7 and 9 depend on them mainly through shared files. The M2 audit advises moving them behind Task 29b or to M4, because Tasks 28a to 29b rewrite the files they edit. **Open question to the owner:** keep D2 or change it? Until the owner decides, D2 holds. What a move would mean: they are not on the critical path (they run beside Tasks 1 and 2), so it saves no wave. Behind Task 29b they would add two waves. In M4 they would free two places in W1 and W2; Task 10 then adds the change ID of a run, and Task 42 the answer path of a reverted task.
 
 ### 5. Engineering choices made here
 
@@ -287,6 +314,12 @@ These are not owner decisions. Each goes into the task's Planner result as an `A
 | Disk: a free-space floor and a size check each tick, no quota driver | quotas rule out common hosts | a fast writer can fill the disk between two checks |
 | A minimal `ddfd` for one project in M3 | drain cannot be shown without a process | - |
 | Package name `internal/core/brief` for the `context` module | `context` clashes with Go's package | one line in spec §4.1 |
+| Changed settings: `ddfd` stops acting and opens the engine again with the new ones (Task 33) | `forge-local` and the Publisher also hold copies (verify commands, registries, template), so reading the profile at each use would miss some | a change of a config file costs one reopening |
+| A task is flagged after 5 failed steps in a row, counted in memory (Task 29a) | about five minutes at a 60 s tick; long enough for a short fault | a restart starts the count again |
+| In M3 the owner requeues with the one-shot command `ddfd requeue <task>`, which takes the instance lock (Task 33) | no control channel into the running daemon before the `ddf` CLI of M4 | the daemon must be stopped for a moment |
+| Attention records go out through the `Notify` port; `ddfd` gives it a printer (Tasks 42, 33) | the port exists and has no caller; `notify-cli` can replace the printer in M4 | after a restart the open flags are printed again |
+| A forge write that recovery could not prove needs the owner's word, applied or not applied, for that one intent; never for a merge (Task 42) | some operations can never be proven by reads (`daemon/recover.go:380-383`) | a wrong statement can repeat or lose one write |
+| The DDF instance ID is random, made at the first start and kept in the data directory (Task 33) | it survives restarts and names no host | a copied data directory copies the ID |
 
 ## Branches: what changes the plan
 
@@ -311,9 +344,9 @@ These are not owner decisions. Each goes into the task's Planner result as an `A
 
 Risk classes follow the profile in `docs/orchestrator/manual-mode.md`. **Raise** = the rules give a lower class, but the Planner should propose `sensitive`.
 
-Task numbers are stable names, not the order; the order is in [Waves](#waves-and-critical-path). Tasks 17, 28 and 29 are split into a and b. Number 21 is unused, because the colima profile moved to M5.
+Task numbers are stable names, not the order; the order is in [Waves](#waves-and-critical-path). Tasks 17, 28 and 29 are split into a and b. Number 21 is unused, because the colima profile moved to M5. Tasks 42 and 43 were added by Issue #223 after the M2 audit.
 
-**Before the first task:** #204, PR #203 (#200), #202 and #201 merged; the M2 exit review (#199), the frontier audit and M2 Task 14 done (order of #191, decisions 2 and 3). The audit may change the daemon and store files named below; check the line numbers again then.
+**Before the first task:** #200, #201, #202 and #204 are merged, and the M2 exit review (#199) and the milestone audit at `81bf3b1` are done. Still needed: #224 (redaction of the daemon log) and M2 Task 14 (#225). #224 changes files named below; check the line numbers again then.
 
 ### Task 1: Probe spike
 
@@ -338,7 +371,7 @@ Task numbers are stable names, not the order; the order is in [Waves](#waves-and
 
 - [ ] **Step 1:** Record the decisions; rewrite the lines of point 1. One PR, so that no version of the spec contradicts itself. From D1 and D14 come the changes of §14.1 (`spec:662`), the M5 row of §14 (`spec:654`) and §16 item 5 (`spec:692`), and a dated amendment to the reference-host decision of #45 in `.ai/decisions.md`: acceptance and probes on small x86_64 Linux, arm64 later. The cross-build rule (`spec:93`) stays.
 - [ ] **Step 2:** Probe list: the sidecar is the only reachable peer; no external DNS (today's text says "it still resolves names", `security-model.md:82`); one probe per new denial (#121); a refused server-side tool, MCP server and URL source; the second line tested without the sidecar.
-- [ ] **Step 3:** §9: what each pause reason does to running work, and the finish rule of point 3. Re-adoption, drain, teardown (#33), transcript and retention (#122).
+- [ ] **Step 3:** §9: what each pause reason does to running work, and the finish rule of point 3. Re-adoption, drain, teardown (#33), transcript and retention (#122). From the M2 audit: the attention record and the requeue rules (Task 42), the DDF instance of a cell (Task 7), the step error limit (Task 29a), and what a change of the profile or the operator files does to a running daemon (Task 33).
 - [ ] **Step 4:** §15: what the request filter does not cover (data inside an ordinary prompt goes to the provider; other API formats).
 - [ ] **Step 5:** Mark what stays open: #120 (registries), #34 (adaptive sizing).
 - [ ] **Verify:** `node scripts/docs-check.mjs`; every changed rule names the task that implements it.
@@ -361,6 +394,21 @@ Task numbers are stable names, not the order; the order is in [Waves](#waves-and
 
 - [ ] **Step 1:** Drive the stored revert change through CI, R1 and the gate; record its merge.
 - [ ] **Verify:** verify; the Issue's scenario; then the Task 3 re-run starts without a human merge of the revert.
+
+### Task 43: Failing fakes and the crash matrix
+
+**Files:** Create `test/faults/{forge,pusher,store}.go` and tests, `internal/daemon/crash_test.go`.
+**Risk class:** default row; at least `standard`. **Depends on:** nothing in M3.
+
+Audit finding F10. It lands before Task 28a, so that it guards the rewrite of the steps. The wrappers are not in `test/fakes`: `internal/daemon/intent_test.go` is in package `daemon` and imports `test/fakes`, so a wrapper of `daemon.Store` there would be an import cycle. The matrix builds the engine with `daemon.New`, because `daemon.Open` makes the store and the forge itself.
+
+- [ ] **Step 1:** Wrappers over `ports.Forge`, `publisher.Pusher` and `daemon.Store`. On the Nth write they do one of: fail with nothing applied; apply the write and return an error (the caller cannot know the outcome); crash before the write; crash after it. The crash is a panic value, as in `test/e2e/recovery_test.go`.
+- [ ] **Step 2:** The matrix. Rows: every value of `model.IntentOperation`, and the one forge write without an intent, the check rerun of a merge commit (`daemon/revert.go:274`). Columns: crash after the intent is stored and before the call; crash after the call and before the intent is resolved; crash after that and before the next store write; call error, not applied; call error, applied; store error while the intent is resolved. After a crash a new engine runs `Recover` on the same store, forge and clone. A cell that cannot occur says why. An operation without a row fails the test.
+- [ ] **Step 3:** Every cell checks: no forge object exists twice; nothing merges that the gate did not pass; the task goes on, or it is flagged. A known gap is written down as today's end, with its Issue in the row: an applied merge whose answer is lost ends in `hold` without a merge SHA, and an intent that could not be resolved parks the task until a restart (both #226).
+- [ ] **Step 4:** Every sandbox run in these tests is scripted, so that the strict fake of Task 7 changes nothing here.
+- [ ] **Verify:** verify; a cell whose fault never fired fails; the PR states the hosted time of `internal/daemon` before and after.
+
+A task that adds an intent or moves a step updates its rows: Tasks 3, 4, 28a, 28b, 34 and 35. Tasks 4 and 43 share a wave; the one that merges second does it.
 
 ### Task 5: Entry selection and cooling
 
@@ -392,17 +440,21 @@ Task numbers are stable names, not the order; the order is in [Waves](#waves-and
 
 ### Task 7: Shared port contract and fakes
 
-**Files:** Modify `internal/core/ports/{sandbox,agent}.go`, `internal/core/ports/ports_test.go`, `internal/adapters/sandbox/fake/**`, `test/fakes/{agent,ports}.go`. Create `internal/core/ports/isolation.go`, `test/sandboxcontract/**`. Compile fixes only: `internal/daemon/{run,recover,wire}.go`, `internal/core/publisher/gate.go`, `internal/adapters/forge/local/{attempt,check,config}.go`.
+**Files:** Modify `internal/core/ports/{sandbox,agent}.go`, `internal/core/ports/ports_test.go`, `internal/adapters/sandbox/fake/**`, `test/fakes/{agent,ports}.go`, and the tests that use the sandbox fake (`internal/daemon`, `internal/core/publisher`, `internal/adapters/forge/local`, `test/e2e`). Create `internal/core/ports/isolation.go`, `test/sandboxcontract/**`. Compile fixes only: `internal/daemon/{run,recover,wire}.go`, `internal/core/publisher/gate.go`, `internal/adapters/forge/local/{attempt,check,config}.go`.
 **Risk class:** `sensitive` (Publisher and forge files). **Depends on:** 2, 3.
 
 - [ ] **Step 1:** Types and methods of point 2. The old blocking `Run` becomes one helper over `StartRun` and `WaitRun`, so no caller changes behaviour here.
 - [ ] **Step 2:** `Probe` takes a cell ID, so that the fast set can run in the real cell. `EgressEvent` separates the sidecar's own refusals from upstream status.
 - [ ] **Step 3:** State in the comments: the runner calls `ReadOutput` and fills `Transcript`, on failure too; `HostCapacity` is **free** capacity (today only the fake defines it: `fake.go:372-382`). `AgentRunResult` and `AgentFailure` carry the start and finish times of the agent container, because only the runner sees `WaitRun`.
-- [ ] **Step 4:** The fake: scripted output, files, OOM, egress report and isolation states; a run that stays running until released; a second instance that waits on the first one's cell.
+- [ ] **Step 4:** The fake: scripted output, files, OOM, egress report and isolation states; a run that stays running until released; a second sandbox opened with the same DDF instance ID that waits on the first one's cell.
 - [ ] **Step 5:** One contract suite that takes any `ports.Sandbox`; Task 11 runs it against Docker.
-- [ ] **Verify:** verify; existing tests keep their meaning; a printed or marshalled `CellRun` or `CellSpec` never shows a secret.
+- [ ] **Step 6:** The DDF instance of point 2 (audit F7). Today recovery lists every labelled resource and destroys those whose task its store does not know (`daemon/recover.go:96-121`), and all instances of one fake host see each other's cells. The fake now filters by the ID it was opened with. The contract suite gets a case with two instances; Task 12 runs it against Docker.
+- [ ] **Step 7:** A `Run` without a scripted step is an error in the fake (audit F10). Today it returns exit code 0 (`fake.go:262-264`), so a test cannot see a command it did not expect. Tests that relied on it script their commands. No switch brings the old behaviour back.
+- [ ] **Verify:** verify; existing tests keep their meaning; a printed or marshalled `CellRun` or `CellSpec` never shows a secret; two engines with their own stores on one fake host: the recovery of one leaves the cells of the other, and still destroys its own unknown ones; an unscripted `Run` fails; an empty instance ID is refused.
 
 If this exceeds the size target, split it into types and fakes. Both parts still land before Task 11.
+
+The failing forge and store fakes and the crash matrix of F10 are Task 43, to keep this PR small.
 
 ### Task 8: Dependencies and the Docker client
 
@@ -437,7 +489,8 @@ If this exceeds the size target, split it into types and fakes. Both parts still
 - [ ] **Step 4:** Usage gains cache tokens and cost.
 - [ ] **Step 5:** One baseline row per runtime profile: instance ID, fingerprint, time, and the time of the last full probe set.
 - [ ] **Step 6:** An event with a task key and no task change (`AppendEvent` refuses one today, `store/events.go:35-38`).
-- [ ] **Verify:** verify; one schema version bump; an older version refuses to open and stays unchanged.
+- [ ] **Step 7:** The cause of a flag, for Task 42: per flag a typed cause, a daemon-written reason and the time on the task, and the same in the payload of the flag event, with the actor when a flag is cleared. They are written in the transaction that changes the flag. Today the reason goes only to the log (`daemon/tick.go:292`, `81bf3b1`), and the event payload has no field for it (`store/events.go:22`). Also a read of the flag events of all tasks after a sequence number; today `ListEvents` reads one task or the global events (`store/events.go:53`).
+- [ ] **Verify:** verify; one schema version bump; an older version refuses to open and stays unchanged; a flag change and its cause are both stored or both absent.
 
 ### Task 11: Cells: create, content, run, files
 
@@ -457,7 +510,7 @@ If this exceeds the size target, split it into types and fakes. Both parts still
 **Files:** Create `internal/adapters/sandbox/docker/{list,destroy,capacity}.go` and tests.
 **Risk class:** `sensitive`. **Depends on:** 11.
 
-- [ ] **Step 1:** Every list filters by `ddf.instance`. Today an unknown key is destroyed (`daemon/recover.go:96-121`), so two instances on one runtime would destroy each other's cells.
+- [ ] **Step 1:** Every list, kill and destroy filters by `ddf.instance`, as the contract of Task 7 says. Without it two instances on one runtime would destroy each other's cells (`daemon/recover.go:96-121`).
 - [ ] **Step 2:** Destroy containers, sidecar, volumes, network; then list all kinds. A leftover is an error that names it. Repeating is safe.
 - [ ] **Step 3:** CPU and memory from the engine minus live cells; free disk as Task 1 found (no engine API field known, **unverified**).
 - [ ] **Verify:** verify; Docker tests on `linux-amd64`: two instances never see each other; a destroy after a kill in mid-creation leaves nothing.
@@ -480,7 +533,8 @@ If this exceeds the size target, split it into types and fakes. Both parts still
 - [ ] **Step 2:** Sections: task, profile, `AGENTS.md`, referenced files, open tasks, agent defaults, diff and checks, findings, owner answers, limits. Repository content comes through a small reader at one integration commit.
 - [ ] **Step 3:** Untrusted blocks with fixed markers; look-alikes inside content are neutralised.
 - [ ] **Step 4:** Referenced files without a model: paths named in the task or spec, regular files only, sorted. Byte budgets. A diff that does not fit is a refusal, never a silent cut.
-- [ ] **Verify:** verify; golden briefs; a closing marker in content cannot leave its block (#123); a symlink or `..` is refused; same input, same bytes.
+- [ ] **Step 5:** The task text (title and body) is an input value; the builder never reads the forge, and the manifest holds the digest of the text. Today the body is read again on every tick and goes into every brief (`daemon/tick.go:343`, `fixing.go:74`, `review.go:343`, `sync.go:225`, `81bf3b1`; `publishstop.go:182`). In M3 the caller still passes the text it has just read. #228 can later pass a copy stored at intake without a change here (audit F9).
+- [ ] **Verify:** verify; golden briefs; a closing marker in content cannot leave its block (#123); a symlink or `..` is refused; same input, same bytes; the package imports no forge and the digest in the manifest matches the text in the brief.
 
 ### Task 15: Run log (#122)
 
@@ -584,7 +638,7 @@ A CLI update that sends a new field is refused until the list is extended. That 
 ### Task 24: `agent-claude-code`
 
 **Files:** Create `internal/adapters/agent/claudecode/**` with redacted fixtures.
-**Risk class:** `sensitive`. **Depends on:** 23; D4.
+**Risk class:** `sensitive`. **Depends on:** 23, #224; D4.
 
 - [ ] **Step 1:** Arguments, settings and MCP bundle, environment per role. Set the small-model alias to the routed model; non-essential traffic, updates and claude.ai MCP servers off; the retry watchdog stays unset.
 - [ ] **Step 2:** Stream parser: init, result, usage per model, errors. Classify from the egress report first (upstream status only, never the sidecar's own refusals), then from `is_error`, `api_error_status` and `error`, never from `subtype`.
@@ -594,7 +648,7 @@ A CLI update that sends a new field is refused until the list is extended. That 
 ### Task 25: `agent-opencode`
 
 **Files:** Create `internal/adapters/agent/opencode/**` with fixtures.
-**Risk class:** `sensitive`. **Depends on:** 23; D4.
+**Risk class:** `sensitive`. **Depends on:** 23, #224; D4.
 
 - [ ] **Step 1:** The seven isolation variables, `--pure`, bundle config with sidecar URL and `{env:}` token, model catalogue file with fetching off, web tools off for every role, brief on stdin.
 - [ ] **Step 2:** Usage summed over `step_finish`; the model ID from `export <id>`; response headers dropped before the transcript.
@@ -629,7 +683,7 @@ This task does not touch `run.go`: the `Deep` and `Workspace` fields it sets exi
 ### Task 28a: Daemon: run start and finish, and the finish rule
 
 **Files:** Modify `internal/daemon/{run,fixing,review,sync,tick,recover}.go` and tests.
-**Risk class:** `standard`; **raise**. **Depends on:** 10, 26, 27.
+**Risk class:** `standard`; **raise**. **Depends on:** 10, 26, 27, 43.
 
 - [ ] **Step 1:** Split each run into a start and a finish. Everything the finish needs is stored at start (Task 10).
 - [ ] **Step 2:** The finish rule of point 3: read task, change and pause set again; same state (or `publishing` for the task's latest Executor run with a `running` row), no flags, same change and head, or the result is dropped.
@@ -660,7 +714,9 @@ This task does not touch `run.go`: the `Deep` and `Workspace` fields it sets exi
 - [ ] **Step 3:** A finish event goes through the finish rule. While a pause is set, the result stays in its cell and is applied after the lift.
 - [ ] **Step 4:** A task with a run in flight is skipped. At most one agent run at a time until Task 29b lands.
 - [ ] **Step 5:** Stop: no new runs; running ones are left for Task 35.
-- [ ] **Verify:** verify, and the race job of Task 36; with a blocked Executor a second task advances and an answer is taken; one test each for a finish during a pause, after the task was closed, and twice for the same run.
+- [ ] **Step 6:** One failing task no longer stops the others (audit F4). Today an error of the answer step or of any step ends `Tick`, and the tasks after it get no step (`daemon/tick.go:160-185`, `81bf3b1`). Now the error is logged as #224 allows, counted for its task, and the tick goes on; a finish event counts the same way. After 5 failures in a row the task gets `needs-owner`. A step without an error sets the count to 0. A cancelled context is not a failure.
+- [ ] **Step 7:** What concerns the whole tick still ends it: the pause set, the revert scan, ingest, the candidate list, the schedule, the pending intents, the pass over closed tasks, and reading a task again from the store. If a tick steps at least two tasks and all of them fail, the fault is shared: no count grows and the tick returns the error.
+- [ ] **Verify:** verify, and the race job of Task 36; with a blocked Executor a second task advances and an answer is taken; one test each for a finish during a pause, after the task was closed, and twice for the same run; a task whose step always fails does not stop the tasks after it, and is flagged at the 5th failure in a row, not before; a success in between starts the count again; a failed candidate list still steps no task; when all tasks fail, none is flagged; a failing step after an agent run starts no new run.
 
 The local gate and `forge-local` checks still block the engine (`publisher.go:221`, `daemon/tick.go:717`), bounded by the Task 9 timeout.
 
@@ -670,14 +726,47 @@ The local gate and `forge-local` checks still block the engine (`publisher.go:22
 **Risk class:** `standard`; **raise**. **Depends on:** 29a, 41.
 
 - [ ] **Step 1:** Every agent run asks for admission: planning, initial, correction, CI-fix, sync, review, and a task already in `running` that must run again. Today only `ready` tasks ask (`daemon/tick.go:218-234`).
-- [ ] **Step 2:** Pass dependencies to the scheduler. The field exists (`scheduler/scheduler.go:24-25`), but `schedule` never fills it; `dependsOn` is stored at `daemon/tick.go:385` and never read. Unknown keys hold the task and are reported.
+- [ ] **Step 2:** Pass dependencies to the scheduler. The field exists (`scheduler/scheduler.go:24-25`), but `schedule` never fills it; `dependsOn` is stored at `daemon/tick.go:385` and never read. Unknown keys hold the task and are reported. This is one item of #229; children of a DECOMPOSE still get no dependencies.
 - [ ] **Step 3:** Pass the number of runs in flight, so that more than one can run.
 - [ ] **Verify:** verify; one test per purpose; a dependent task waits until the other is done; two tasks never exceed the cap.
+
+### Task 42: Daemon: requeue a flagged task, attention records
+
+**Files:** Create `internal/core/lifecycle/requeue.go`, `internal/daemon/{attention,requeue}.go`, `test/e2e/requeue_test.go`. Modify `internal/core/lifecycle/{bounds,lifecycle,refusals,sync,verdicts}.go`, `internal/daemon/{answer,children,engine,fixing,merge,publishing,publishstop,recover,revert,review,run,sync,tick,wire}.go`. Tests.
+**Risk class:** default row; **raise**: it clears a flag that stops a task on purpose. **Depends on:** 3, 10, 29b, #224.
+
+Audit finding F1. Today only a task with an unanswered question has a way back (`daemon/answer.go:25-45`). Every other `needs-owner`, `hold` or `failed` leaves one log line and stays for good. With real agents that would be the normal end of each fault that does not pass by itself.
+
+- [ ] **Step 1:** Every outcome that sets a flag names a typed cause (Task 10); a flag without a cause is an error. Later tasks that add a flag add its cause and its row below.
+- [ ] **Step 2:** The attention record is the stored flag event: task, state, flag, set or cleared, cause, reason, and what the owner can do. One record per flag change. It holds no agent text that did not pass the cleaning of #224.
+- [ ] **Step 3:** Records go out through `ports.Notify`, in order, after they are stored. Nothing calls that port today (`daemon/merge.go:82`, `daemon/revert.go:284`). A failed send is repeated at the next tick and stops no task. At start the open flags are sent once more.
+- [ ] **Step 4:** One engine operation, requeue, with a task key, an actor and an optional text. The rule is a pure function in `lifecycle`; the result is one store transaction with its event. It starts no run and writes nothing to the forge. It never clears `hit_stop`, never answers an open question, never approves a hard-stop entry and never raises a limit. A refusal changes nothing and names the way out.
+
+| Cause | Requeue does |
+|---|---|
+| open question (hard stop, path policy) | refused: the question needs an answer |
+| a run failed (timeout, invalid result, agent failure), or 5 failed steps (Task 29a) | clears the flag; the same step runs again within the run budget |
+| the revision was lost or refused before any forge write (`publish failed`, secrets stop, the flag `failed`) | back to `running`, or to `fixing` with a stored change, by the rule of `recoverPublishing`; the Executor runs again within the budget |
+| the revision was written completely and the stored change is at its head | to `ci`; checks, reviews and the gate judge that head |
+| the revision was written in part | refused; the record names the writes |
+| an intent that recovery could not prove (`daemon/recover.go:311`) | refused, unless the actor states for this intent that it was applied or not; the statement is stored. Never for a merge: its SHA is needed by the revert scan (#226) |
+| Planner `ASK`, `REJECT` or too many children; Executor `BLOCKED` | needs a text. It is stored as an answered question without entries, so it approves nothing, and goes into the next brief |
+| a limit of runs or batches is reached | refused while the limit is still exceeded. A higher `maxRunsPerTask` of the operator is the way out for runs |
+| the CI wait is over | clears the flag and starts a new wait for the same head |
+| something changed outside DDF (change closed or draft, head moved, change missing, workflow files in the base) | clears the flag; the next step reads the forge again and sets a new flag if nothing changed |
+| task closed by a human | refused until the forge lists the task again |
+| a hard stop found in review, or the same finding blocking twice | refused: a human merges or closes the change |
+| reverted | the path of Task 3: only after the revert is merged |
+
+- [ ] **Step 5:** A requeue while a run of the task is still `running` starts no second one. A requeue during a pause is allowed; the task moves after the lift.
+- [ ] **Verify:** verify; one table test per row, and one that fails when a cause has no row; e2e: a `fatal` run, a failed gate cell and a refused patch are requeued and end merged within one run budget; a requeue makes no forge write and leaves `hit_stop`; every flag change of `test/e2e` has exactly one record, also after a failed send; a credential value in a `BLOCKED` text is not in the record.
+
+The rows are the recommended default. The Planner of this task settles them against the code of that day, and Task 2 puts them into the spec first.
 
 ### Task 30: Daemon: guard, credentials, run log, pause rule
 
 **Files:** Modify `internal/daemon/{engine,tick,loop,pause,run,wire,agents}.go`. Create `internal/daemon/guard.go`. Tests.
-**Risk class:** default row; **raise**: this decides whether an unsafe host runs agents. **Depends on:** 15, 17b, 22, 29b; D25.
+**Risk class:** default row; **raise**: this decides whether an unsafe host runs agents. **Depends on:** 15, 17b, 22, 42; D25.
 
 - [ ] **Step 1:** `wire.go` builds one guarded sandbox and gives it to the agents, the Publisher and `forge-local`.
 - [ ] **Step 2:** `ErrCellRefused` sets `runtime` or `security` with an event. A refused agent run is discarded and never counts as a provider or agent failure; a refused gate cell leaves the result waiting (Task 28a, Step 4), except on `security`, where it is dropped.
@@ -696,7 +785,8 @@ The local gate and `forge-local` checks still block the engine (`publisher.go:22
 - [ ] **Step 2:** Destroy by task key when a task is done, closed or held for good; record `teardown_at`. Today only recovery does this (`daemon/recover.go:134`), so cells pile up until a restart.
 - [ ] **Step 3:** The sweep runs **before** the paused return of `Tick`, so a long pause leaves no finished cell or key-holding sidecar behind.
 - [ ] **Step 4:** Failures are retried and journaled with the task key. After the limit of D21 they set `runtime`. **Every** lift of `runtime` then also needs a clean listing: no cell whose teardown is due is left. Today `LiftAutomatic` looks only at health, rules and probes (`lifecycle/pause.go:69`), so the pause would lift at the next tick. The condition cannot depend on the cause, because the store keeps only the first detail of a reason (`store/pause.go:17, 36-41`).
-- [ ] **Verify:** verify; after every end state in `test/e2e`, a listing by task key is empty; the sweep works during an `owner` pause; a teardown pause stays until the listing is clean, also when `runtime` was already set for another cause; cells that wait for a pause to lift do not block the lift.
+- [ ] **Step 5:** Sweep the scratch directory at start, after the instance lock is taken and before any run starts (audit F12). A crash leaves copies there: `run-` (`daemon/fixing.go:254`, `daemon/review.go:219`, `81bf3b1`), `apply-` and `gate-` (`publisher/publisher.go:137, 223`). Remove only directories with these prefixes directly inside the scratch directory, never follow a symlink, and log any other name and leave it. A live cell does not need them: its content was copied in at the start. `forge-local` already clears its own run copies.
+- [ ] **Verify:** verify; after every end state in `test/e2e`, a listing by task key is empty; the sweep works during an `owner` pause; a teardown pause stays until the listing is clean, also when `runtime` was already set for another cause; cells that wait for a pause to lift do not block the lift; after a crash during a run, an apply and a gate, the next start leaves no copy, and a file with another name and the target of a symlink stay.
 
 ### Task 32: Daemon: limits and capacity
 
@@ -710,13 +800,17 @@ The local gate and `forge-local` checks still block the engine (`publisher.go:22
 
 ### Task 33: `ddfd` for one project
 
-**Files:** Create `cmd/ddfd/main.go`. Modify `internal/daemon/wire.go`, `docs/operator/setup.md`.
-**Risk class:** `sensitive`. **Depends on:** 6, 20, 24, 25, 32.
+**Files:** Create `cmd/ddfd/main.go`, `internal/daemon/settings.go`. Modify `internal/daemon/{engine,loop,pause,wire}.go`, `docs/operator/setup.md`. Tests.
+**Risk class:** `sensitive`. **Depends on:** 6, 20, 24, 25, 32, 42.
 
-- [ ] **Step 1:** Start from config files and directories, take the lock, recover, run the loop. On `SIGTERM` stop starting work and exit; recovery handles the rest as today.
-- [ ] **Verify:** verify; a second instance is refused; dry-run writes nothing.
+- [ ] **Step 1:** Start from the operator's config files and directories, take the lock, recover, run the loop. On `SIGTERM` stop starting work and exit; recovery handles the rest as today. `ddfd` reads `.ddf/project.yaml` itself at the integration tip of the clean clone; today a caller hands the bytes to `Open` once (`daemon/wire.go:47`).
+- [ ] **Step 2:** Do not act on old settings (audit F3). `Open` keeps the blob ID of `.ddf/project.yaml` and a digest of `projects.yaml` and `routing.yaml`. The check fetches, compares both, and runs wherever the engine reads the pause set: at the start of a tick, at the merge gate and in the finish rule. A changed, missing or unreadable file counts like a pause: nothing is admitted, published or merged, and no answer is taken. It is process state, not a pause reason.
+- [ ] **Step 3:** After a change `ddfd` closes the engine and opens it again with the new settings, on the same path as a restart. If they do not load, it stays stopped, prints why once, and tries again when a file changes. A revision that was already in its local gate is judged by the merge gate under the new profile.
+- [ ] **Step 4:** Make the DDF instance ID at the first start, keep it in the data directory (0600), and give it to the sandbox (Task 7). An unreadable or invalid ID is a start error, never a new ID.
+- [ ] **Step 5:** Print every attention record of Task 42 as one line. `ddfd requeue <task>`, with an optional text or intent statement, takes the instance lock, calls the operation once, prints the result and exits. It runs no recovery and no tick, so it touches no cell.
+- [ ] **Verify:** verify; a second instance is refused, also for `requeue`; dry-run writes nothing; between two ticks, and between review and merge: a change to `autonomy: propose`, a new forbidden glob, a new required check, and an actor removed from `allowedActors` each take effect before the next merge, publish or answer; an invalid profile stops all work and work goes on after the fix; the instance ID is the same after a restart; a flagged task is printed, requeued and goes on.
 
-After this task a **rehearsal** with real models is possible, on `linux-amd64` only (owner go-ahead). It finds problems early but is not exit evidence.
+After this task a **rehearsal** with real models is possible, on `linux-amd64` only (owner go-ahead). It needs #224 and Task 42, which this task depends on: without them a failed run could leak into the log and would leave a dead task. It finds problems early but is not exit evidence.
 
 ### Task 34: Re-adoption of live runs
 
@@ -747,8 +841,8 @@ After this task a **rehearsal** with real models is possible, on `linux-amd64` o
 It runs right after Task 11, so that every later isolation PR has real evidence. One authorized edit covers all of it:
 
 - [ ] **Step 1:** Job `sandbox` on the hosted Linux runner with `DDF_DOCKER_TESTS=1`: no secrets, read-only permissions. Until Task 18 it uses a public base image pinned by digest; the image build step runs only when `scripts/build-images.sh` exists, so no second edit is needed.
-- [ ] **Step 2:** Job `race`: `go test -race` for `internal/daemon` and the fake sandbox, with cgo on. The `verify` job has `CGO_ENABLED=0` and cannot run it.
-- [ ] **Verify:** both green; removing one hardening setting on a scratch branch turns `sandbox` red.
+- [ ] **Step 2:** Job `race`: `go test -race` for `internal/daemon` and the fake sandbox, with cgo on. The `verify` job has `CGO_ENABLED=0` and cannot run it. It sets its own `-timeout` from a measured run, because the race detector is slower and Go stops a package after 10 minutes by default.
+- [ ] **Verify:** both green; removing one hardening setting on a scratch branch turns `sandbox` red; the PR states the time of `internal/daemon` in both jobs.
 
 ### Task 37: Hermetic CLI probes
 
@@ -792,35 +886,37 @@ The three runs are on `linux-amd64`; the owner places the credential in that VM.
 
 ## Waves and critical path
 
-43 tasks, 17 waves, at most 3 lanes. Code files are disjoint inside each wave. `.ai/decisions.md` is shared by most tasks: append in different sections. The ruleset does not ask for up-to-date branches, so before a PR is called ready the session checks what `master` gained since the branch started and syncs when the PR depends on it.
+45 tasks, 18 waves, at most 3 lanes. Code files are disjoint inside each wave. `.ai/decisions.md` is shared by most tasks: append in different sections. The ruleset does not ask for up-to-date branches, so before a PR is called ready the session checks what `master` gained since the branch started and syncs when the PR depends on it.
 
 | Wave | Daemon lane | Lane 2 | Lane 3 |
 |---|---|---|---|
 | W1 | 3 (#168) | 1 spike | 5 routing |
-| W2 | 4 (#169) | 2 spec | 41 scheduler |
+| W2 | 4 (#169) | 2 spec | 43 failing fakes, crash matrix |
 | W3 | 7 **contract** | 8 Docker client | 13 prompts |
 | W4 | 9 callers | 10 store | 14 brief |
 | W5 | 26 failure classes | 27 briefs wired | 11 cells |
 | W6 | 28a start and finish | 16 sidecar server | 36 CI jobs |
 | W7 | 28b stored steps | 17a provider table | 12 destroy |
-| W8 | 29a **loop** | 17b injection, filter | 15 run log |
-| W9 | 29b admission | 18 images | 22 isolation guard |
-| W10 | 30 guard, pause rule | 19 attach sidecar | 23 cell runner |
-| W11 | 31 teardown | 20 probes, Linux | 24 Claude Code |
-| W12 | 32 limits | 25 opencode | 6 host adapters |
-| W13 | 34 re-adoption | 33 `ddfd` | 37 CLI probes |
-| W14 | 35 drain | | |
-| W15 | | 38 acceptance, review | |
-| W16 | | 39 exit run | |
-| W17 | | | 40 close-out |
+| W8 | 29a **loop** | 17b injection, filter | 41 scheduler |
+| W9 | 29b admission | 18 images | 15 run log |
+| W10 | 42 requeue, attention | 19 attach sidecar | 22 isolation guard |
+| W11 | 30 guard, pause rule | 20 probes, Linux | 23 cell runner |
+| W12 | 31 teardown | 25 opencode | 24 Claude Code |
+| W13 | 32 limits | | 6 host adapters |
+| W14 | 34 re-adoption | 33 `ddfd` | 37 CLI probes |
+| W15 | 35 drain | | |
+| W16 | | 38 acceptance, review | |
+| W17 | | 39 exit run | |
+| W18 | | | 40 close-out |
 
-**Critical path (17 tasks):** 1 → 2 → 7 → 9 → 26 → 28a → 28b → 29a → 29b → 30 → 31 → 32 → 34 → 35 → 38 → 39 → 40.
+**Critical path (18 tasks):** 1 → 2 → 7 → 9 → 26 → 28a → 28b → 29a → 29b → 42 → 30 → 31 → 32 → 34 → 35 → 38 → 39 → 40.
 
 - The chain is as long as the plan: any wave lost on it moves the exit. Task 33 is as long as 34 and can hold up 35 in the same way. Task 27 is as long as 26.
-- Up to W13 all lanes are full (39 tasks in 39 places), so the side lanes have almost no spare room either. Only Task 37 has a spare wave: Task 38 needs it by W14.
-- Side lanes with a hard date: 10 and 14 by W4; 41 by W8; 15, 17b and 22 by W9 (Task 30 needs them); 19 by W10; 6, 20, 24 and 25 by W12 (Task 33).
+- Task 42 makes the chain one wave longer. It edits the same files as its neighbours in the daemon lane, and it must be there before the rehearsal after Task 33.
+- Up to W14 only one place is free (41 tasks in 42 places), in W13, so the side lanes have almost no spare room either. Only Task 37 has a spare wave: Task 38 needs it by W15.
+- Side lanes with a hard date: 10 and 14 by W4; 43 by W5 (Task 28a); 41 by W8; 15, 17b and 22 by W10 (Task 30 needs them); 19 by W12; 6, 20, 24 and 25 by W13 (Task 33).
 - A wave is a merge round, not a duration. No time estimate is given here.
-- If the spike is late, 3, 4, 5, 6 and 41 can still finish. Nothing after that can start.
+- If the spike is late, 3, 4, 5, 6, 41 and 43 can still finish. Nothing after that can start.
 
 ## What CI covers and what needs a real host
 
@@ -834,6 +930,8 @@ The three runs are on `linux-amd64`; the owner places the credential in that VM.
 | 6. Live | model, credential, budget | result quality, true cost, the three probes that need a credential | a dedicated test VM only, never CI |
 
 **Until Task 36 merges, a green `verify` says nothing about Docker behaviour**: those tests skip. Only Task 11 is written before that.
+
+**Test time limit.** `go test` stops a package after 10 minutes. In the hosted `verify` run of `81bf3b1` the package `internal/daemon` took 41 s; the audit measured 383 s on a developer machine. The `race` job gets its own limit in Task 36. `verify` keeps the default: when a PR brings a package above 5 minutes in the hosted `verify` job, that PR first splits its tests. A longer limit in `verify` would be one more edit of a forbidden file and needs the owner.
 
 **Needs a specific host:** rootless on `linux-amd64` and `linux-small` (limits, isolated networks, second line); `linux-small` (memory, build time); `runtime-recovery`, a runtime restart or reboot during a run, inside a VM.
 
@@ -934,22 +1032,23 @@ Options: (a) yes; (b) no, with a separate limit.
 Options: (a) report only; (b) pause at the first failure; (c) retry every minute and pause after three failures, until a check shows nothing is left.
 **Recommendation:** (c).
 **If wrong:** with (a), leftovers fill the disk or keep a key in memory. With (b), one slow cleanup stops the factory. With (c), a leftover can live a few minutes longer.
-**Blocks:** Task 31 (W11).
+**Blocks:** Task 31 (W12).
 
 ## What the owner must provide, and when
 
 | When | What |
 |---|---|
-| Before W1 | #204, #203, #202 and #201 merged; the M2 exit review (#199), the frontier audit and M2 Task 14 done; `linux-amd64` and `linux-small` created with the network rule of [Global Constraints](#global-constraints): no route to the server's own services or your private network beyond what administration needs; root access inside both VMs, or your help there, for Task 1 Steps 3 and 6 |
+| Before W1 | #224 merged and M2 Task 14 (#225) done; `linux-amd64` and `linux-small` created with the network rule of [Global Constraints](#global-constraints): no route to the server's own services or your private network beyond what administration needs; root access inside both VMs, or your help there, for Task 1 Steps 3 and 6 |
 | Before W2 | D3, D4, D5, D8, D12, D15, D16, D25 |
 | Before W5 | D19 |
 | Before W6 | D24: authorization for `.github/workflows/ci.yml` |
 | W9 | approval of the container files (18) |
-| Before W11 | D21; root access inside the test VMs, or your help there, to place the firewall rules (20); nothing on the server |
-| Rehearsal (after 33) and W16 | one API key on a dedicated account with a spend limit, placed by you in the `secrets` directory (0600) of the test VM; web search, web fetch, images and PDFs by URL, and the MCP connector switched off for that account's organization; a private `routing.yaml`; a budget cap; a go-ahead for each live run |
-| W15 | both environments available |
+| Before W11 | root access inside the test VMs, or your help there, to place the firewall rules (20); nothing on the server |
+| Before W12 | D21 |
+| Rehearsal (after 33) and W17 | one API key on a dedicated account with a spend limit, placed by you in the `secrets` directory (0600) of the test VM; web search, web fetch, images and PDFs by URL, and the MCP connector switched off for that account's organization; a private `routing.yaml`; a budget cap; a go-ahead for each live run |
+| W16 | both environments available |
 | After the exit run, and after a rehearsal if the runs are far apart | revoke the test API key; it is then deleted from the VM |
-| W17 | the milestone audit |
+| W18 | the milestone audit |
 
 ## Risks
 
@@ -969,13 +1068,19 @@ Options: (a) report only; (b) pause at the first failure; (c) retry every minute
 14. **`DOCKER-USER` disappears with Docker's nftables backend**; a silent miss would remove the second line.
 15. **A slow local gate blocks the engine** up to its timeout.
 16. **The test VMs are not the production host.** M3 evidence comes from VMs; a real small always-on host is tested first in M5, and ARM is not tested until it is added later.
+17. **Requeue is a way around a stop.** A wrong rule in Task 42 could repeat a forge write or pass over a hard stop. Mitigation: it never touches `hit_stop`, open questions or limits, the merge gate judges again, and the crash matrix of Task 43 runs against it.
+18. **A lost answer of a merge stays a gap until #226.** With `forge-local` it needs a crash or a store error at that moment; the task then waits for the owner and the revert scan does not see that merge.
 
 ## Not settled
 
 1. **Every Task 1 row of [Branches](#branches-what-changes-the-plan).** The largest one: whether both CLIs work by base URL alone. The small sidecar and the request filter depend on it.
 2. **Who places the Linux firewall rules**, the daemon or the owner, and whether the daemon can read them. It depends on rootful or rootless; both cases have a branch.
 3. **Registry filter.** Two designs were considered, TLS termination and per-ecosystem mirrors. The plan names TLS termination for later, on schema evidence; no package client was tested.
-4. **Sizes.** Tasks 3, 7, 17b and 30 may each need a second PR. For 3, 7 and 30 that adds a wave.
+4. **Sizes.** Tasks 3, 7, 17b, 30 and 42 may each need a second PR. For 3, 7, 30 and 42 that adds a wave.
+5. **One store per project, or one store for all** (audit F7), for M5. Recommended default: one store per project, checked at start. The other way is a forge and repository filter on every store-wide read.
+6. **The place of Tasks 3 and 4** ([point 4](#4-what-moves-out-of-m3)). D2 holds until the owner changes it.
+7. **The step error limit during a forge outage.** With `forge-github` an outage hits every task. The rule of Task 29a covers two or more tasks, not a single one. To settle in M4, after #226 gives typed outcomes.
+8. **How the owner calls requeue.** `ddfd requeue` needs a stopped daemon. Recommended until M4: keep it; `ddf answer` then replaces it.
 
 ## Not checked
 
