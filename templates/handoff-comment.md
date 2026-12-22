@@ -10,7 +10,7 @@ Mode: <manual | supervisor>
 
 ### In flight (PR, head SHA, state)
 
-- <PR link> · head `<full SHA>` · state `<ci | review | fixing | merge>` · reviews: <r1/r2 for this head, or none> · correction batches: <n>/3
+- <PR link> · head `<full SHA>` · state `<ci | review | fixing | merge>` · reviews: <r1/r2 for this head, or none> · correction batches: <n>/<limit>
 
 ### Waiting on owner
 
@@ -28,7 +28,7 @@ Mode: <manual | supervisor>
 
 ### Next
 
-1. <first concrete step for the next session>
+1. <first concrete step for the next session; while a PR waits for the human merge: arm the merge watcher for PR <n>>
 
 ### Worktrees
 

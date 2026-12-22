@@ -18,8 +18,8 @@ A self-hosted factory that drives a software task from intake to a merge into th
 - Agent CLIs, providers and models are replaceable; roles name tiers, never models.
 - Deterministic checks before LLM calls; bounded context and bounded loops.
 - `master` is the only long-lived branch: the default, integration and release-source branch. There is no production branch; a release is a tag on an exact `master` commit that passed CI. Task branches are `<type>/issue-<number>-<slug>` from `master` and reach `master` through pull requests.
-- `master` is protected by the ruleset `master protect`: squash only, linear history, resolved review threads, required `docs-check`, no bypass actors.
-- DDF is developed by its own docs: manual mode (`docs/orchestrator/manual-mode.md`) until M5, a human merges.
+- `master` is protected by the ruleset `master protect`: squash only, linear history, resolved review threads, required `docs-check` and `verify`, no bypass actors.
+- DDF is developed by its own docs: manual mode (`docs/orchestrator/manual-mode.md`) until M5, a human merges. Until M6 its general process rules come from `syllik/ai-workflow`, for development only.
 
 ## Internal naming note
 
