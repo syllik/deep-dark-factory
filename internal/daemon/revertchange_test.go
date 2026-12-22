@@ -36,7 +36,16 @@ const (
 	reviewerMinor       = `{"schema":"ddf.reviewer.result/v1","role":"r1","verdict":"APPROVE",` +
 		`"findings":[{"id":"f1","severity":"P2","category":"docs","evidence":"minor"},{"id":"f2","severity":"P3","category":"docs","evidence":"minor"}],` +
 		`"hardStopChecklist":[{"item":"secrets","status":"clear"}]}`
+	// findingInputGap is the finding a reviewer adds for an unassessed item.
+	findingInputGap = `{"id":"f1","severity":"P1","category":"correctness","evidence":"input gap: no diff"}`
 )
+
+// unassessedWith is a REQUEST_CHANGES of r1 with one unassessed checklist item
+// and findings.
+func unassessedWith(findings ...string) string {
+	return `{"schema":"ddf.reviewer.result/v1","role":"r1","verdict":"REQUEST_CHANGES","findings":[` + strings.Join(findings, ",") +
+		`],"hardStopChecklist":[{"item":"secrets","status":"unassessed"}]}`
+}
 
 // rawR1 returns raw as the result of every r1 run while it is set.
 type rawR1 struct {
@@ -308,6 +317,22 @@ func TestTick_RevertChecks(t *testing.T) {
 			t.Errorf("rerun intents = %d, want 1", n)
 		}
 	})
+	t.Run("required check passed and failed on the head", func(t *testing.T) {
+		s := newRevertStepEnv(t, func(s *daemon.Settings, _ *daemon.Deps) { s.Profile.RequiredChecks = []string{"verify"} })
+		s.ci.set(s.rv.HeadSHA, "mixed")
+		s.next(t)
+		s.wantOpen(t)
+		if n := len(rerunIntents(t, s.engEnv, s.key, s.rv.HeadSHA)); n != 1 {
+			t.Fatalf("rerun intents = %d, want 1", n)
+		}
+		s.next(t)
+		s.wantLeft(t, false)
+		s.wantR1Runs(t, 0)
+		s.wantMergeIntents(t, 0)
+		if n := len(rerunIntents(t, s.engEnv, s.key, s.rv.HeadSHA)); n != 1 {
+			t.Errorf("rerun intents = %d, want 1", n)
+		}
+	})
 	for _, state := range []string{"pending", "running"} {
 		t.Run(state+" up to the bound and past it", func(t *testing.T) {
 			s := newRevertStepEnv(t, nil)
@@ -359,6 +384,8 @@ func TestTick_RevertReview(t *testing.T) {
 	}{
 		{"unassessed once then clear", []string{reviewerUnassessed, reviewerApprove}},
 		{"only P2 and P3 findings", []string{reviewerMinor}},
+		{"unassessed next to a non-blocking security finding, then clear", []string{unassessedWith(findingInputGap,
+			`{"id":"f2","severity":"P3","category":"security","securityLevel":"Low","evidence":"minor"}`), reviewerApprove}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := newRevertStepEnv(t, nil)
@@ -370,6 +397,35 @@ func TestTick_RevertReview(t *testing.T) {
 			s.wantReviews(t, len(tc.results))
 			s.wantMerged(t)
 			s.wantR1Runs(t, len(tc.results))
+		})
+	}
+	// A clear second review is scripted but must never run.
+	for _, tc := range []struct {
+		name, first string
+	}{
+		{"unassessed next to a security finding", unassessedWith(findingInputGap,
+			`{"id":"f2","severity":"P2","category":"security","securityLevel":"High","evidence":"leaks a token"}`)},
+		{"unassessed next to a data finding", unassessedWith(findingInputGap,
+			`{"id":"f2","severity":"P1","category":"data","evidence":"drops rows"}`)},
+		{"unassessed next to a second correctness finding", unassessedWith(findingInputGap,
+			`{"id":"f2","severity":"P1","category":"correctness","evidence":"breaks the build"}`)},
+		{"unassessed with one correctness finding of level High", unassessedWith(
+			`{"id":"f1","severity":"P1","category":"correctness","securityLevel":"High","evidence":"skips the token check"}`)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newRevertStepEnv(t, nil)
+			s.green()
+			s.script(tc.first, reviewerApprove)
+			for range 3 {
+				s.next(t)
+			}
+			s.wantReviews(t, 1)
+			s.wantLeft(t, false)
+			s.wantR1Runs(t, 1)
+			s.wantMergeIntents(t, 0)
+			if !strings.Contains(s.logs.String(), "unassessed checklist item next to a blocking finding that is not its input gap") {
+				t.Errorf("logs do not name the reason:\n%s", s.logs.String())
+			}
 		})
 	}
 	t.Run("agent failure", func(t *testing.T) {

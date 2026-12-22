@@ -392,7 +392,9 @@ func (e *Engine) reconcileIntent(ctx context.Context, t model.Task, in model.Int
 // t, which the forge no longer reports open, as succeeded with the merge SHA
 // stored on the change or found on the integration branch (revertCommit).
 // Without that proof, and for every other change, the intent is held. It
-// writes nothing: the answer step stores the merge.
+// writes nothing: the answer step stores the merge. The proof does not say who
+// merged, so a human merge after the intent was stored also succeeds here and
+// daemonMerged counts it as DDF's own.
 func (e *Engine) reconcileRevertMerge(ctx context.Context, t model.Task, in model.Intent) (verdict, error) {
 	var a mergeArgs
 	if err := json.Unmarshal(in.Args, &a); err != nil || a.ChangeID == "" {

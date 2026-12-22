@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strconv"
 
@@ -95,6 +96,10 @@ func (tc taskChanges) pendingRevert() (merged, revert model.Change, found bool) 
 	return merged, revert, found
 }
 
+// errInconsistentChanges marks stored changes of a task that were read but
+// contradict each other (splitChanges); a store read error never wraps it.
+var errInconsistentChanges = errors.New("inconsistent stored changes")
+
 // storedChanges reads and splits the stored changes of key.
 func (e *Engine) storedChanges(ctx context.Context, key model.TaskKey) (taskChanges, error) {
 	changes, err := e.deps.Store.ListChanges(ctx, key)
@@ -103,7 +108,7 @@ func (e *Engine) storedChanges(ctx context.Context, key model.TaskKey) (taskChan
 	}
 	tc, err := splitChanges(changes)
 	if err != nil {
-		return taskChanges{}, fmt.Errorf("stored changes of %s: %w", key, err)
+		return taskChanges{}, fmt.Errorf("stored changes of %s: %w: %w", key, errInconsistentChanges, err)
 	}
 	return tc, nil
 }

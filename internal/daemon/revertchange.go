@@ -242,9 +242,12 @@ func (s *revertStep) syncs(ctx context.Context) ([]model.Intent, error) {
 	return s.intents(ctx, model.IntentOperationUpdateBranch, func(in model.Intent) string { return in.ExpectedOldSHA })
 }
 
-// checks reads the checks of the head as checkCI does: green goes on, the
-// first red reruns once, a second red and the end of the CI wait go to the
-// owner.
+// checks reads the checks of the head: green goes on, the first red reruns
+// once, a second red and the end of the CI wait go to the owner. Unlike in
+// checkCI a failed required check wins over a passed one of the same name, as
+// in the merge gate. A required check that never completes next to a passed
+// one of the same name still counts as green here, so the gate refuses the
+// merge without a bound until #227.
 func (s *revertStep) checks(ctx context.Context) (bool, error) {
 	e, head := s.e, s.revert.HeadSHA
 	if e.deps.Checks != nil {
@@ -259,8 +262,6 @@ func (s *revertStep) checks(ctx context.Context) (bool, error) {
 	required := e.settings.Profile.RequiredChecks
 	failed := failedChecks(required, head, checks)
 	switch {
-	case checksPass(required, head, checks):
-		return true, s.recordFlakes(ctx)
 	case len(failed) > 0:
 		reruns, err := e.headReruns(ctx, s.task.Key, head)
 		if err != nil {
@@ -274,6 +275,8 @@ func (s *revertStep) checks(ctx context.Context) (bool, error) {
 		}
 		s.log("required check of the revert change red; checks rerun once", "checks", failed)
 		return false, nil
+	case checksPass(required, head, checks):
+		return true, s.recordFlakes(ctx)
 	case s.revert.CISince == nil:
 		return s.stop(ctx, "revert change has no ci wait start")
 	}
@@ -302,8 +305,8 @@ func (s *revertStep) recordFlakes(ctx context.Context) error {
 
 // review routes the latest stored review of the change and goes on only when
 // it leads to the merge. Without one, or once after an unassessed checklist
-// item, it runs the reviewer and ends the step: the next tick routes the
-// stored review, as after a restart.
+// item when onlyInputGap holds, it runs the reviewer and ends the step: the
+// next tick routes the stored review, as after a restart.
 func (s *revertStep) review(ctx context.Context) (bool, error) {
 	required, err := policy.Reviewers(model.RiskClassRevert)
 	if err != nil {
@@ -348,6 +351,8 @@ func (s *revertStep) review(ctx context.Context) (bool, error) {
 		return false, fmt.Errorf("route review: %w", err)
 	}
 	switch {
+	case o.Action == lifecycle.ActionRerunReviewer && !onlyInputGap(findings):
+		return s.stop(ctx, "unassessed checklist item next to a blocking finding that is not its input gap")
 	case o.Action == lifecycle.ActionRerunReviewer && len(reviews) < maxRevertReviews:
 		return false, s.runReviewer(ctx, required, reviews)
 	case o.Action == lifecycle.ActionRerunReviewer:
@@ -358,6 +363,30 @@ func (s *revertStep) review(ctx context.Context) (bool, error) {
 		return s.stop(ctx, "review found a blocking finding")
 	}
 	return s.stop(ctx, "review does not allow the merge")
+}
+
+// onlyInputGap reports whether the blocking findings can all be the input gap
+// a reviewer reports with an unassessed checklist item: at most one, of
+// category correctness or acceptance and without a security level
+// (prompts/reviewer-correctness.md, When blocked). An invalid finding gives
+// false. A real finding of that form cannot be told from the gap.
+func onlyInputGap(findings []model.Finding) bool {
+	blocking := 0
+	for _, f := range findings {
+		b, err := policy.IsBlocking(f)
+		if err != nil {
+			return false
+		}
+		if !b {
+			continue
+		}
+		blocking++
+		if blocking > 1 || f.SecurityLevel != "" ||
+			(f.Category != model.FindingCategoryCorrectness && f.Category != model.FindingCategoryAcceptance) {
+			return false
+		}
+	}
+	return true
 }
 
 // runReviewer runs the only reviewer of required once on the head and stores
