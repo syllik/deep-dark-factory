@@ -726,6 +726,16 @@ Source: planner result of #157 (https://github.com/syllik/deep-dark-factory/issu
 - 2026-12-02 AGENT-DEFAULT: Which findings get a wontFix reason? → The blocking findings of the latest review of each required role on the corrected head, matched by finding id; an id that names several of them sets each; an id that names none is not stored (it stays in the change body). Task: #166.
 - 2026-12-02 AGENT-DEFAULT: Is the stored reason sanitized? → Yes: redacted with the Publisher's secret pattern table and sanitized to one line, as the change body's Won't fix lines are. Task: #166.
 
+## 2026-12-22 One owner approval per task; reviewer subagents (Issue #206)
+
+- 2026-12-22 Owner decision (in chat, Issue #206): one approval per task in the orchestrator's chat covers intake, reviews and posting for the Issues it names, including a wave, and survives rotation through a record on the tracking Issue; tasks run in the orchestrator session with one worktree per Issue; R1 and R2 may run as fresh-context, read-only subagents started from a clean integration-branch checkout. Unchanged: a human merges, a forbidden path needs the owner's words naming it, risk classes and required reviewers. Task: #206.
+- 2026-12-22 AGENT-DEFAULT: Where does the approval record live, given that manual-mode.md is one line under the 250-line docs-check limit? → A new section "Owner approval record" in handoff.md; manual-mode step 1 links to it. Task: #206.
+- 2026-12-22 AGENT-DEFAULT: When may a successor rely on an approval record? → Only when the handoff it was started from links it, the owner's account wrote both comments, neither was edited, and the record itself names the Issue (and the exact path); otherwise it asks. Task: #206.
+- 2026-12-22 AGENT-DEFAULT: Does a `ddf` label or `/ddf` comment alone give the whole approval? → Yes. The mark is the owner's own act and intake already relies on it, so asking again in chat would add nothing. Task: #206.
+- 2026-12-22 AGENT-DEFAULT: Does "creating an Issue needs the owner's OK" change the child, follow-up and minors Issues that steps 2 and 7 already prescribe? → No. Those steps stay as they are; every other new Issue needs the owner's OK. Task: #206.
+- 2026-12-22 AGENT-DEFAULT: Where does a reviewer subagent start when the harness gives subagents the orchestrator's own directory? → The orchestrator's own checkout stays clean and carries no task change, so reviewers start there; otherwise in a separate clean worktree the harness makes the start directory, or in a separate session. Task: #206.
+- 2026-12-22 AGENT-DEFAULT: How is it shown that a review was posted unchanged? → The JSON block is saved to a file, posted from it, and compared after reading the comment back. Task: #206.
+
 ## 2026-12-02 Owner-answered revision after a publish-time stop (Issue #180)
 
 - 2026-12-02 AGENT-DEFAULT: Spec §6.4 says the Publisher publishes 'that revision' after a hard-stop answer, but the patch is never stored (#146). Rerun the Executor or store the refused patch? → Rerun the Executor with the answer in its brief (as the Issue and §6.5 say) and pass the approved entries to the Publisher, so a rerun with the same hard-stop content is published without a new question; storing the patch would need a store migration and reverse #146. Spec §6.4 is clarified accordingly. Task: #180.
