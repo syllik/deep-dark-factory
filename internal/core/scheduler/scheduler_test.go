@@ -2,6 +2,7 @@ package scheduler_test
 
 import (
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -294,7 +295,7 @@ func TestDecide(t *testing.T) {
 					task("d", model.TaskStateDone, 0),
 				},
 			},
-			admit: []string{"b", "a", "c"},
+			admit: []string{"x", "b", "a", "c"},
 		},
 		{
 			name: "cap reached admits nothing", in: scheduler.Input{
@@ -339,6 +340,145 @@ func TestDecide(t *testing.T) {
 			},
 			admit:   []string{},
 			toReady: []string{"w"},
+		},
+		{
+			name: "planning admitted after a ready task with the same zone does not block it", in: scheduler.Input{Tasks: []scheduler.Task{
+				task("r", model.TaskStateReady, 0, zones("z")),
+				task("p", model.TaskStatePlanning, 1, zones("z")),
+			}},
+			admit: []string{"r", "p"},
+		},
+		{
+			name: "planning admitted after a waiting task with the same zone keeps it in ToReady", in: scheduler.Input{Tasks: []scheduler.Task{
+				task("w", model.TaskStateWaiting, 0, zones("z")),
+				task("p", model.TaskStatePlanning, 1, zones("z")),
+			}},
+			admit:   []string{"w", "p"},
+			toReady: []string{"w"},
+		},
+		{
+			name: "planning admitted first does not block a later ready task", in: scheduler.Input{Tasks: []scheduler.Task{
+				task("p", model.TaskStatePlanning, 0, zones("z")),
+				task("r", model.TaskStateReady, 1, zones("z")),
+			}},
+			admit: []string{"p", "r"},
+		},
+		{
+			name: "planning admitted first does not block a later waiting task", in: scheduler.Input{Tasks: []scheduler.Task{
+				task("p", model.TaskStatePlanning, 0, zones("z")),
+				task("w", model.TaskStateWaiting, 1, zones("z")),
+			}},
+			admit:   []string{"p", "w"},
+			toReady: []string{"w"},
+		},
+		{
+			name: "admitted planning does not send an idle ready task to waiting", in: scheduler.Input{Tasks: []scheduler.Task{
+				task("p", model.TaskStatePlanning, 0, zones("z")),
+				task("r", model.TaskStateReady, 1, zones("z"), idle),
+			}},
+			admit: []string{"p"},
+		},
+		{
+			name: "ready task is blocked by the admitted ready task, not by planning", in: scheduler.Input{Tasks: []scheduler.Task{
+				task("a", model.TaskStateReady, 0, zones("z")),
+				task("p", model.TaskStatePlanning, 1, zones("z")),
+				task("b", model.TaskStateReady, 2, zones("z")),
+			}},
+			admit:     []string{"a", "p"},
+			toWaiting: []scheduler.Transition{{Key: "b", Reasons: []scheduler.Reason{zoneReason("z")}}},
+		},
+		{
+			name: "two planning tasks with the same zone are both admitted", in: scheduler.Input{Tasks: []scheduler.Task{
+				task("p1", model.TaskStatePlanning, 0, zones("z")),
+				task("p2", model.TaskStatePlanning, 1, zones("z")),
+			}},
+			admit: []string{"p1", "p2"},
+		},
+		{
+			name: "running task that wants a run goes before ci and ready work", in: scheduler.Input{Tasks: []scheduler.Task{
+				task("r", model.TaskStateReady, 0, prio(model.PriorityHigh)),
+				task("c", model.TaskStateCI, 0),
+				task("x", model.TaskStateRunning, 9),
+			}},
+			admit: []string{"x", "c", "r"},
+		},
+		{
+			name: "running shares the band of fixing and merge: oldest, then key", in: scheduler.Input{Tasks: []scheduler.Task{
+				task("hi", model.TaskStateRunning, 4, prio(model.PriorityHigh)),
+				task("b", model.TaskStateFixing, 3),
+				task("a", model.TaskStateRunning, 3),
+				task("fu", model.TaskStateRunning, 2, followup),
+				task("m", model.TaskStateMerge, 1),
+			}},
+			admit: []string{"m", "fu", "a", "b", "hi"},
+		},
+		{
+			name: "running task that does not want a run is skipped", in: scheduler.Input{Tasks: []scheduler.Task{
+				task("x", model.TaskStateRunning, 0, idle, zones("z")),
+				task("r", model.TaskStateReady, 1, zones("y")),
+			}},
+			admit: []string{"r"},
+		},
+		{
+			name: "running rerun is not blocked by its own zone or a dependency and still blocks others", in: scheduler.Input{Tasks: []scheduler.Task{
+				task("x", model.TaskStateRunning, 0, zones("z"), deps("missing")),
+				task("r", model.TaskStateReady, 1, zones("z")),
+			}},
+			admit:     []string{"x"},
+			toWaiting: []scheduler.Transition{{Key: "r", Reasons: []scheduler.Reason{zoneReason("z")}}},
+		},
+		{
+			name: "two running tasks holding the same zone are both admitted", in: scheduler.Input{Tasks: []scheduler.Task{
+				task("x", model.TaskStateRunning, 0, zones("z")),
+				task("y", model.TaskStateRunning, 1, zones("z")),
+			}},
+			admit: []string{"x", "y"},
+		},
+		{
+			name: "running rerun takes an admission slot", in: scheduler.Input{
+				MaxConcurrentContainers: capOf(2), RunningContainers: 1,
+				Tasks: []scheduler.Task{
+					task("r", model.TaskStateReady, 0),
+					task("x", model.TaskStateRunning, 1),
+				},
+			},
+			admit: []string{"x"},
+		},
+		{
+			name: "running rerun that does not fit stops admission", in: scheduler.Input{
+				MaxConcurrentContainers: capOf(2), RunningContainers: 1,
+				Tasks: []scheduler.Task{
+					task("x", model.TaskStateRunning, 1, containers(2)),
+					task("r", model.TaskStateReady, 0),
+				},
+			},
+			admit: []string{},
+		},
+		{
+			name: "publishing never gets a run and holds its zone", in: scheduler.Input{Tasks: []scheduler.Task{
+				task("h", model.TaskStatePublishing, 0, zones("z")),
+				task("r", model.TaskStateReady, 1, zones("z")),
+			}},
+			admit:     []string{},
+			toWaiting: []scheduler.Transition{{Key: "r", Reasons: []scheduler.Reason{zoneReason("z")}}},
+		},
+		{
+			name: "flagged running task is not admitted and holds no zone", in: scheduler.Input{Tasks: []scheduler.Task{
+				task("h", model.TaskStateRunning, 0, zones("z"), flag(model.TaskFlagNeedsOwner)),
+				task("r", model.TaskStateReady, 1, zones("z")),
+			}},
+			admit: []string{"r"},
+		},
+		{
+			name: "pause admits no running rerun", in: scheduler.Input{
+				Pause: []string{"owner"},
+				Tasks: []scheduler.Task{
+					task("x", model.TaskStateRunning, 0, zones("z")),
+					task("r", model.TaskStateReady, 1, zones("z")),
+				},
+			},
+			admit:     []string{},
+			toWaiting: []scheduler.Transition{{Key: "r", Reasons: []scheduler.Reason{zoneReason("z")}}},
 		},
 	}
 	for _, tt := range tests {
@@ -421,6 +561,53 @@ func TestDecide_DeterministicForAnyInputOrder(t *testing.T) {
 		}
 		if !reflect.DeepEqual(got, want) {
 			t.Errorf("step %d: decision = %+v, want %+v", step, got, want)
+		}
+	}
+}
+
+// TestDecide_AdmissionAgreesWithTransitions checks that no admitted ready task
+// is sent to waiting and that every admitted waiting task goes back to ready.
+func TestDecide_AdmissionAgreesWithTransitions(t *testing.T) {
+	tasks := []scheduler.Task{
+		task("run", model.TaskStateRunning, 9, zones("a")),
+		task("plan-a", model.TaskStatePlanning, 0, zones("a", "b")),
+		task("ready-b", model.TaskStateReady, 1, zones("b")),
+		task("plan-b", model.TaskStatePlanning, 2, zones("b", "c")),
+		task("wait-c", model.TaskStateWaiting, 3, zones("c")),
+		task("plan-c", model.TaskStatePlanning, 4, zones("c")),
+		task("ready-a", model.TaskStateReady, 5, zones("a")),
+		task("wait-b", model.TaskStateWaiting, 6, zones("b")),
+		task("ready-c", model.TaskStateReady, 7, zones("c")),
+	}
+	want, err := scheduler.Decide(scheduler.Input{Tasks: tasks})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := admitted(want); !reflect.DeepEqual(got, []string{"run", "plan-a", "ready-b", "plan-b", "wait-c", "plan-c"}) {
+		t.Errorf("admit = %v", got)
+	}
+	n := len(tasks)
+	for step := range n {
+		// Fixed permutation: reverse, then rotate by step.
+		shuffled := make([]scheduler.Task, n)
+		for i := range tasks {
+			shuffled[(n-1-i+step)%n] = tasks[i]
+		}
+		got, err := scheduler.Decide(scheduler.Input{Tasks: shuffled})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("step %d: decision = %+v, want %+v", step, got, want)
+		}
+		toWaiting, toReady := keys(got.ToWaiting), keys(got.ToReady)
+		for _, a := range got.Admit {
+			if slices.Contains(toWaiting, string(a.Key)) {
+				t.Errorf("step %d: admitted task %s is in ToWaiting", step, a.Key)
+			}
+			if a.State == model.TaskStateWaiting && !slices.Contains(toReady, string(a.Key)) {
+				t.Errorf("step %d: admitted waiting task %s is not in ToReady", step, a.Key)
+			}
 		}
 	}
 }

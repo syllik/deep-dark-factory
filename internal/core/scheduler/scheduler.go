@@ -30,7 +30,9 @@ type Task struct {
 	Kind model.TaskKind
 	// CreatedAt is the task's creation time, used for oldest-first order.
 	CreatedAt time.Time
-	// WantsRun reports whether the task wants a new run now.
+	// WantsRun reports whether the task wants a new run now. It must be
+	// false while a run of the task is in flight; that run is counted in
+	// Input.RunningContainers. Decide does not check this.
 	WantsRun bool
 	// Containers is the number of containers the next run needs; at least
 	// 1 when WantsRun is set.
@@ -110,20 +112,21 @@ type band int
 
 const (
 	bandNone band = iota
+	// bandFixingMerge also holds running tasks that need another run.
 	bandFixingMerge
 	bandCIReview
 	bandReady
 )
 
-// classify returns the admission band of state and whether a task in state
-// holds its zones.
+// classify returns the admission band of a task in state that wants a run,
+// and whether a task in state holds its zones whether it wants a run or not.
 func classify(state model.TaskState) (b band, holds bool) {
 	switch state {
-	case model.TaskStateFixing, model.TaskStateMerge:
+	case model.TaskStateRunning, model.TaskStateFixing, model.TaskStateMerge:
 		return bandFixingMerge, true
 	case model.TaskStateCI, model.TaskStateReview:
 		return bandCIReview, true
-	case model.TaskStateRunning, model.TaskStatePublishing:
+	case model.TaskStatePublishing:
 		return bandNone, true
 	case model.TaskStateReady, model.TaskStateWaiting, model.TaskStatePlanning:
 		return bandReady, false
@@ -272,17 +275,21 @@ func Decide(in Input) (Decision, error) {
 	used := in.RunningContainers
 	for _, c := range cands {
 		t := c.task
-		if t.State == model.TaskStateReady || t.State == model.TaskStateWaiting {
-			if len(blockers(t, done, held)) > 0 {
-				continue
-			}
+		// Only a task that starts work now is checked against zones and takes
+		// them. Planning never holds zones (spec §5.2: held from running);
+		// the other candidates hold theirs already.
+		takesZones := t.State == model.TaskStateReady || t.State == model.TaskStateWaiting
+		if takesZones && len(blockers(t, done, held)) > 0 {
+			continue
 		}
 		if in.MaxConcurrentContainers != nil && used+t.Containers > *in.MaxConcurrentContainers {
 			break // strict order: nothing overtakes a candidate that does not fit
 		}
 		used += t.Containers
 		d.Admit = append(d.Admit, Admission{Key: t.Key, State: t.State, Containers: t.Containers})
-		hold(t)
+		if takesZones {
+			hold(t)
+		}
 	}
 
 	for i := range in.Tasks {
