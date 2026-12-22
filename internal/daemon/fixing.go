@@ -203,7 +203,7 @@ func latestReview(reviews []model.Review, role model.Role, head func(string) boo
 // (lifecycle.CheckStart: correction batches per change, runs per task).
 func (e *Engine) runBatch(ctx context.Context, it tickTask, t model.Task, b batch) error {
 	for {
-		runID, res, run, _, owner, err := e.runExecutor(ctx, t, b)
+		runID, res, run, stored, owner, err := e.runExecutor(ctx, t, b)
 		if err != nil {
 			return err
 		}
@@ -222,7 +222,7 @@ func (e *Engine) runBatch(ctx context.Context, it tickTask, t model.Task, b batc
 		if t, err = e.apply(ctx, t, o, run); err != nil || o.Flag != "" {
 			return err
 		}
-		next, gf, err := e.publish(ctx, t, revision{runID: runID, kind: b.purpose, change: b.change, base: b.base,
+		next, gf, err := e.publish(ctx, t, revision{runID: runID, provider: stored.Provider, kind: b.purpose, change: b.change, base: b.base,
 			patch: res.Patch, summary: r.Summary, wontFix: r.WontFix})
 		if err != nil {
 			// The patch is never stored, so a task left in publishing cannot

@@ -478,14 +478,17 @@ func (e *Engine) execute(ctx context.Context, it tickTask) error {
 // head later, and for a sync batch the daemon's local merge commit M of the
 // integration tip syncTip into the change head.
 type revision struct {
-	runID   string
-	kind    model.RunPurpose
-	change  *model.Change
-	base    string
-	syncTip string
-	patch   []byte
-	summary string
-	wontFix []wontFix
+	runID string
+	// provider is the Provider of the stored Executor run that produced
+	// patch: its credential is the loaded value the publish redacts (#200).
+	provider string
+	kind     model.RunPurpose
+	change   *model.Change
+	base     string
+	syncTip  string
+	patch    []byte
+	summary  string
+	wontFix  []wontFix
 }
 
 // agentNotes is the summary plus, when wontFix is non-empty, a daemon-written
@@ -523,8 +526,14 @@ func (e *Engine) publish(ctx context.Context, t model.Task, rv revision) (model.
 	branchHead, changedFrom, tip := "", rv.base, rv.base
 	sync := rv.kind == model.RunPurposeSync
 	pusher := e.intents.Pusher(t.Key, e.deps.Pusher)
+	// The values loaded into the run, read before any store, intent or
+	// forge write: an unreadable value fails closed (#200).
+	loaded, err := e.loadedSecrets(ctx, rv.provider)
+	if err != nil {
+		return t, nil, fmt.Errorf("publish: read loaded secrets: %w", err)
+	}
+	red := publisher.NewRedactor(loaded)
 	if c := rv.change; c != nil {
-		var err error
 		if tip, err = e.integrationTip(ctx); err != nil {
 			return t, nil, err
 		}
@@ -552,7 +561,7 @@ func (e *Engine) publish(ctx context.Context, t model.Task, rv revision) (model.
 	if rv.kind == model.RunPurposeCorrection && rv.change != nil && s.Mode == ports.WriteModeLive {
 		// Stored before any forge write, so a crash after the push cannot
 		// lose it; the change body's list is lost to a later CI-fix (#166).
-		if err := e.storeWontFix(ctx, t, *rv.change, rv.wontFix); err != nil {
+		if err := e.storeWontFix(ctx, t, *rv.change, rv.wontFix, red); err != nil {
 			return t, nil, err
 		}
 	}
@@ -568,6 +577,7 @@ func (e *Engine) publish(ctx context.Context, t model.Task, rv revision) (model.
 		Base: rv.base, ChangedFrom: changedFrom, Patch: rv.patch, Profile: s.Profile, PlannerRisk: t.PlannerRisk,
 		Template: s.ChangeTemplate, Verify: s.Project.Verify, Registries: s.Project.Registries,
 		AgentNotes: agentNotes(rv.summary, rv.wontFix), Identity: s.Identity, Approved: approvedEntries(questions),
+		Loaded: loaded,
 	})
 	if err != nil {
 		return t, nil, err
