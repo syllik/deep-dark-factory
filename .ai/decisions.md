@@ -214,6 +214,7 @@ Source: Issue #59 (follow-up of #57 reviews), owner request in the session chat.
 Source: Issue #63, plan `docs/plans/2026-11-05-m2-offline-core.md` OD-2 (Reuse table). Versions live only in `go.mod`. `Reaches:` is the union over linux/arm64, linux/amd64, darwin/arm64 and darwin/amd64 with `CGO_ENABLED=0` of `go list -deps <pkg>` filtered to `net`, `os/exec` and `crypto/tls`.
 
 - 2026-11-12 Owner decision: plan OD-1..OD-14 recommendations accepted; toolchain go1.27.4 (plan: go1.27.3); modernc.org/sqlite v1.62.0 (plan: v1.61.1, minor, owner-approved); CI verify fails when go env GOVERSION differs from the go.mod toolchain line (#39 r1-2). Task: #63. (OD-14 superseded 2026-11-14 by #43 decision 7)
+- 2026-12-22 Toolchain go1.27.5 (was go1.27.4): the hosted runner image moved to go1.27.5; the `go 1.27` line stays. Task: #204.
 - `modernc.org/sqlite` (BSD-3-Clause): persistence through `database/sql`, cgo-free, so the static cross-build carries SQLite inside. Reaches: net, os/exec. Task: #63.
 - `github.com/santhosh-tekuri/jsonschema/v6` (Apache-2.0): JSON Schema draft 2020-12 validation of role results and config, so `schemas/*.json` stay the single normative source; hand-written validators drift. Reaches: none of net, os/exec, crypto/tls. Task: #63.
 - `go.yaml.in/yaml/v3` (Apache-2.0): YAML for `.ddf/project.yaml`, `routing.yaml` and `projects.yaml`; the standard library has no YAML parser and the config formats are fixed by the spec. Reaches: none of net, os/exec, crypto/tls. Task: #63.
@@ -228,6 +229,8 @@ Source: Issue #63, plan `docs/plans/2026-11-05-m2-offline-core.md` OD-2 (Reuse t
 - 2026-11-12 AGENT-DEFAULT: Is plan verify item 7 one CI step or four? → One step that builds `./...` for the four GOOS/GOARCH targets in turn and fails on the first error, matching the plan's 'one step per verify item'. Task: #63.
 - 2026-11-12 AGENT-DEFAULT: Workflow name and extra keys (concurrency, timeout-minutes)? → Workflow `name: ci`. No concurrency, timeout or other keys beyond the plan's Hosted CI shape. Task: #63.
 - 2026-11-12 AGENT-DEFAULT: What if a dependency forces a `go` line above `go 1.27`, or `tidy` rewrites the go or toolchain lines? → Stop and return BLOCKED rather than accept a different `go` or `toolchain` line. Task: #63.
+- 2026-12-22 AGENT-DEFAULT: How do the two setup-go steps get the exact version of the `toolchain` line? → Step-level `env: GOTOOLCHAIN: auto` on both setup-go steps, as the Issue proposes. Under the job-level `local` the pinned setup-go reads only the `go` line; with `auto` it reads the `toolchain` line and then exports `GOTOOLCHAIN=local` itself. The job-level `local` and the equality step stay. A `go-version` input was rejected: it would be a second copy of the version. Task: #204.
+- 2026-12-22 AGENT-DEFAULT: Does the plan's OD-1 outcome sentence change with this patch bump? → No. It records what Task 1 accepted. The current version is in `go.mod`, in the plan's Tech Stack line and in the newest toolchain line of the decision log Dependencies section. Task: #204.
 
 ## 2026-11-12 M2 plan review follow-ups (Issue #39)
 
@@ -722,6 +725,16 @@ Source: planner result of #157 (https://github.com/syllik/deep-dark-factory/issu
 - 2026-12-02 AGENT-DEFAULT: When is the wontFix list stored? → Before a live correction revision of an existing change is published, so a crash after the push cannot lose it; a later correction batch on the same head overwrites it (unnamed blocking findings get an empty reason). Dry-run stores nothing. Task: #166.
 - 2026-12-02 AGENT-DEFAULT: Which findings get a wontFix reason? → The blocking findings of the latest review of each required role on the corrected head, matched by finding id; an id that names several of them sets each; an id that names none is not stored (it stays in the change body). Task: #166.
 - 2026-12-02 AGENT-DEFAULT: Is the stored reason sanitized? → Yes: redacted with the Publisher's secret pattern table and sanitized to one line, as the change body's Won't fix lines are. Task: #166.
+
+## 2026-12-22 One owner approval per task; reviewer subagents (Issue #206)
+
+- 2026-12-22 Owner decision (in chat, Issue #206): one approval per task in the orchestrator's chat covers intake, reviews and posting for the Issues it names, including a wave, and survives rotation through a record on the tracking Issue; tasks run in the orchestrator session with one worktree per Issue; R1 and R2 may run as fresh-context, read-only subagents started from a clean integration-branch checkout. Unchanged: a human merges, a forbidden path needs the owner's words naming it, risk classes and required reviewers. Task: #206.
+- 2026-12-22 AGENT-DEFAULT: Where does the approval record live, given that manual-mode.md is one line under the 250-line docs-check limit? → A new section "Owner approval record" in handoff.md; manual-mode step 1 links to it. Task: #206.
+- 2026-12-22 AGENT-DEFAULT: When may a successor rely on an approval record? → Only when the handoff it was started from links it, the owner's account wrote both comments, neither was edited, and the record itself names the Issue (and the exact path); otherwise it asks. Task: #206.
+- 2026-12-22 AGENT-DEFAULT: Does a `ddf` label or `/ddf` comment alone give the whole approval? → Yes. The mark is the owner's own act and intake already relies on it, so asking again in chat would add nothing. Task: #206.
+- 2026-12-22 AGENT-DEFAULT: Does "creating an Issue needs the owner's OK" change the child, follow-up and minors Issues that steps 2 and 7 already prescribe? → No. Those steps stay as they are; every other new Issue needs the owner's OK. Task: #206.
+- 2026-12-22 AGENT-DEFAULT: Where does a reviewer subagent start when the harness gives subagents the orchestrator's own directory? → The orchestrator's own checkout stays clean and carries no task change, so reviewers start there; otherwise in a separate clean worktree the harness makes the start directory, or in a separate session. Task: #206.
+- 2026-12-22 AGENT-DEFAULT: How is it shown that a review was posted unchanged? → The JSON block is saved to a file, posted from it, and compared after reading the comment back. Task: #206.
 
 ## 2026-12-02 Owner-answered revision after a publish-time stop (Issue #180)
 
