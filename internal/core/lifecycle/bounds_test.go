@@ -3,6 +3,7 @@ package lifecycle
 import (
 	"errors"
 	"reflect"
+	"slices"
 	"testing"
 	"time"
 
@@ -26,6 +27,14 @@ func boundsRuns(n int, purpose model.RunPurpose) []model.Run {
 		}
 	}
 	return out
+}
+
+// boundsOn returns runs with their change number set to change.
+func boundsOn(change int, runs []model.Run) []model.Run {
+	for i := range runs {
+		runs[i].ChangeNumber = change
+	}
+	return runs
 }
 
 func isNeedsOwner(o Outcome) bool { return o.Flag == model.TaskFlagNeedsOwner }
@@ -65,7 +74,7 @@ func TestCountRuns(t *testing.T) {
 		{ID: "c4", Role: model.RoleExecutor, Purpose: model.RunPurposeCIFix, Revision: boundsRev(2), Attempt: 1, Status: model.RunStatusFailed},
 	}
 	before := append([]model.Run(nil), in...)
-	c, err := CountRuns(in)
+	c, err := CountRuns(in, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -92,6 +101,57 @@ func TestCountRuns(t *testing.T) {
 	}
 }
 
+// TestCountRunsPerChange covers spec §5.3 on a task run again after a
+// revert: batches count per change, the run budget per task.
+func TestCountRunsPerChange(t *testing.T) {
+	runs := slices.Concat(
+		boundsRuns(2, model.RunPurposeCorrection), // stored without a number: change 1
+		boundsOn(1, boundsRuns(1, model.RunPurposeCorrection)),
+		boundsOn(1, boundsRuns(2, model.RunPurposeSync)),
+		boundsOn(1, boundsRuns(2, model.RunPurposeCIFix)),
+		boundsOn(2, boundsRuns(1, model.RunPurposeCorrection)),
+		boundsOn(2, boundsRuns(1, model.RunPurposeSync)),
+		boundsOn(2, boundsRuns(1, model.RunPurposeCIFix)),
+	)
+	for _, tc := range []struct {
+		name                    string
+		change                  int
+		correction, sync, ciFix int
+	}{
+		{"0 means change 1", 0, 3, 2, 2},
+		{"change 1", 1, 3, 2, 2},
+		{"change 2", 2, 1, 1, 1},
+		{"change 3", 3, 0, 0, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, err := CountRuns(runs, tc.change)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if c.Runs != len(runs) {
+				t.Errorf("Runs = %d, want %d (all changes)", c.Runs, len(runs))
+			}
+			if c.CorrectionBatches != tc.correction || c.SyncBatches != tc.sync || c.CIFixAttempts(1) != tc.ciFix {
+				t.Errorf("correction, sync, ci-fix = %d, %d, %d, want %d, %d, %d",
+					c.CorrectionBatches, c.SyncBatches, c.CIFixAttempts(1), tc.correction, tc.sync, tc.ciFix)
+			}
+		})
+	}
+	if _, err := CountRuns(runs, -1); !errors.Is(err, ErrInvalidInput) {
+		t.Errorf("change -1 err = %v, want ErrInvalidInput", err)
+	}
+	for _, purpose := range []model.RunPurpose{model.RunPurposeCorrection, model.RunPurposeInitial} {
+		if _, err := CountRuns(boundsOn(-1, boundsRuns(1, purpose)), 1); !errors.Is(err, ErrInvalidInput) {
+			t.Errorf("%s run of change -1 err = %v, want ErrInvalidInput", purpose, err)
+		}
+	}
+	// A malformed run of another change still fails the count.
+	bad := boundsOn(1, []model.Run{boundsRun(model.RunPurposeCIFix, 1, model.RunStatusSucceeded)})
+	if _, err := CountRuns(bad, 2); !errors.Is(err, ErrInvalidInput) {
+		t.Errorf("ci-fix without revision on another change err = %v, want ErrInvalidInput", err)
+	}
+}
+
 func TestCountRunsInvalid(t *testing.T) {
 	cases := map[string]model.Run{
 		"attempt 0":           boundsRun(model.RunPurposeInitial, 0, model.RunStatusSucceeded),
@@ -101,7 +161,7 @@ func TestCountRunsInvalid(t *testing.T) {
 	}
 	for name, r := range cases {
 		t.Run(name, func(t *testing.T) {
-			if _, err := CountRuns([]model.Run{r}); !errors.Is(err, ErrInvalidInput) {
+			if _, err := CountRuns([]model.Run{r}, 1); !errors.Is(err, ErrInvalidInput) {
 				t.Errorf("err = %v, want ErrInvalidInput", err)
 			}
 		})
@@ -113,6 +173,10 @@ func TestCountRunsInvalid(t *testing.T) {
 func TestCheckStartBounds(t *testing.T) {
 	l := DefaultLimits()
 	s := Status{State: model.TaskStateFixing}
+	on := func(change int, r model.Run) model.Run { r.ChangeNumber = change; return r }
+	ciFix := model.Run{Purpose: model.RunPurposeCIFix, Revision: boundsRev(1), Attempt: 1}
+	correction := boundsRun(model.RunPurposeCorrection, 1, model.RunStatusRunning)
+	sync := boundsRun(model.RunPurposeSync, 1, model.RunStatusRunning)
 	cases := []struct {
 		name  string
 		prior []model.Run
@@ -130,6 +194,14 @@ func TestCheckStartBounds(t *testing.T) {
 		{"ci-fix: 2nd on revision 1", boundsRuns(1, model.RunPurposeCIFix), model.Run{Purpose: model.RunPurposeCIFix, Revision: boundsRev(1), Attempt: 1}, false},
 		{"ci-fix: 3rd on revision 1", boundsRuns(2, model.RunPurposeCIFix), model.Run{Purpose: model.RunPurposeCIFix, Revision: boundsRev(1), Attempt: 1}, true},
 		{"ci-fix: 1st on revision 2", boundsRuns(2, model.RunPurposeCIFix), model.Run{Purpose: model.RunPurposeCIFix, Revision: boundsRev(2), Attempt: 1}, false},
+		{"change 2: correction batches of change 1 do not count", boundsRuns(3, model.RunPurposeCorrection), on(2, correction), false},
+		{"change 2: 4th correction batch of change 2", boundsOn(2, boundsRuns(3, model.RunPurposeCorrection)), on(2, correction), true},
+		{"change 2: sync batches of change 1 do not count", boundsRuns(2, model.RunPurposeSync), on(2, sync), false},
+		{"change 2: 3rd sync batch of change 2", boundsOn(2, boundsRuns(2, model.RunPurposeSync)), on(2, sync), true},
+		{"change 2: ci-fix on revision 1 of change 1 does not count", boundsRuns(2, model.RunPurposeCIFix), on(2, ciFix), false},
+		{"change 2: 3rd ci-fix on revision 1 of change 2", boundsOn(2, boundsRuns(2, model.RunPurposeCIFix)), on(2, ciFix), true},
+		{"change number 0 counts for change 1", boundsRuns(3, model.RunPurposeCorrection), on(1, correction), true},
+		{"runs per task: 21st run is on change 2", boundsRuns(20, model.RunPurposeReview), on(2, correction), true},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -157,6 +229,7 @@ func TestCheckStartInvalid(t *testing.T) {
 		"attempt 0":           {Purpose: model.RunPurposeSync},
 		"ci-fix, no revision": {Purpose: model.RunPurposeCIFix, Attempt: 1},
 		"unknown purpose":     {Purpose: "bogus", Attempt: 1},
+		"negative change":     {Purpose: model.RunPurposeSync, Attempt: 1, ChangeNumber: -1},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if _, err := CheckStart(s, nil, next, l); !errors.Is(err, ErrInvalidInput) {

@@ -132,7 +132,7 @@ Until the first real install the file is edited freely and the version bumped. O
 
 Table (key): columns; payload.
 - `tasks` (`task_key`): `forge`, `repository`, `source_kind`, `source_id` (unique together); `kind` `task|request|followup`; `parent_key` (request→child, parent→follow-up; nullable, references `tasks`); `state`; `flag_needs_owner`, `flag_hold`, `flag_failed`; `risk` (nullable); `priority` `high|normal|low`, default `normal`; `hit_stop` (0/1, sticky: set when the task hit a hard stop or path policy, never cleared; a trigger aborts clearing); `created_at`, `updated_at`, `teardown_at` (nullable). Payload `ddf.task/v1`: title, spec, acceptance, zones, dependsOn, agent defaults, planner risk proposal, children plan (title, spec and, once created, the child's key per child of a DECOMPOSE).
-- `runs` (`run_id`): `task_key`; `role`; `purpose` `planning|initial|correction|sync|ci-fix|review`; `revision` (nullable); `attempt` (1 or 2, the invalid-result retry); `head_sha` (nullable); `status`; `provider` (from the routing entry; read by `r2DifferentProvider`); `failure_class` `credential|rate-limited|retryable|fatal` (nullable); `started_at`, `finished_at`. Payload `ddf.run/v1`: full routing entry, usage, result and patch digests, redacted error.
+- `runs` (`run_id`): `task_key`; `role`; `purpose` `planning|initial|correction|sync|ci-fix|review`; `revision` (nullable); `attempt` (1 or 2, the invalid-result retry); `head_sha` (nullable); `status`; `provider` (from the routing entry; read by `r2DifferentProvider`); `failure_class` `credential|rate-limited|retryable|fatal` (nullable); `started_at`, `finished_at`. Payload `ddf.run/v1`: full routing entry, change number (`changeNumber`: which change of the task the run works for, set at start and immutable; absent or 0 means 1), usage, result and patch digests, redacted error.
 - `changes` (`task_key`, `change_id`): `kind` `change|revert`; `branch`; `base_branch`; `head_sha`; `revision`; `open`; `draft`; `patch_id`; `merge_sha`, `merged_at` (nullable; the revert window); `ci_since` (CI wait start for the current head); `created_at`, `updated_at`. Payload `ddf.change/v1`.
 - `base_merges` (`task_key`, `change_id`, `merge_sha`): `base_sha`, `parent_head_sha`, `intent_id`, `created_at`. These are the daemon-created base merges of §6.6 rule 4.
 - `reviews` (`review_id`): `task_key`; `change_id`; `role`; `head_sha`; `round`; `verdict`; `blocking_count`; `findings_digest`; `raise_risk` (nullable); `sig_version`; `key_id`; `signature`; `run_id`; `created_at`. Payload `ddf.review/v1`: hard-stop checklist, summary.
@@ -145,7 +145,7 @@ Table (key): columns; payload.
 - `flakes` (`test_id`, `task_key`, `change_id`): `head_sha`; `seen_at`.
 
 Derived, not stored:
-- the §5.3 counters (runs per task; correction and sync batches per change; CI-fix attempts per revision; invalid-result retries), counted from `runs`;
+- the §5.3 counters (runs per task; correction and sync batches per change; CI-fix attempts per revision; invalid-result retries), counted from `runs`, the per-change and per-revision ones only from the runs of that change number;
 - held zones, from `tasks.state`;
 - revert-red attribution, from `changes` of kind `revert` by `created_at`.
 
@@ -210,7 +210,9 @@ flags (off the conveyor): needs-owner, hold, failed; global: paused (reasons: ow
 
 **Revert.** If the integration branch's CI is red on the DDF merge commit itself (after one rerun), DDF opens a revert change of risk class `revert` (§6.2) and reopens the task. A second DDF-attributed red within 24 h, across the project → global pause (reason `revert-red`, lifted only by `ddf resume` or `/resume`) and Telegram alert. Red caused by a human merge is not attributed to DDF.
 
-**Owner answers** are accepted only from allow-listed humans (forge comments) or the configured Telegram user ID. An answer resumes a task from `needs-owner` but never authorizes an autonomous merge of a hard-stop or path-policy change (§6.4).
+**Re-run after a revert.** The reverted task waits in `ready` with `needs-owner`, and the daemon asks one owner question of category `reverted`. An answer is taken only once the revert change is merged; an earlier one is not lost, it is taken on the first tick that sees the merge. The task then runs again with its spec and acceptance, without a new Planner run, on a new change with its own branch: change 1 uses `ddf/task-<first 12 hex of the task key>`, change n >= 2 the same name with the suffix `-<n>`, where n is 1 plus the task's stored merged changes of kind `change`. The revert counts as merged when its stored change has a merge SHA, or when the forge no longer reports it open and a first-parent commit of the integration branch after the reverted merge has the revert's patch-id (that commit is then stored as its merge SHA). A revert closed without a merge, or one DDF could not open or record, starts no re-run: the task keeps `needs-owner`.
+
+**Owner answers** are accepted only from allow-listed humans (forge comments) or the configured Telegram user ID. An answer resumes a task from `needs-owner` but never authorizes an autonomous merge of a hard-stop or path-policy change (§6.4). An answer to a `reverted` question clears `needs-owner` and the task stays in `ready`; every later Executor brief carries it, and it approves no hard-stop entry and no path.
 
 ### 5.3 Bounds
 
@@ -351,7 +353,7 @@ The project's `ciEntrypoints` (scripts and manifests CI relies on, e.g. `package
 
 Evaluated from the integration branch copy of the profile, never from the change itself. Projects add more.
 
-A revision whose changed paths (§6.2) touch a forbidden path or hold an added or changed symlink is refused by the Publisher and never published automatically (probe 3). The task goes to `needs-owner` and `hit_stop` is set. After the owner's answer it returns to `running`, or to `fixing` when it already has a stored change, with the answer in the Executor brief. The answer never authorizes the forbidden path: a revision that still touches one is refused again with a new question. Forbidden paths change only in a human-merged change.
+A revision whose changed paths (§6.2) touch a forbidden path or hold an added or changed symlink is refused by the Publisher and never published automatically (probe 3). The task goes to `needs-owner` and `hit_stop` is set. After the owner's answer it returns to `running`, or to `fixing` when it already has a change that is not merged, with the answer in the Executor brief. The answer never authorizes the forbidden path: a revision that still touches one is refused again with a new question. Forbidden paths change only in a human-merged change.
 
 ### 6.6 Merge gate
 
@@ -790,3 +792,4 @@ Answers, evidence and probe definitions: `docs/research/2026-11-m0-facts.md`; de
 - 2026-12-22 Issue #206: §11 — manual mode: one owner approval per task; reviews may run as fresh-context, read-only subagents of the orchestrator as well as in separate sessions (see .ai/decisions.md)
 - 2026-12-22 Issue #209: §11, §14 — manual mode takes the general process rules from `syllik/ai-workflow` until M6 and allows at most 2 correction batches; M6 moves those rules into DDF before the archive (see .ai/decisions.md)
 - 2026-12-22 Issue #225: §14 — read-only milestone audit after every milestone; findings become Issues only on the owner's OK (#191 decisions 3 and 4, see .ai/decisions.md)
+- 2026-12-23 Issue #168: §4.5, §5.2, §6.5 — an owner answer runs a reverted task again on a new change with its own branch, once the revert is merged; `runs` payload gains the change number, and batches and CI-fix attempts count per change (see docs/concepts/lifecycle.md#revert)

@@ -140,6 +140,41 @@ func TestTaskValidate_FlagsAndAgentDefaults(t *testing.T) {
 	}
 }
 
+func TestRunValidate_ChangeNumber(t *testing.T) {
+	run := map[string]any{"key": testKey, "role": "executor", "purpose": "initial", "status": "running"}
+	for _, tc := range []struct {
+		name   string
+		number any
+		want   int
+		ok     bool
+	}{
+		{"missing", remove, 0, true},
+		{"first change", 1, 1, true},
+		{"second change", 2, 2, true},
+		{"negative", -1, -1, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var r model.Run
+			if err := json.Unmarshal(with(t, run, "changeNumber", tc.number), &r); err != nil {
+				t.Fatal(err)
+			}
+			if r.ChangeNumber != tc.want {
+				t.Errorf("ChangeNumber = %d, want %d", r.ChangeNumber, tc.want)
+			}
+			err := r.Validate()
+			if tc.ok && err != nil {
+				t.Errorf("Validate: %v", err)
+			}
+			if !tc.ok && (err == nil || !strings.Contains(err.Error(), "changeNumber")) {
+				t.Errorf("Validate = %v, want an error naming changeNumber", err)
+			}
+			if tc.want == 0 && strings.Contains(string(mustJSON(t, r)), "changeNumber") {
+				t.Error("changeNumber 0 is not omitted")
+			}
+		})
+	}
+}
+
 func TestTaskValidate_Children(t *testing.T) {
 	base := model.Task{Key: model.TaskKey(testKey), Kind: model.TaskKindTask, State: model.TaskStatePlanning, Priority: model.PriorityNormal}
 	cases := []struct {

@@ -508,7 +508,7 @@ The failing forge and store fakes and the crash matrix of F10 are Task 43, to ke
 **Files:** Modify `internal/core/store/{schema.sql,store.go,runs.go,events.go,tasks.go,questions.go,intents.go,changes.go}`, `internal/core/model/records.go` and tests. Create `internal/core/store/isolation.go` and test.
 **Risk class:** default row; **raise**. **Depends on:** 2, 3.
 
-- [ ] **Step 1:** On a run, set at start and immutable: base commit, sync merge commit, deadline, and the task state it was started from. Role, purpose, revision, head, attempt and change ID already exist after Task 3. Today only the head is stored (`model/records.go:76`), and `execute` re-reads the tip (`daemon/tick.go:459`).
+- [ ] **Step 1:** On a run, set at start and immutable: base commit, sync merge commit, deadline, and the task state it was started from. Role, purpose, revision, head, attempt and change number already exist after Task 3 (a number, because a run can start before its change has an ID). Today only the head is stored (`model/records.go:76`), and `execute` re-reads the tip (`daemon/tick.go:459`).
 - [ ] **Step 2:** **No cell ID on the run.** The row is written before the cell exists (`daemon/run.go:100-103`), and identity fields cannot change later (`store/runs.go:170-192`). The cell is found by its `ddf.run` label.
 - [ ] **Step 3:** On a task: the last local gate failure (command, index, exit code, redacted) and the base of that batch. It is written in the same transaction that moves the task to `fixing`.
 - [ ] **Step 4:** Usage gains cache tokens and cost.

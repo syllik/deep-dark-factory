@@ -96,14 +96,14 @@ func publishStopText(r publisher.NeedsOwner) string {
 // publishing, with the first answer in port order by an allowed actor and
 // strictly after q was asked. In one transaction it records the answer,
 // clears needs-owner and moves the task to running, or to fixing when it
-// has a stored change (as recoverPublishing does, #190). hit_stop, hold and
+// has a current change (as recoverPublishing does, #190). hit_stop, hold and
 // failed stay. Every other answer is logged and ignored.
 func (e *Engine) answerPublishStop(ctx context.Context, t model.Task, q model.Question, answers []ports.Answer, log *slog.Logger) error {
 	for _, a := range answers {
 		if !e.answerAllowed(a, q, log) {
 			continue
 		}
-		_, hasChange, err := e.storedChange(ctx, t.Key)
+		_, hasChange, err := e.currentChange(ctx, t.Key)
 		if err != nil {
 			return fmt.Errorf("answer: %w", err)
 		}
@@ -142,26 +142,26 @@ func (e *Engine) answerAllowed(a ports.Answer, q model.Question, log *slog.Logge
 	return true
 }
 
-// ownerAnswer is one answered publish-time question in an Executor brief.
+// ownerAnswer is one answered owner question in an Executor brief.
 type ownerAnswer struct {
 	Question string `json:"question"`
 	Answer   string `json:"answer"`
 }
 
-// ownerAnswersOf returns the answered publish-time questions of qs in
-// asked order (the store's order).
+// ownerAnswersOf returns the answered publish-time and reverted questions of
+// qs in asked order (the store's order).
 func ownerAnswersOf(qs []model.Question) []ownerAnswer {
 	var out []ownerAnswer
 	for _, q := range qs {
-		if q.AnsweredAt != nil && isPublishStop(q) {
+		if q.AnsweredAt != nil && (isPublishStop(q) || isReverted(q)) {
 			out = append(out, ownerAnswer{Question: q.Text, Answer: q.Answer})
 		}
 	}
 	return out
 }
 
-// ownerAnswers reads the answered publish-time questions of key for an
-// Executor brief.
+// ownerAnswers reads the answered publish-time and reverted questions of key
+// for an Executor brief.
 func (e *Engine) ownerAnswers(ctx context.Context, key model.TaskKey) ([]ownerAnswer, error) {
 	qs, err := e.deps.Store.ListQuestions(ctx, key)
 	if err != nil {
@@ -171,7 +171,7 @@ func (e *Engine) ownerAnswers(ctx context.Context, key model.TaskKey) ([]ownerAn
 }
 
 // executorBrief is the brief of an initial Executor batch: the task brief
-// plus the owner answers to publish-time questions, omitted when none.
+// plus the answered owner questions of ownerAnswersOf, omitted when none.
 func executorBrief(it tickTask, answers []ownerAnswer) ([]byte, error) {
 	b, err := json.Marshal(struct {
 		Title        string        `json:"title"`

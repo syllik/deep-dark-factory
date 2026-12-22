@@ -18,8 +18,8 @@ const reasonPublishingWithoutPatch = "task in publishing without its patch"
 // and is never stored (#146). The interrupted revision's intents are the
 // task's intents created at or after the start of its latest Executor run.
 // When every one of them is dry-run or was proven not applied, the revision
-// wrote nothing to the forge and the task returns to running (no stored
-// change yet) or fixing (a stored change exists), so the Executor reruns
+// wrote nothing to the forge and the task returns to running (no current
+// change yet) or fixing (a current change exists), so the Executor reruns
 // within the run budget. Any other intent, or no Executor run at all,
 // leaves the forge outcome unproven and the owner decides (#190). The
 // decision reads the store only: no forge read or write, no git command.
@@ -47,7 +47,7 @@ func (e *Engine) recoverPublishing(ctx context.Context, t model.Task) error {
 			return owner()
 		}
 	}
-	_, hasChange, err := e.storedChange(ctx, t.Key)
+	_, hasChange, err := e.currentChange(ctx, t.Key)
 	if err != nil {
 		return fmt.Errorf("recover publishing: %w", err)
 	}

@@ -49,7 +49,7 @@ type gateFailure struct {
 // batchBrief is the brief of a correction or CI-fix batch: the task brief
 // plus the purpose and the head, either the failed check names (ci-fix),
 // the blocking findings or the local gate failure (correction), and the
-// owner answers to publish-time questions (omitted when none).
+// answered owner questions of ownerAnswersOf (omitted when none).
 func batchBrief(it tickTask, purpose model.RunPurpose, head string, failed []string, findings []model.Finding, gate *publisher.GateFailed, answers []ownerAnswer) ([]byte, error) {
 	var fs []batchFinding
 	for _, f := range findings {
@@ -90,14 +90,14 @@ func (e *Engine) fix(ctx context.Context, it tickTask) error {
 		_, err := e.apply(ctx, t, *ownerOutcome(status, reason), nil)
 		return err
 	}
-	stored, found, err := e.taskChange(ctx, t.Key)
+	stored, found, err := e.currentChange(ctx, t.Key)
 	if err != nil {
 		return err
 	}
 	if !found {
 		return owner("task in fixing has no stored change")
 	}
-	info, found, err := forge.FindChangeByTaskKey(ctx, t.Key)
+	info, found, err := e.forgeChange(ctx, t.Key, stored)
 	if err != nil {
 		return err
 	}

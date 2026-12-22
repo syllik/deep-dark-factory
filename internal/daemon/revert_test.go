@@ -3,6 +3,7 @@ package daemon_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -293,6 +294,15 @@ func TestTick_RevertOnRedAfterRerun(t *testing.T) {
 	if !slices.Equal(tail, want) {
 		t.Errorf("revert tick calls = %v, want %v", tail, want)
 	}
+	intents, err := e.store.ListIntents(t.Context(), task.Key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(intents, func(in model.Intent) bool {
+		return in.Operation == model.IntentOperationReopenTask && strings.Contains(string(in.Args), "after that, an owner answer on this task runs it again")
+	}) {
+		t.Error("the reopen comment does not say how the task runs again")
+	}
 	rv := revertChanges(t, e, task.Key)
 	if len(rv) != 1 || !rv[0].Open || rv[0].Revision != 1 || rv[0].PatchID == "" || rv[0].ID == "" {
 		t.Fatalf("revert changes = %+v, want one open revision 1", rv)
@@ -571,6 +581,36 @@ func TestTick_RevertedDoneTaskNotClosedAgain(t *testing.T) {
 	}
 }
 
+// wantNoRerun checks that an owner answer does nothing for a done task whose
+// revert DDF did not record.
+func wantNoRerun(t *testing.T, e *engEnv, key model.TaskKey) {
+	t.Helper()
+	dir := filepath.Join(e.dataDir, "forge-local", engProject, "answers", "1")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	body := fmt.Sprintf(`{"schema":"ddf.forge-local.answer/v1","body":"again","author":"local-operator","time":%q}`,
+		e.clock.Now().Format(time.RFC3339))
+	if err := os.WriteFile(filepath.Join(dir, "a-1.json"), []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	src := getTask(t, e, key)
+	if err := e.forge.ReopenTask(t.Context(), ports.WriteModeLive, model.TaskSource{Forge: src.Forge, Repository: src.Repository,
+		SourceKind: src.SourceKind, SourceID: src.SourceID}, "reopened by a human"); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.clock.Advance(time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		mustTick(t, e.engine)
+	}
+	wantOwner(t, getTask(t, e, key), model.TaskStateDone)
+	if qs := questionsOf(t, e, key); len(qs) != 0 {
+		t.Errorf("questions = %+v, want none", qs)
+	}
+}
+
 func TestTick_RevertFailureNeedsOwner(t *testing.T) {
 	logs := &syncBuffer{}
 	e, cf, _ := revertEnv(t, withLogs(logs))
@@ -593,6 +633,7 @@ func TestTick_RevertFailureNeedsOwner(t *testing.T) {
 	if n := countCreates(e, model.IntentOperationRevert); n != 1 {
 		t.Errorf("revert intents = %d, want 1", n)
 	}
+	wantNoRerun(t, e, task.Key)
 }
 
 // seedDoneMerged stores a done task whose change has merge commit sha.
@@ -785,6 +826,7 @@ func TestTick_RevertReplayPastWindowNeedsOwner(t *testing.T) {
 	if again := getTask(t, e, task.Key); again.State != got.State || !slices.Equal(again.Flags, got.Flags) {
 		t.Errorf("task after a later tick = %s %v, want %s %v", again.State, again.Flags, got.State, got.Flags)
 	}
+	wantNoRerun(t, e, task.Key)
 }
 
 func TestTick_MergeCommitPastWindowNoAction(t *testing.T) {

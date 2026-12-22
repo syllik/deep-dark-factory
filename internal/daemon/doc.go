@@ -24,9 +24,9 @@
 // A path-policy or hard-stop refusal of the Publisher stores one publish-time
 // question (no head, since nothing was published) with needs-owner and
 // hit_stop; the task stays in publishing. An allowed answer to it moves the
-// task back to running, or to fixing when it has a stored change, in the same
+// task back to running, or to fixing when it has a current change, in the same
 // transaction, and every later Executor brief carries the answered
-// publish-time questions as ownerAnswers. Publish passes the entries of every
+// publish-time and reverted questions as ownerAnswers. Publish passes the entries of every
 // answered question to the Publisher as approved, so a rerun with the same
 // hard-stop entries is published while a forbidden path or symlink is
 // refused again; hit_stop keeps the change from merging autonomously. Any
@@ -53,4 +53,14 @@
 // pause set is persisted in the store: while it is non-empty a tick takes no
 // other step, and the merge gate reads it again at gate time. Only Resume
 // clears it.
+//
+// A reverted task runs again on a second change (spec §5.2). The answer step
+// stores one question of category reverted for it and reads the answers only
+// once the revert change is merged, which git proves (the forge port cannot
+// tell a merged change from a closed one). An allowed answer clears
+// needs-owner; the scheduler then admits the task as usual, without a new
+// Planner run. change.go decides which stored change is the current one: the
+// unmerged change of kind change. A merged change is never worked on again,
+// the next change has its own branch, and the batch bounds count per change
+// number while the run budget counts per task.
 package daemon

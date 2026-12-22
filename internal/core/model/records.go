@@ -71,6 +71,11 @@ type Run struct {
 	Purpose RunPurpose `json:"purpose"`
 	// Revision is the change revision the run works on; nil when none.
 	Revision *int `json:"revision,omitempty"`
+	// ChangeNumber is which change of the task the run works for, counted
+	// from 1: a task run again after a revert gets a second change. A run
+	// can start before its change exists, so this is not a change ID. 0
+	// means 1.
+	ChangeNumber int `json:"changeNumber,omitempty"`
 	// Attempt is 1, or 2 for the invalid-result retry.
 	Attempt      int          `json:"attempt"`
 	HeadSHA      string       `json:"headSha,omitempty"`

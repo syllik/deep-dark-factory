@@ -60,6 +60,7 @@ func TestRun_FullRoundTrip(t *testing.T) {
 	r := newRun(task.Key, "r1")
 	r.Purpose, r.Revision, r.Attempt, r.HeadSHA = model.RunPurposeCorrection, &rev, 2, "head"
 	r.Routing.Effort = "high"
+	r.ChangeNumber = 2
 	mustCreateRun(t, s, r)
 	if got := mustGetRun(t, s, "r1"); !reflect.DeepEqual(got, utcRun(r)) {
 		t.Fatalf("GetRun after create =\n%+v\nwant\n%+v", got, utcRun(r))
@@ -118,6 +119,7 @@ func TestRun_CreateRefusedWritesNothing(t *testing.T) {
 		"finished at":       func(r *model.Run) { r.FinishedAt = &end },
 		"failure class":     func(r *model.Run) { r.FailureClass = model.FailureClassRetryable },
 		"unknown role":      func(r *model.Run) { r.Role = "boss" },
+		"negative change":   func(r *model.Run) { r.ChangeNumber = -1 },
 		"unknown task":      func(r *model.Run) { r.Key = newTask(t, "9").Key },
 	}
 	for name, mutate := range cases {
@@ -155,6 +157,7 @@ func TestRun_FinishRefusedLeavesRow(t *testing.T) {
 		"provider":   func(r *model.Run) { r.Provider, r.Routing.Provider = "q", "q" },
 		"started at": func(r *model.Run) { r.StartedAt = t0.Add(time.Second) },
 		"routing":    func(r *model.Run) { r.Routing.Model = "m2" },
+		"change no.": func(r *model.Run) { r.ChangeNumber = 2 },
 		"task key":   func(r *model.Run) { r.Key = newTask(t, "2").Key },
 		"status running": func(r *model.Run) {
 			r.Status = model.RunStatusRunning
@@ -189,6 +192,23 @@ func TestRun_FinishRefusedLeavesRow(t *testing.T) {
 	}
 }
 
+// A payload stored before the change number existed still decodes, as 0.
+func TestRun_DecodeWithoutChangeNumber(t *testing.T) {
+	s, path := newTestStore(t)
+	task := newTask(t, "1")
+	mustCreate(t, s, task)
+	r := newRun(task.Key, "r1")
+	r.ChangeNumber = 2
+	mustCreateRun(t, s, r)
+	const stmt = `UPDATE runs SET payload = '{"schema":"ddf.run/v1","routing":{"adapter":"a","provider":"p","model":"m"}}'`
+	if _, err := rawDB(t, path).ExecContext(t.Context(), stmt); err != nil {
+		t.Fatalf("raw exec: %v", err)
+	}
+	if got, want := mustGetRun(t, s, "r1"), utcRun(newRun(task.Key, "r1")); !reflect.DeepEqual(got, want) {
+		t.Fatalf("GetRun =\n%+v\nwant\n%+v", got, want)
+	}
+}
+
 // #73: every bad stored runs value fails the read with ErrDecode.
 func TestRun_DecodeFailsClosed(t *testing.T) {
 	cases := []struct {
@@ -207,6 +227,7 @@ func TestRun_DecodeFailsClosed(t *testing.T) {
 		{"task_key not a key", "UPDATE runs SET task_key = 'not a key'", true},
 		{"payload schema", `UPDATE runs SET payload = '{"schema":"ddf.run/v2","routing":{"adapter":"a","provider":"p","model":"m"}}'`, false},
 		{"payload unknown field", `UPDATE runs SET payload = '{"schema":"ddf.run/v1","routing":{"adapter":"a","provider":"p","model":"m"},"token":"x"}'`, false},
+		{"payload negative change number", `UPDATE runs SET payload = '{"schema":"ddf.run/v1","changeNumber":-1,"routing":{"adapter":"a","provider":"p","model":"m"}}'`, false},
 		{"provider differs from routing", "UPDATE runs SET provider = 'q'", false},
 	}
 	for _, tc := range cases {

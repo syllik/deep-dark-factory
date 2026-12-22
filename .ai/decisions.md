@@ -852,6 +852,20 @@ Source: planner result of #221 (https://github.com/syllik/deep-dark-factory/issu
 - 2026-12-22 AGENT-DEFAULT: Does a new path name that holds only the sanitized form of a loaded value, for example without its at sign, count as a secret? → Yes, it is a secrets stop, because agent text is already treated this way and the form gives away the value. Task: #221.
 - 2026-12-22 AGENT-DEFAULT: Does the path policy or patch apply share the hidden-character rule? → No. They have no such list, compare exact paths and refuse only malformed ones; the rule belongs to the text DDF shows and to the secret search. Task: #221.
 
+## 2026-12-23 Re-run of a reverted task (Issue #168)
+
+Source: planner result of #168 (https://github.com/syllik/deep-dark-factory/issues/168#issuecomment-7961909338).
+
+- 2026-12-23 AGENT-DEFAULT: How is the branch of a later change of a task named? → `ddf/task-<first 12 hex of the key>-<n>`, where n is 1 plus the number of stored merged changes of kind change; the first change keeps `ddf/task-<first 12 hex>`. The number comes only from stored merges, so it is the same after a crash or restart. Task: #168.
+- 2026-12-23 AGENT-DEFAULT: Does a run store the change ID, as the M3 plan says, or a change number? → A change number. A correction batch after a failed local gate runs before the change exists and has no change ID. 0 means the first change, so older runs still count. Task: #168.
+- 2026-12-23 AGENT-DEFAULT: Is the change number a column of the runs table? → No, a field of the `ddf.run/v1` payload. The store never filters on it, so `schema.sql` and the schema version stay unchanged and an existing store opens. Task: #168.
+- 2026-12-23 AGENT-DEFAULT: Which bounds count per change and which per task? → Correction and sync batches per change, CI-fix attempts per revision of that change; the run budget, `hit_stop`, the risk class and approved hard-stop entries stay per task. Task: #168.
+- 2026-12-23 AGENT-DEFAULT: How does a reverted task get an answerable question? → The answer step stores one question of category reverted when the task is flagged in ready without one. Its asked time is the creation time of the revert change, so an answer given while the daemon was paused counts and a task flagged earlier is covered too. Task: #168.
+- 2026-12-23 AGENT-DEFAULT: How does DDF know that the revert is merged, when the forge port cannot tell merged from closed? → By a merge SHA stored on the revert change, or when the forge says that it is not open and a first-parent commit after the reverted merge has the patch-id of the revert; that commit is then stored as its merge SHA. Otherwise the task keeps waiting. Task: #168.
+- 2026-12-23 AGENT-DEFAULT: What happens to an owner answer given before the revert is merged? → It is not taken yet. Answers are read again each tick, so it is accepted on the first tick that sees the revert merged. Task: #168.
+- 2026-12-23 AGENT-DEFAULT: Does the Executor see the answer that restarted the task? → Yes, in `ownerAnswers` with the daemon-written question that names the reverted merge commit. It approves no hard-stop entry and no path. Task: #168.
+- 2026-12-23 AGENT-DEFAULT: Is a reverted task planned again? → No. It keeps its spec and acceptance and starts with an initial Executor run, as decided in #138. Task: #168.
+
 ## 2026-12-22 M2 close-out docs (Issue #225)
 
 - 2026-11-30 Owner decision (#191, decisions 3 and 4): After every milestone a frontier-tier session at high effort audits the whole project, read only, for architecture, security and stability problems; its findings become Issues only on the owner's OK. The rule is in `docs/orchestrator/manual-mode.md` and spec §14. Task: #225.

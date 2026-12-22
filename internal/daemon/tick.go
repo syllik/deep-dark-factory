@@ -26,10 +26,6 @@ const (
 	eventRisk       = "risk"
 )
 
-// changeBranchPrefix names the change branch until change.branch pattern
-// expansion exists: ddf/task-<first 12 hex of the key>.
-const changeBranchPrefix = "ddf/task-"
-
 // tickTask is one stored task of this tick with the forge candidate it
 // came from.
 type tickTask struct {
@@ -575,11 +571,7 @@ func (e *Engine) publish(ctx context.Context, t model.Task, rv revision) (model.
 	forge := e.deps.Forge
 	s := e.settings
 	key := string(t.Key)
-	if len(key) < 12 {
-		return t, nil, fmt.Errorf("publish: task key %q too short", key)
-	}
-	branch := changeBranchPrefix + key[:12]
-	branchHead, changedFrom, tip := "", rv.base, rv.base
+	branch, branchHead, changedFrom, tip := "", "", rv.base, rv.base
 	sync := rv.kind == model.RunPurposeSync
 	pusher := e.intents.Pusher(t.Key, e.deps.Pusher)
 	var err error
@@ -607,6 +599,14 @@ func (e *Engine) publish(ctx context.Context, t model.Task, rv revision) (model.
 		branch = c.Branch
 	} else if sync {
 		return t, nil, errors.New("publish: sync revision without a change")
+	} else {
+		tc, err := e.storedChanges(ctx, t.Key)
+		if err != nil {
+			return t, nil, fmt.Errorf("publish: %w", err)
+		}
+		if branch, err = changeBranch(t.Key, tc.number()); err != nil {
+			return t, nil, fmt.Errorf("publish: %w", err)
+		}
 	}
 	if rv.kind == model.RunPurposeCorrection && rv.change != nil && s.Mode == ports.WriteModeLive {
 		// Stored before any forge write, so a crash after the push cannot
@@ -742,7 +742,7 @@ func (e *Engine) recordChange(ctx context.Context, t model.Task, id, branch, bas
 // passing checks move it to review, or to merge when the head is a base
 // merge the daemon recorded (the merge gate's rule 4 decides whether the
 // earlier approvals still hold), otherwise it stays until the CI wait
-// bound. Without a stored change (dry-run) it stays.
+// bound. Without a current change (dry-run) it stays.
 //
 // spec §5.2 CI: the first red of a head reruns its failed checks once
 // through a rerun-checks intent and the task stays in ci; a red on a head
@@ -751,11 +751,11 @@ func (e *Engine) recordChange(ctx context.Context, t model.Task, id, branch, bas
 // succeeded live rerun are recorded as flakes.
 func (e *Engine) checkCI(ctx context.Context, t model.Task) error {
 	forge := e.deps.Forge
-	change, found, err := e.taskChange(ctx, t.Key)
+	change, found, err := e.currentChange(ctx, t.Key)
 	if err != nil || !found {
 		return err
 	}
-	info, found, err := forge.FindChangeByTaskKey(ctx, t.Key)
+	info, found, err := e.forgeChange(ctx, t.Key, change)
 	if err != nil {
 		return err
 	}

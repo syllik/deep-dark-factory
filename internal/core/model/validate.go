@@ -76,7 +76,8 @@ func (t Task) Validate() error {
 	return validate("task", checks...)
 }
 
-// Validate reports a missing or unknown enum value or an invalid key.
+// Validate reports a missing or unknown enum value, an invalid key or a
+// negative change number.
 func (r Run) Validate() error {
 	return validate("run",
 		required("key", r.Key, ParseTaskKey),
@@ -84,6 +85,12 @@ func (r Run) Validate() error {
 		required("purpose", r.Purpose, ParseRunPurpose),
 		required("status", r.Status, ParseRunStatus),
 		optional("failureClass", r.FailureClass, ParseFailureClass),
+		func(record string) error {
+			if r.ChangeNumber < 0 {
+				return fmt.Errorf("validate %s: field changeNumber: negative value %d", record, r.ChangeNumber)
+			}
+			return nil
+		},
 	)
 }
 
