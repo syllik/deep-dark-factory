@@ -350,6 +350,12 @@ func brief(it tickTask) ([]byte, error) {
 // plan runs the Planner on a task in planning and routes its verdict; a
 // DECOMPOSE within maxAutoChildren stores the children plan and creates the
 // children. A task with a stored plan only creates its missing children.
+//
+// The children plan holds only redacted, sanitized text (spec §8.4), and the
+// parent stores nothing else of such a result. A child text that is unusable
+// after cleaning, or a credential of the Planner run that cannot be read
+// again, sets needs-owner with nothing of the result stored or written to
+// the forge; an error instead would run the Planner again on every tick.
 func (e *Engine) plan(ctx context.Context, it tickTask) error {
 	t := it.task
 	if len(t.Children) > 0 {
@@ -361,7 +367,7 @@ func (e *Engine) plan(ctx context.Context, it tickTask) error {
 	if err != nil {
 		return err
 	}
-	res, _, owner, err := e.runAgent(ctx, t, status, runSpec{Role: model.RolePlanner, Purpose: model.RunPurposePlanning, Brief: br})
+	res, planned, owner, err := e.runAgent(ctx, t, status, runSpec{Role: model.RolePlanner, Purpose: model.RunPurposePlanning, Brief: br})
 	if err != nil {
 		return err
 	}
@@ -396,11 +402,23 @@ func (e *Engine) plan(ctx context.Context, it tickTask) error {
 		t.AgentDefaults = append(t.AgentDefaults, model.Decision{Key: t.Key, Question: d.Question, Choice: d.Choice, CreatedAt: now})
 	}
 	if o.Action == lifecycle.ActionCreateChildren {
-		t.Children = nil
-		for _, c := range r.Children {
-			t.Children = append(t.Children, model.ChildPlan{Title: c.Title, Spec: c.Spec})
+		// Only it.task is written here: t carries raw fields of the result.
+		loaded, err := e.loadedSecrets(ctx, planned.Provider)
+		if err != nil {
+			e.deps.Logger.Warn("children not planned: loaded secrets unreadable", "key", string(it.task.Key), "err", err)
+			_, err := e.apply(ctx, it.task, *ownerOutcome(status, "decompose: loaded secrets unreadable"), run)
+			return err
 		}
-		it.task = t
+		raw := make([]model.ChildPlan, len(r.Children))
+		for i, c := range r.Children {
+			raw[i].Title, raw[i].Spec = c.Title, c.Spec
+		}
+		plans, refused := childPlans(publisher.NewRedactor(loaded), raw)
+		if refused != "" {
+			_, err := e.apply(ctx, it.task, *ownerOutcome(status, refused), run)
+			return err
+		}
+		it.task.Children = plans
 		return e.decompose(ctx, it, run)
 	}
 	_, err = e.apply(ctx, t, o, run)

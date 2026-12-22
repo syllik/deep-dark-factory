@@ -32,7 +32,10 @@ func childMarkerKey(parent model.TaskKey, index int) model.TaskKey {
 
 // decompose stores the Planner's children plan on parent t with one
 // UpdateTask and a decompose event (t stays in planning), then creates the
-// children in the same step.
+// children in the same step. The plan holds only redacted, sanitized text:
+// plan calls decompose only after every child text is cleaned, and sets
+// needs-owner with nothing stored or written when a child is refused or the
+// credential is unreadable.
 func (e *Engine) decompose(ctx context.Context, it tickTask, run *runInfo) error {
 	t := it.task
 	now := e.deps.Clock.Now()
@@ -56,6 +59,11 @@ func (e *Engine) decompose(ctx context.Context, it tickTask, run *runInfo) error
 // child's key on the parent. A plan whose children all have keys writes
 // nothing. In dry-run no forge task is created and nothing is stored.
 //
+// The stored plan holds only redacted, sanitized text (a refused child or an
+// unreadable credential set needs-owner before anything was stored), so this
+// step, restart and repair included, uses it as it is and needs no
+// credential. Only the parent title is cleaned here (childBody).
+//
 // A task already stored at the child's key is handled in one of three ways:
 // a child of this parent is kept unchanged; a task without a parent in
 // inbox, planning or ready with no flags, no children plan and no hard stop
@@ -75,7 +83,7 @@ func (e *Engine) createChildren(ctx context.Context, it tickTask) error {
 			continue
 		}
 		src, err := writes.CreateTask(ctx, parent.Key, ports.NewTask{
-			Key: childMarkerKey(parent.Key, i+1), Title: c.Title, Body: c.Spec + "\n\nParent: " + parent.Title,
+			Key: childMarkerKey(parent.Key, i+1), Title: c.Title, Body: childBody(c.Spec, parent.Title),
 		})
 		if err != nil {
 			return fmt.Errorf("create child %d: %w", i+1, err)
