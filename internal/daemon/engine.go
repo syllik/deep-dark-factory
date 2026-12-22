@@ -123,6 +123,10 @@ type Engine struct {
 	intents  *Intents
 	// recovered is set once Recover succeeded on this engine.
 	recovered atomic.Bool
+	// revertSearched maps a revert change ID to the last integration commit
+	// revertCommit checked without a match. It is only a memory: a restart
+	// costs one full search.
+	revertSearched map[string]string
 }
 
 // New validates s and d and returns an Engine. Every forge write and the
@@ -143,7 +147,7 @@ func New(s Settings, d Deps) (*Engine, error) {
 	if err != nil {
 		return nil, fmt.Errorf("new engine: %w", err)
 	}
-	return &Engine{settings: s, deps: d, intents: in}, nil
+	return &Engine{settings: s, deps: d, intents: in, revertSearched: map[string]string{}}, nil
 }
 
 func (d Deps) validate() error {

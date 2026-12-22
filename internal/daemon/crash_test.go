@@ -48,7 +48,10 @@ import (
 
 // Known gaps the cells pin down until they are fixed.
 const (
-	crashGapParked = "#226" // a write whose outcome the engine cannot learn
+	// A write whose outcome the engine cannot learn. On a revert change also: an
+	// applied rerun with a lost answer records no flake, and the merge commit of
+	// a revert whose merge call returned an error is not watched.
+	crashGapParked = "#226"
 	crashGapRerun  = "#229" // the merge-commit rerun has no intent
 )
 
@@ -89,15 +92,24 @@ type crashCounts struct {
 
 // crashEnd is a state of a cell. Reason is a part of the logged flag reason;
 // crashUnreconcilable stands for the reason with the row's operation and
-// intent ID. Intents are the row's intents in creation order, as
-// crashIntentString prints them.
+// intent ID. A task that was flagged at the start of the cell has no new
+// reason unless recovery holds an intent. Intents are the row's intents in
+// creation order, as crashIntentString prints them. left is the reason why
+// the revert change was left to the owner, empty when it was not; answered
+// is set when the reverted question has its answer.
 type crashEnd struct {
-	state   model.TaskState
-	flag    model.TaskFlag
-	reason  string
-	intents []string
-	counts  crashCounts
+	state    model.TaskState
+	flag     model.TaskFlag
+	reason   string
+	intents  []string
+	counts   crashCounts
+	left     string
+	answered bool
 }
+
+// final reports whether e waits for the owner for good: nothing more may
+// happen. A revert change that is neither held nor left goes on.
+func (e crashEnd) final() bool { return e.reason != "" || e.left != "" }
 
 const (
 	crashUnreconcilable = "unreconcilable"
@@ -116,14 +128,23 @@ const (
 // are states the task passes through on the way. gap names the Issue of a
 // known gap and skip says why the cell cannot occur.
 type crashCell struct {
-	held  *crashEnd
-	ticks int
-	via   []model.TaskState
-	end   crashEnd
-	gap   string
-	skip  string
+	held *crashEnd
+	// settle is the number of ticks between the faulted tick and held: the
+	// answer step, which the fault cut off, still asks or records.
+	settle int
+	ticks  int
+	via    []model.TaskState
+	end    crashEnd
+	gap    string
+	skip   string
 	// fault replaces the fault derived from the row and the column.
 	fault *faults.Fault
+	// answer is an owner answer given before the fault.
+	answer string
+	// again is the state after end, one more restart and one more tick; exits
+	// are the exit codes of its sandbox runs, after those of the row.
+	again *crashEnd
+	exits []int
 }
 
 // crashRow is one operation (empty for the merge-commit rerun) with the
@@ -157,10 +178,35 @@ func (r crashRow) fault(i int) faults.Fault {
 }
 
 // Snapshot names that are not a task state.
-const crashSnapshotRed = "red"
+const (
+	crashSnapshotRed = "red"
+	// The revert change is opened and stored and the task is in ready with
+	// needs-owner; no step ran on the revert change and no question is asked.
+	crashSnapshotReverted = "reverted"
+	// The same after one step: the checks of the revert head are green, its
+	// review is stored and the question is asked.
+	crashSnapshotRevertReviewed = "revert-reviewed"
+)
+
+// onRevert reports whether the row starts at an open revert change.
+func (r crashRow) onRevert() bool {
+	return r.snapshot == crashSnapshotReverted || r.snapshot == crashSnapshotRevertReviewed
+}
 
 func crashOwner(state model.TaskState, reason string, intents []string, c crashCounts) crashEnd {
 	return crashEnd{state: state, flag: model.TaskFlagNeedsOwner, reason: reason, intents: intents, counts: c}
+}
+
+// crashWaits is a task that still waits for its revert change: in ready, with
+// the needs-owner it had at the start of the cell.
+func crashWaits(intents []string, c crashCounts) crashEnd {
+	return crashOwner(model.TaskStateReady, "", intents, c)
+}
+
+// crashLeft is e with the revert change left to the owner because of reason.
+func crashLeft(e crashEnd, reason string) crashEnd {
+	e.left = reason
+	return e
 }
 
 func crashGoes(state model.TaskState, intents []string, c crashCounts) crashEnd {
@@ -187,6 +233,7 @@ func crashRows() []crashRow {
 		reverted = "reverted: merge commit"
 		revertOf = "revert of merge commit"
 		moved    = "change head moved outside DDF"
+		redTwice = "checks red after one rerun"
 	)
 
 	hold := func(intent string) crashEnd {
@@ -225,8 +272,31 @@ func crashRows() []crashRow {
 		c.OpenTasks, c.Comments, c.Questions = 1, n, 1
 		return crashOwner(ready, reverted, intents, c)
 	}
-	revertAgain := stored
-	revertAgain.ChecksDone = 2 // the check of the revert head too
+	// The revert head is red twice, so the revert is left to the owner. The
+	// first of the three checks is the one of the merge commit.
+	revertLeft := stored
+	revertLeft.ChecksDone, revertLeft.Reruns = 3, 1
+	redRevert := []int{1, 1, 1}
+
+	// Counts of the rows on the revert change. The first tick after the
+	// "reverted" snapshot also asks the reverted question.
+	var (
+		revertRed      = crashCounts{ChecksDone: 1, Questions: 1}
+		revertRerun    = crashCounts{ChecksDone: 1, Questions: 1, Reruns: 1}
+		revertGreen    = crashCounts{ChecksDone: 2, Questions: 1, Reruns: 1, Flakes: 1, Runs: 1, Reviews: 1, Projections: 1}
+		revertNoFlake  = crashCounts{ChecksDone: 2, Questions: 1, Reruns: 1, Runs: 1, Reviews: 1, Projections: 1}
+		revertReviewed = crashCounts{ChecksDone: 1, Questions: 1, Runs: 1, Reviews: 1}
+		revertPosted   = crashCounts{ChecksDone: 1, Questions: 1, Runs: 1, Reviews: 1, Projections: 1}
+		revertMerged   = crashCounts{Merges: 1, StoredMerges: 1}
+		revertWatched  = crashCounts{Merges: 1, StoredMerges: 1, ChecksDone: 1}
+		revertMoved    = crashCounts{ForgeHead: 1}
+	)
+	mergedToo := func(c crashCounts) crashCounts {
+		c.Merges, c.StoredMerges = 1, 1
+		return c
+	}
+	parked := func(e crashEnd) crashEnd { e.reason = unrec; return e }
+	approve := func(a *fakes.Agent) { a.Script(model.RoleR1, fakes.AgentStep{Result: []byte(reviewerApprove)}) }
 
 	return []crashRow{
 		{
@@ -337,11 +407,11 @@ func crashRows() []crashRow {
 		},
 		{
 			name: "revert", op: model.IntentOperationRevert, snapshot: crashSnapshotRed, port: faults.PortForge, method: "Revert",
-			exits: []int{1, 0}, logged: true,
+			exits: redRevert, logged: true,
 			cells: [6]crashCell{
 				{end: crashOwner(done, unrec, in(crashPending), crashCounts{ChecksDone: 1})},
 				{end: crashOwner(done, unrec, in(crashPending), revertUp)},
-				{ticks: 1, end: asked(revertAgain, 1, crashOK, crashOK)},
+				{ticks: 2, end: crashLeft(asked(revertLeft, 1, crashOK, crashOK), redTwice)},
 				{end: crashOwner(done, revertOf, in(crashError), crashCounts{ChecksDone: 1})},
 				{end: crashOwner(done, revertOf, in(crashError), revertUp)},
 				{held: held(crashOwner(done, revertOf, in(crashPending), revertUp)),
@@ -350,13 +420,13 @@ func crashRows() []crashRow {
 		},
 		{
 			name: "reopen-task", op: model.IntentOperationReopenTask, snapshot: crashSnapshotRed, port: faults.PortForge, method: "ReopenTask",
-			exits: []int{1},
+			exits: redRevert,
 			cells: [6]crashCell{
 				{end: crashOwner(done, unrec, in(crashPending), stored)},
 				{end: crashOwner(done, unrec, in(crashPending), reopened)},
-				{ticks: 1, end: asked(stored, 2, crashOK, crashOK)},
-				{ticks: 1, end: asked(stored, 1, crashError, crashOK)},
-				{ticks: 1, end: asked(stored, 2, crashError, crashOK)},
+				{ticks: 2, end: crashLeft(asked(revertLeft, 2, crashOK, crashOK), redTwice)},
+				{ticks: 2, end: crashLeft(asked(revertLeft, 1, crashError, crashOK), redTwice)},
+				{ticks: 2, end: crashLeft(asked(revertLeft, 2, crashError, crashOK), redTwice)},
 				{held: held(crashGoes(done, in(crashPending), reopened)), end: crashOwner(done, unrec, in(crashPending), reopened), gap: crashGapParked},
 			},
 		},
@@ -375,7 +445,7 @@ func crashRows() []crashRow {
 		},
 		{
 			name: "merge-commit rerun", snapshot: string(done), port: faults.PortForge, method: "RerunChecks",
-			exits: []int{1, 1},
+			script: approve, exits: []int{1, 1},
 			cells: [6]crashCell{
 				{ticks: 1, end: crashGoes(done, nil, rerunOne)},
 				{ticks: 1, end: crashGoes(done, nil, rerunTwo), gap: crashGapRerun},
@@ -383,8 +453,72 @@ func crashRows() []crashRow {
 				{ticks: 1, end: crashGoes(done, nil, rerunOne)},
 				{ticks: 1, end: crashGoes(done, nil, rerunTwo), gap: crashGapRerun},
 				// The event is the store write that records this rerun.
+				// The third attempt is red too: after one more restart the event
+				// of the second rerun leads to the revert, not to a third rerun.
 				{fault: &faults.Fault{Port: faults.PortStore, Method: "AppendEvent", N: 1, Kind: faults.KindFail},
-					ticks: 1, end: crashGoes(done, nil, rerunTwo), gap: crashGapRerun},
+					ticks: 1, end: crashGoes(done, nil, rerunTwo), gap: crashGapRerun,
+					exits: []int{1, 0}, again: held(asked(crashCounts{Reruns: 2, RerunEvents: 1, ChecksDone: 4,
+						ForgeChanges: 1, Branches: 1, StoredChanges: 1, Runs: 1, Reviews: 1, Projections: 1}, 1))},
+			},
+		},
+		{
+			name: "rerun-checks of a revert", op: model.IntentOperationRerunChecks, snapshot: crashSnapshotReverted, port: faults.PortForge, method: "RerunChecks",
+			script: approve, exits: []int{1, 0},
+			cells: [6]crashCell{
+				{ticks: 1, end: parked(crashWaits(in(crashPending), revertRed))},
+				{ticks: 1, end: crashWaits(in(crashOK), revertGreen)},
+				{ticks: 1, end: crashWaits(in(crashOK), revertGreen)},
+				// The failed intent counts as the one rerun of the head.
+				{ticks: 1, end: crashLeft(crashWaits(in(crashError), revertRed), redTwice)},
+				// The applied rerun turned the head green, but no flake is recorded.
+				{ticks: 1, end: crashWaits(in(crashError), revertNoFlake), gap: crashGapParked},
+				{settle: 1, held: held(crashWaits(in(crashPending), revertRerun)),
+					ticks: 1, end: crashWaits(in(crashOK), revertGreen), gap: crashGapParked},
+			},
+		},
+		{
+			// One review is scripted: a second reviewer run would fail the cell.
+			name: "post-review of a revert", op: model.IntentOperationPostReview, snapshot: crashSnapshotReverted, port: faults.PortForge, method: "PostReview",
+			script: approve, exits: []int{0},
+			cells: [6]crashCell{
+				{ticks: 1, end: parked(crashWaits(in(crashPending), revertReviewed))},
+				{ticks: 1, end: parked(crashWaits(in(crashPending), revertPosted))},
+				{ticks: 1, end: crashWaits(in(crashOK), mergedToo(revertPosted))},
+				{ticks: 1, end: crashWaits(in(crashError), mergedToo(revertReviewed))},
+				{ticks: 1, end: crashWaits(in(crashError), mergedToo(revertPosted))},
+				{settle: 1, held: held(crashWaits(in(crashPending), revertPosted)),
+					end: parked(crashWaits(in(crashPending), revertPosted)), gap: crashGapParked},
+			},
+		},
+		{
+			name: "update-branch of a revert", op: model.IntentOperationUpdateBranch, snapshot: crashSnapshotRevertReviewed, port: faults.PortForge, method: "UpdateBranchFromBase",
+			human: map[string]string{"other.txt": "human\n"},
+			cells: [6]crashCell{
+				{ticks: 1, end: crashWaits(in(crashNotApplied, crashOK), synced)},
+				{end: parked(crashWaits(in(crashPending), revertMoved))},
+				{ticks: 1, end: crashLeft(crashWaits(in(crashOK), revertMoved), moved)},
+				{ticks: 1, end: crashLeft(crashWaits(in(crashError), crashCounts{}), "a base sync of this head failed")},
+				{ticks: 1, end: crashLeft(crashWaits(in(crashError), revertMoved), moved)},
+				{held: held(crashWaits(in(crashPending), revertMoved)), end: parked(crashWaits(in(crashPending), revertMoved)), gap: crashGapParked},
+			},
+		},
+		{
+			name: "merge of a revert", op: model.IntentOperationMerge, snapshot: crashSnapshotRevertReviewed, port: faults.PortForge, method: "Merge",
+			exits: []int{0},
+			cells: [6]crashCell{
+				{ticks: 1, end: crashWaits(in(crashNotApplied, crashOK+" sha"), revertMerged)},
+				{ticks: 1, end: crashWaits(in(crashOK+" sha"), revertMerged)},
+				// The second tick checks the merge commit of the revert.
+				{ticks: 2, end: crashWaits(in(crashOK+" sha"), revertWatched)},
+				{ticks: 1, end: crashLeft(crashWaits(in(crashError), crashCounts{}), "a merge of this head was tried and the change is still open")},
+				// Without a succeeded intent the merge commit is not watched: the
+				// second tick checks nothing.
+				{ticks: 2, end: crashWaits(in(crashError), revertMerged), gap: crashGapParked},
+				// The merge is recorded, but the answer waits for the intent, which
+				// the restart resolves; the next tick accepts it.
+				{answer: "again", settle: 1, held: held(crashWaits(in(crashPending), revertMerged)),
+					end:   crashWaits(in(crashOK+" sha"), revertMerged),
+					again: &crashEnd{state: ready, intents: in(crashOK + " sha"), counts: revertWatched, answered: true}},
 			},
 		},
 	}
@@ -428,8 +562,8 @@ func crashOperations(t *testing.T) []string {
 	return out
 }
 
-// crashCheckShape fails when an operation has no row, a row no operation or
-// a cell no end.
+// crashCheckShape fails when an operation has no row, a row no operation, two
+// rows the same name or a cell no end. An operation may have several rows.
 func crashCheckShape(t *testing.T, rows []crashRow) {
 	t.Helper()
 	ops := crashOperations(t)
@@ -438,7 +572,12 @@ func crashCheckShape(t *testing.T, rows []crashRow) {
 	}
 	var got []string
 	reruns := 0
+	names := map[string]bool{}
 	for _, r := range rows {
+		if names[r.name] {
+			t.Errorf("two rows have the name %q", r.name)
+		}
+		names[r.name] = true
 		if r.op == "" {
 			reruns++
 		} else {
@@ -453,7 +592,11 @@ func crashCheckShape(t *testing.T, rows []crashRow) {
 				t.Errorf("%s: empty cell", name)
 			case c.end.flag == "" && slices.Contains(c.end.intents, crashPending):
 				t.Errorf("%s: a task that goes on may not end with a pending intent", name)
-			case (c.end.flag == "") != (c.end.reason == ""):
+			case r.onRevert() && (c.end.state != model.TaskStateReady || c.end.flag != model.TaskFlagNeedsOwner):
+				t.Errorf("%s: the task must stay in ready with needs-owner", name)
+			case r.onRevert() && slices.Contains(c.end.intents, crashPending) != (c.end.reason == crashUnreconcilable):
+				t.Errorf("%s: a pending intent, and nothing else, needs the reason of recovery", name)
+			case !r.onRevert() && (c.end.flag == "") != (c.end.reason == ""):
 				t.Errorf("%s: a flag needs its reason", name)
 			}
 		}
@@ -463,6 +606,7 @@ func crashCheckShape(t *testing.T, rows []crashRow) {
 	}
 	slices.Sort(ops)
 	slices.Sort(got)
+	got = slices.Compact(got)
 	if !slices.Equal(got, ops) {
 		t.Errorf("rows cover the operations %v, model has %v", got, ops)
 	}
@@ -607,6 +751,20 @@ func (e *crashEnv) scriptExits(codes []int) {
 	}
 }
 
+// answer gives the owner's answer body to the task now.
+func (e *crashEnv) answer(t *testing.T, body string) {
+	t.Helper()
+	b, err := json.Marshal(map[string]any{
+		"schema": "ddf.forge-local.answer/v1", "body": body, "author": local.LocalOperator.ID, "time": e.clock.Now(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(e.dataDir, "forge-local", engProject, "answers", "1", "a1.json"), b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // snapshot copies the directory of e with the store closed.
 func (e *crashEnv) snapshot(t *testing.T, to string) {
 	t.Helper()
@@ -655,6 +813,21 @@ func crashSnapshots(t *testing.T, tools crashTools) map[string]string {
 		t.Fatalf("merge-ci-rerun events = %d, want 1", n)
 	}
 	take(e, crashSnapshotRed)
+	// Red again: the scan opens and stores the revert and moves the task. The
+	// failed ingest ends the tick before the step on the revert change.
+	e.scriptExits([]int{1})
+	ingest, stop := e.deps.Ingest, errors.New("stop before the step on the revert change")
+	e.deps.Ingest = func(context.Context, ports.WriteMode) error { return stop }
+	e.build(t)
+	if err := e.engine.Tick(t.Context()); !errors.Is(err, stop) {
+		t.Fatalf("tick error = %v, want %v", err, stop)
+	}
+	e.deps.Ingest = ingest
+	take(e, crashSnapshotReverted)
+	e.scriptExits([]int{0})
+	e.agent.Script(model.RoleR1, fakes.AgentStep{Result: []byte(reviewerApprove)})
+	mustTick(t, e.engine)
+	take(e, crashSnapshotRevertReviewed)
 
 	root = filepath.Join(dir, "correction")
 	if err := os.CopyFS(root, os.DirFS(out[string(model.TaskStateReview)])); err != nil {
@@ -683,6 +856,7 @@ type (
 		HeadSHA  string `json:"headSha"`
 		State    string `json:"state"`
 		RevertOf string `json:"revertOf"`
+		MergeSHA string `json:"mergeSha"`
 	}
 	crashReviewRecord struct {
 		HeadSHA  string `json:"headSha"`
@@ -733,7 +907,8 @@ type crashView struct {
 	branches    int
 	commits     []crashCommit
 	storedTasks int
-	runs        int
+	runs        []model.Run
+	left        []model.Event
 	stored      []model.Change
 	reviews     []model.Review
 	baseMerges  int
@@ -766,7 +941,9 @@ func (e *crashEnv) view(t *testing.T) crashView {
 		attempts:    crashRecords[crashCheckRecord](t, e, "checks", "*", "*.json"),
 		branches:    len(strings.Split(remoteHeads(t, e.git, e.bare), "\n")),
 		storedTasks: len(crashMust[[]model.Task](t)(e.store.ListTasks(ctx))),
-		runs:        len(crashMust[[]model.Run](t)(e.store.ListRuns(ctx, e.key))),
+		runs:        crashMust[[]model.Run](t)(e.store.ListRuns(ctx, e.key)),
+		left: slices.DeleteFunc(crashMust[[]model.Event](t)(e.store.ListEvents(ctx, e.key)),
+			func(ev model.Event) bool { return ev.Type != "revert-left-to-owner" }),
 		flakes:      len(crashMust[[]store.Flake](t)(e.store.ListFlakes(ctx, e.key))),
 		stored:      crashMust[[]model.Change](t)(e.store.ListChanges(ctx, e.key)),
 		questions:   questionsOf(t, e.engEnv, e.key),
@@ -803,7 +980,7 @@ func (v crashView) totals() crashCounts {
 		ForgeTasks: len(v.tasks), OpenTasks: crashCount(v.tasks, func(r crashTaskRecord) bool { return r.State == "open" }),
 		ForgeChanges: len(v.changes), Projections: len(v.projections),
 		ChecksDone: crashCount(v.attempts, func(r crashCheckRecord) bool { return r.Status == "passed" || r.Status == "failed" }),
-		Branches:   v.branches, Merges: crashCount(v.commits, crashByDaemon), Runs: v.runs, StoredTasks: v.storedTasks,
+		Branches:   v.branches, Merges: crashCount(v.commits, crashByDaemon), Runs: len(v.runs), StoredTasks: v.storedTasks,
 		StoredChanges: len(v.stored), StoredMerges: crashCount(v.stored, func(c model.Change) bool { return c.MergeSHA != "" }),
 		Reviews: len(v.reviews), BaseMerges: v.baseMerges, Flakes: v.flakes, Questions: len(v.questions),
 		RerunEvents: v.rerunEvents, Reruns: v.reruns,
@@ -824,7 +1001,7 @@ func (v crashView) since(base crashView) crashCounts {
 	for i := range d.NumField() {
 		d.Field(i).SetInt(d.Field(i).Int() - w.Field(i).Int())
 	}
-	// A cell with a change at its start has exactly one.
+	// Only the open change of a cell can move: its change or its revert.
 	for _, b := range base.changes {
 		got.ForgeHead += crashCount(v.changes, func(c crashChangeRecord) bool { return c.ID == b.ID && c.HeadSHA != b.HeadSHA })
 	}
@@ -862,8 +1039,9 @@ func crashUnique[T any](t *testing.T, what string, s []T, key func(T) string) {
 
 // check is the one check of every cell: the fault fired, no forge object
 // exists twice, nothing merged past the gate, and the task, its intents and
-// the counts since base are exactly want.
-func (e *crashEnv) check(t *testing.T, row crashRow, base crashView, want crashEnd) {
+// the counts since base are exactly want. scripted is the number of scripted
+// sandbox runs.
+func (e *crashEnv) check(t *testing.T, row crashRow, scripted int, base crashView, want crashEnd) {
 	t.Helper()
 	if !e.inj.Fired() {
 		t.Fatal("the fault did not fire")
@@ -893,9 +1071,10 @@ func (e *crashEnv) check(t *testing.T, row crashRow, base crashView, want crashE
 	}
 	for _, c := range v.commits {
 		if crashByDaemon(c) && !e.gated(t, v, c) {
-			t.Errorf("merge commit %s has the tree of no head with an approving review and a passed check", c.sha)
+			t.Errorf("merge commit %s has the tree of no head of its change with an approving review and a passed check", c.sha)
 		}
 	}
+	e.checkRevert(t, v, base, want)
 
 	if v.task.State != want.state {
 		t.Errorf("task state = %s, want %s", v.task.State, want.state)
@@ -929,7 +1108,17 @@ func (e *crashEnv) check(t *testing.T, row crashRow, base crashView, want crashE
 	}
 
 	flagged := logLines(e.logs, "task flagged")
+	already := want.flag != "" && slices.Contains(base.task.Flags, want.flag)
 	switch {
+	case already:
+		// Recovery holds an intent of a flagged task with a log line only.
+		parked, lines := 0, logLines(e.logs, "pending intent left for the owner")
+		if want.reason != "" {
+			parked = 1
+		}
+		if len(flagged) != 0 || len(lines) != parked {
+			t.Errorf("flag lines = %q, held intents = %q; want none and %d", flagged, lines, parked)
+		}
 	case want.flag == "" && len(flagged) != 0:
 		t.Errorf("flag lines = %q, want none", flagged)
 	case want.flag != "":
@@ -944,33 +1133,86 @@ func (e *crashEnv) check(t *testing.T, row crashRow, base crashView, want crashE
 
 	for _, q := range v.questions {
 		i := slices.IndexFunc(v.stored, func(c model.Change) bool { return c.Kind == model.ChangeKindRevert })
-		if i < 0 || q.Category != "reverted" || q.HeadSHA != "" || len(q.Entries) != 0 || q.AnsweredAt != nil ||
+		if i < 0 || q.Category != "reverted" || q.HeadSHA != "" || len(q.Entries) != 0 || (q.AnsweredAt != nil) != want.answered ||
 			!q.AskedAt.Equal(v.stored[i].CreatedAt) {
-			t.Errorf("question = %+v, want an open reverted one asked when the revert was created", q)
+			t.Errorf("question = %+v, want a reverted one asked when the revert was created, answered: %v", q, want.answered)
 		}
 	}
-	if n := len(e.host.Runs()); n > len(row.exits) {
-		t.Errorf("sandbox runs = %d, only %d are scripted", n, len(row.exits))
+	if n := len(e.host.Runs()); n > scripted {
+		t.Errorf("sandbox runs = %d, only %d are scripted", n, scripted)
+	} else if row.onRevert() && n != want.counts.ChecksDone {
+		// Without an Executor every sandbox run is a check attempt.
+		t.Errorf("sandbox runs = %d, want the %d check attempts", n, want.counts.ChecksDone)
+	}
+}
+
+// checkRevert is the part of check for a stored revert change: no Executor
+// works on it, its stored merge is the daemon's commit at the integration tip,
+// and it is left to the owner exactly when want says so, once and by its
+// stored head.
+func (e *crashEnv) checkRevert(t *testing.T, v, base crashView, want crashEnd) {
+	t.Helper()
+	i := slices.IndexFunc(v.stored, func(c model.Change) bool { return c.Kind == model.ChangeKindRevert })
+	if i < 0 {
+		if want.left != "" || len(v.left) != 0 {
+			t.Errorf("left to the owner = %+v without a stored revert change", v.left)
+		}
+		return
+	}
+	revert := v.stored[i]
+	executor := func(r model.Run) bool { return r.Role == model.RoleExecutor }
+	if n := crashCount(v.runs, executor) - crashCount(base.runs, executor); n != 0 {
+		t.Errorf("Executor runs = %d, want none on a revert", n)
+	}
+	if tip := v.commits[0]; revert.MergeSHA == "" {
+		if !revert.Open || revert.MergedAt != nil {
+			t.Errorf("stored revert = %+v, want open", revert)
+		}
+	} else if revert.MergeSHA != tip.sha || !crashByDaemon(tip) || revert.Open || revert.MergedAt == nil {
+		t.Errorf("stored revert = %+v, want merged by the daemon as %s", revert, tip.sha)
+	}
+	for _, in := range v.intents {
+		if in.Operation == model.IntentOperationMerge && in.HeadSHA == revert.HeadSHA && in.NewSHA != "" && in.NewSHA != revert.MergeSHA {
+			t.Errorf("merge intent of the revert has the SHA %s, the stored revert %q", in.NewSHA, revert.MergeSHA)
+		}
+	}
+	var left [][]string
+	for _, ev := range v.left {
+		left = append(left, ev.Commits)
+	}
+	var wantLeft [][]string
+	if want.left != "" {
+		wantLeft = [][]string{{revert.HeadSHA}}
+	}
+	if !reflect.DeepEqual(left, wantLeft) {
+		t.Errorf("commits of the revert-left-to-owner events = %v, want %v", left, wantLeft)
+	}
+	lines := logLines(e.logs, "revert change left to the owner")
+	if len(lines) != len(wantLeft) || len(logLines(e.logs, "revert change left to the owner", want.left)) != len(wantLeft) {
+		t.Errorf("lines of a revert left to the owner = %q, want %d with %q", lines, len(wantLeft), want.left)
 	}
 }
 
 // gated reports whether the tree of merge commit c is the tree of a head
-// with a stored approving r1 review without blocking findings and a passed
-// check.
+// with a stored approving r1 review, of the change c merged, without blocking
+// findings and a passed check.
 func (e *crashEnv) gated(t *testing.T, v crashView, c crashCommit) bool {
 	t.Helper()
 	return slices.ContainsFunc(v.reviews, func(r model.Review) bool {
 		return r.Role == model.RoleR1 && r.Verdict == model.ReviewVerdictApprove && r.BlockingCount == 0 &&
+			slices.ContainsFunc(v.changes, func(ch crashChangeRecord) bool { return ch.ID == r.ChangeID && ch.MergeSHA == c.sha }) &&
 			slices.ContainsFunc(v.attempts, func(a crashCheckRecord) bool { return a.HeadSHA == r.HeadSHA && a.Status == "passed" }) &&
 			engGit(t, e.git, e.bare, "rev-parse", r.HeadSHA+"^{tree}") == c.tree
 	})
 }
 
-// still ticks twice and fails when the task or any applied write changes.
+// still ticks twice and fails when the task, any applied write or the sandbox
+// runs change.
 func (e *crashEnv) still(t *testing.T) {
 	t.Helper()
-	applied := func() [3]int {
-		return [3]int{e.inj.Applied(faults.PortForge, ""), e.inj.Applied(faults.PortPusher, ""), e.inj.Applied(faults.PortStore, "")}
+	applied := func() [4]int {
+		return [4]int{e.inj.Applied(faults.PortForge, ""), e.inj.Applied(faults.PortPusher, ""), e.inj.Applied(faults.PortStore, ""),
+			len(e.host.Runs())}
 	}
 	task, writes := getTask(t, e.engEnv, e.key), applied()
 	tickEngine(t, e.engine, 2)
@@ -978,7 +1220,7 @@ func (e *crashEnv) still(t *testing.T) {
 		t.Errorf("two more ticks changed the task:\n got %+v\nwant %+v", got, task)
 	}
 	if got := applied(); got != writes {
-		t.Errorf("two more ticks wrote: forge, pusher, store = %v, want %v", got, writes)
+		t.Errorf("two more ticks wrote or ran: forge, pusher, store, sandbox = %v, want %v", got, writes)
 	}
 }
 
@@ -998,7 +1240,11 @@ func crashRunCell(t *testing.T, tools crashTools, snapshot string, row crashRow,
 	if row.script != nil {
 		row.script(e.agent)
 	}
-	e.scriptExits(row.exits)
+	exits := slices.Concat(row.exits, cell.exits)
+	e.scriptExits(exits)
+	if cell.answer != "" {
+		e.answer(t, cell.answer)
+	}
 	if row.human != nil {
 		pushBase(t, e.engEnv, row.human)
 	}
@@ -1018,19 +1264,26 @@ func crashRunCell(t *testing.T, tools crashTools, snapshot string, row crashRow,
 	case !row.logged && !errors.Is(err, faults.ErrInjected):
 		t.Fatalf("tick error = %v, want the injected one", err)
 	}
-	if cell.held != nil {
-		e.still(t)
-		e.check(t, row, base, *cell.held)
-		e.restart(t)
-	}
-
-	var passed []model.TaskState
-	for range cell.ticks {
+	next := func() {
+		t.Helper()
 		// Later writes get a later time, so intents list in creation order.
 		if err := e.clock.Advance(time.Second); err != nil {
 			t.Fatal(err)
 		}
 		mustTick(t, e.engine)
+	}
+	if cell.held != nil {
+		for range cell.settle {
+			next()
+		}
+		e.still(t)
+		e.check(t, row, len(exits), base, *cell.held)
+		e.restart(t)
+	}
+
+	var passed []model.TaskState
+	for range cell.ticks {
+		next()
 		passed = append(passed, getTask(t, e.engEnv, e.key).State)
 	}
 	for _, s := range cell.via {
@@ -1038,9 +1291,14 @@ func crashRunCell(t *testing.T, tools crashTools, snapshot string, row crashRow,
 			t.Errorf("states after the ticks = %v, want %s on the way", passed, s)
 		}
 	}
-	e.check(t, row, base, cell.end)
-	if cell.end.flag != "" {
+	e.check(t, row, len(exits), base, cell.end)
+	if cell.end.final() {
 		e.still(t)
+	}
+	if cell.again != nil {
+		e.restart(t)
+		next()
+		e.check(t, row, len(exits), base, *cell.again)
 	}
 }
 

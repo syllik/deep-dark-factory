@@ -75,9 +75,10 @@ type wontFix struct {
 
 // Tick runs one pass: in live mode the revert scan, then, unless the
 // persisted global pause set is non-empty, ingest, intake of new candidates,
-// the answer step for every listed task flagged needs-owner and at most one
-// step for every listed task without flags and without a pending intent,
-// each on the task re-read from the store right before it. Before the
+// the answer step for every listed task flagged needs-owner, preceded by the
+// step of its open revert change (driveRevert), and at most one step for every
+// listed task without flags and without a pending intent, each on the task
+// re-read from the store right before it. Before the
 // steps, every stored task without flags, not in done and without a pending
 // intent whose key is not among the candidates (its forge task was closed
 // by a human) leaves the conveyor with hold and no forge write. Any error ends
@@ -161,8 +162,17 @@ func (e *Engine) Tick(ctx context.Context) error {
 		}
 		it.task = t
 		if slices.Contains(it.task.Flags, model.TaskFlagNeedsOwner) {
-			// The answer step is the step of a task flagged needs-owner.
-			if err := e.answer(ctx, it.task); err != nil {
+			// The answer step is the step of a task flagged needs-owner. The
+			// revert goes first, so an answer given before its merge is
+			// accepted in the tick that records it. A pending intent is
+			// recovery's to reconcile (spec §9), so it holds the revert.
+			_, isHeld := held[t.Key]
+			if !isHeld {
+				if t, err = e.driveRevert(ctx, t); err != nil {
+					return fmt.Errorf("tick: task %s: %w", it.task.Key, err)
+				}
+			}
+			if err := e.answer(ctx, t, isHeld); err != nil {
 				return fmt.Errorf("tick: task %s: %w", it.task.Key, err)
 			}
 			continue

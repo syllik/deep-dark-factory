@@ -32,6 +32,22 @@ func revertChange(created time.Time) model.Change {
 	return model.Change{Key: "k0", ID: "r0", Kind: model.ChangeKindRevert, CreatedAt: created}
 }
 
+// mergedRevert is a DDF revert change whose merge commit is revertSHA.
+func mergedRevert() model.Change {
+	c := revertChange(revertNow.Add(-time.Hour))
+	c.MergeSHA = revertSHA
+	return c
+}
+
+func revertMergeRed() lifecycle.RevertDecision {
+	return lifecycle.RevertDecision{
+		Actions:  []lifecycle.Action{lifecycle.ActionPause, lifecycle.ActionNotify},
+		ChangeID: "r0",
+		Pause:    lifecycle.PauseRevertRed,
+		Reason:   "red on the merge commit of a DDF revert",
+	}
+}
+
 func openRevert() lifecycle.RevertDecision {
 	return lifecycle.RevertDecision{
 		Actions:  []lifecycle.Action{lifecycle.ActionOpenRevert},
@@ -106,6 +122,29 @@ func TestRouteMergeCI(t *testing.T) {
 			changes: []model.Change{revertChange(revertNow.Add(time.Minute)), ddfChange()},
 			want:    revertRed(),
 		},
+		{
+			name:    "revert merge commit green: no action",
+			ci:      lifecycle.MergeCI{SHA: revertSHA, Rerun: true},
+			changes: []model.Change{mergedRevert()},
+		},
+		{
+			name:    "revert merge commit red before rerun: rerun CI",
+			ci:      lifecycle.MergeCI{SHA: revertSHA, Red: true},
+			changes: []model.Change{mergedRevert()},
+			want:    lifecycle.RevertDecision{Actions: []lifecycle.Action{lifecycle.ActionRerunCI}, Reason: "red before rerun"},
+		},
+		{
+			name:    "revert merge commit red after rerun: pause and notify, no open-revert",
+			ci:      redRerun,
+			changes: []model.Change{mergedRevert()},
+			want:    revertMergeRed(),
+		},
+		{
+			name:    "the same revert given twice is one change",
+			ci:      redRerun,
+			changes: []model.Change{mergedRevert(), mergedRevert()},
+			want:    revertMergeRed(),
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -127,6 +166,8 @@ func TestRouteMergeCI(t *testing.T) {
 func TestRouteMergeCIInvalid(t *testing.T) {
 	dup := ddfChange()
 	dup.ID = "c2"
+	sharing := mergedRevert()
+	sharing.ID = "r9"
 	badKind := ddfChange()
 	badKind.Kind = "bogus"
 	tests := []struct {
@@ -136,6 +177,8 @@ func TestRouteMergeCIInvalid(t *testing.T) {
 	}{
 		{name: "empty SHA", ci: lifecycle.MergeCI{Red: true, Rerun: true}},
 		{name: "two changes share the merge commit", ci: lifecycle.MergeCI{SHA: revertSHA, Red: true, Rerun: true}, changes: []model.Change{ddfChange(), dup}},
+		{name: "a change and a revert share the merge commit", ci: lifecycle.MergeCI{SHA: revertSHA, Red: true, Rerun: true}, changes: []model.Change{ddfChange(), sharing}},
+		{name: "two reverts share the merge commit", ci: lifecycle.MergeCI{SHA: revertSHA, Red: true, Rerun: true}, changes: []model.Change{mergedRevert(), sharing}},
 		{name: "unknown change kind", ci: lifecycle.MergeCI{SHA: revertSHA, Red: true, Rerun: true}, changes: []model.Change{badKind}},
 		{name: "revert without creation time", ci: lifecycle.MergeCI{SHA: revertSHA, Red: true, Rerun: true}, changes: []model.Change{ddfChange(), revertChange(time.Time{})}},
 	}

@@ -415,7 +415,7 @@ Task numbers are stable names, not the order; the order is in [Waves](#waves-and
 
 ### Task 4: Review and merge the revert change (#169)
 
-**Files:** Modify `internal/daemon/{revert,review,merge,tick}.go` and tests, `test/e2e/revert_test.go`.
+**Files:** Create `internal/daemon/revertchange.go` and its test. Modify `internal/core/lifecycle/{revert,doc}.go`, `internal/daemon/{answer,doc,engine,recover,revert,review,sync,tick}.go` and tests, `test/e2e/{revert,helpers}_test.go`; the spec, `docs/concepts/{lifecycle,policy}.md`, `docs/adapters/forge-local.md`, `.ai/decisions.md`. Tasks 27, 28a, 28b and 42 also modify `revertchange.go`.
 **Risk class:** `sensitive`. **Depends on:** 3.
 
 - [ ] **Step 1:** Drive the stored revert change through CI, R1 and the gate; record its merge.
@@ -430,7 +430,7 @@ Audit finding F10. It lands before Task 28a, so that it guards the rewrite of th
 
 - [ ] **Step 1:** Wrappers over `ports.Forge`, `publisher.Pusher` and `daemon.Store`. On the Nth write they do one of: fail with nothing applied; apply the write and return an error (the caller cannot know the outcome); crash before the write; crash after it. The crash is a panic value, as in `test/e2e/recovery_test.go`.
 - [ ] **Step 2:** The matrix. Rows: every value of `model.IntentOperation`, and the one forge write without an intent, the check rerun of a merge commit (`daemon/revert.go:274`). Columns: crash after the intent is stored and before the call; crash after the call and before the intent is resolved; crash after that and before the next store write; call error, not applied; call error, applied; store error while the intent is resolved. After a crash a new engine runs `Recover` on the same store, forge and clone. A cell that cannot occur says why. An operation without a row fails the test.
-- [ ] **Step 3:** Every cell checks: no forge object exists twice; nothing merges that the gate did not pass; the task goes on, or it is flagged. A known gap is written down as today's end, with its Issue in the row: an applied merge whose answer is lost ends in `hold` without a merge SHA, and an intent that could not be resolved parks the task until a restart (both #226).
+- [ ] **Step 3:** Every cell checks: no forge object exists twice; nothing merges that the gate did not pass; the task goes on, or it is flagged. A known gap is written down as today's end, with its Issue in the row: an applied merge of a normal change whose answer is lost ends in `hold` without a merge SHA, and an intent that could not be resolved parks the task until a restart (both #226).
 - [ ] **Step 4:** Every sandbox run in these tests is scripted, so that the strict fake of Task 7 changes nothing here.
 - [ ] **Verify:** verify; a cell whose fault never fired fails; the PR states the hosted time of `internal/daemon` before and after.
 
@@ -705,7 +705,7 @@ A CLI update that sends a new field is refused until the list is extended. That 
 
 ### Task 27: Daemon: brief builder and Planner tier
 
-**Files:** Modify `internal/daemon/{tick,fixing,sync,review,publishstop}.go`. Create `internal/daemon/brief.go`. Tests.
+**Files:** Modify `internal/daemon/{tick,fixing,sync,review,revertchange,publishstop}.go`. Create `internal/daemon/brief.go`. Tests.
 **Risk class:** `standard`; **raise**. **Depends on:** 4, 5, 7, 14.
 
 - [ ] **Step 1:** Replace the hand-built briefs (`daemon/tick.go:337-348`, `fixing.go:54-80`, `review.go:322-348`, `syncBrief`, `executorBrief`).
@@ -718,7 +718,7 @@ This task does not touch `run.go`: the `Deep` and `Workspace` fields it sets exi
 
 ### Task 28a: Daemon: run start and finish, and the finish rule
 
-**Files:** Modify `internal/daemon/{run,fixing,review,sync,tick,recover}.go` and tests.
+**Files:** Modify `internal/daemon/{run,fixing,review,revertchange,sync,tick,recover}.go` and tests.
 **Risk class:** `standard`; **raise**. **Depends on:** 10, 26, 27, 43.
 
 - [ ] **Step 1:** Split each run into a start and a finish. Everything the finish needs is stored at start (Task 10).
@@ -730,7 +730,7 @@ This task does not touch `run.go`: the `Deep` and `Workspace` fields it sets exi
 
 ### Task 28b: Daemon: stored steps instead of in-memory loops
 
-**Files:** Modify `internal/daemon/{fixing,review,sync,tick}.go` and tests.
+**Files:** Modify `internal/daemon/{fixing,review,revertchange,sync,tick}.go` and tests.
 **Risk class:** `standard`; **raise**. **Depends on:** 28a.
 
 - [ ] **Step 1:** `runBatch` runs the Executor again after a red local gate inside one loop (`daemon/fixing.go:204-249`). Make it a step that reads the stored gate failure (Task 10).
@@ -768,7 +768,7 @@ The local gate and `forge-local` checks still block the engine (`publisher.go:22
 
 ### Task 42: Daemon: requeue a flagged task, attention records
 
-**Files:** Create `internal/core/lifecycle/requeue.go`, `internal/daemon/{attention,requeue}.go`, `test/e2e/requeue_test.go`. Modify `internal/core/lifecycle/{bounds,lifecycle,refusals,sync,verdicts}.go`, `internal/daemon/{answer,children,engine,fixing,merge,publishing,publishstop,recover,revert,review,run,sync,tick,wire}.go`, `internal/daemon/crash_test.go`, `test/faults/store.go` (the wrapper of `daemon.Store` follows the new method of Task 10). Tests.
+**Files:** Create `internal/core/lifecycle/requeue.go`, `internal/daemon/{attention,requeue}.go`, `test/e2e/requeue_test.go`. Modify `internal/core/lifecycle/{bounds,lifecycle,refusals,sync,verdicts}.go`, `internal/daemon/{answer,children,engine,fixing,merge,publishing,publishstop,recover,revert,revertchange,review,run,sync,tick,wire}.go`, `internal/daemon/crash_test.go`, `test/faults/store.go` (the wrapper of `daemon.Store` follows the new method of Task 10). Tests.
 **Risk class:** default row; **raise**: it clears a flag that stops a task on purpose. **Depends on:** 3, 10, 29b, #224.
 
 Audit finding F1. Today only a task with an unanswered question has a way back (`daemon/answer.go:25-45`). Every other `needs-owner`, `hold` or `failed` leaves one log line and stays for good. With real agents that would be the normal end of each fault that does not pass by itself.
@@ -794,6 +794,7 @@ Audit finding F1. Today only a task with an unanswered question has a way back (
 | a hard stop found in review, or the same finding blocking twice | refused: a human merges or closes the change |
 | reverted | the path of Task 3: only after the revert is merged |
 | the revert failed, or its change was not recorded (`daemon/revert.go:199, 327`, `65a89c2`) | refused without a statement of the actor for this merge commit; never a blind second revert. "No revert change exists": inside the 24 h window the flag is cleared and the revert scan may revert once more; after the window it is refused, and a human reverts. "It exists", with its ID: the change is read from the forge and must pass the check below the table. Then one transaction stores it as a change of kind `revert` and clears the flag; the task stays in `done`. The next revert scan finds the pair (`daemon/revert.go:103`, `0d9dfaf`), reopens the forge task and moves the task to `ready` with `needs-owner` and the cause "reverted". From then on the row "reverted" holds. Requeue itself still writes nothing to the forge. The statement is stored with the event |
+| a revert left to the owner (the event `revert-left-to-owner` of Task 4) | refused: a human merges or closes the revert change; once it is merged, the row "reverted" holds |
 | an internal inconsistency: fixing with nothing to fix (`daemon/fixing.go:151`), no CI wait start (`daemon/tick.go:818`), an update-branch head that is not a merge of the base (`daemon/sync.go:179-183`), all `65a89c2` | refused; the record names the cause, and a human closes the change or the task |
 
 Refusal is the explicit default: a cause the rule does not know is refused at run time and changes nothing, and the test that fails when a cause has no row stays.
@@ -1121,7 +1122,7 @@ Options: (a) report only; (b) pause at the first failure; (c) retry every minute
 15. **A slow local gate blocks the engine** up to its timeout.
 16. **The test VMs are not the production host.** M3 evidence comes from VMs; a real small always-on host is tested first in M5, and ARM is not tested until it is added later.
 17. **Requeue is a way around a stop.** A wrong rule in Task 42 could repeat a forge write or pass over a hard stop. Mitigation: it never touches `hit_stop`, open questions or limits, the merge gate judges again, and Task 42 runs the crash matrix of Task 43 against it.
-18. **A lost answer of a merge stays a gap until #226.** With `forge-local` it needs a crash or a store error at that moment; the task then waits for the owner and the revert scan does not see that merge.
+18. **A lost answer of a merge stays a gap until #226**, except for a revert change, whose merge is proven by Git (Task 4). With `forge-local` it needs a crash or a store error at that moment; the task then waits for the owner and the revert scan does not see that merge.
 19. **The account of a subscription login may be suspended for this use.** Mitigation: the answer condition, a dedicated account, the API key as default.
 20. **A subscription limit stops every entry of the login, for up to days**, and a hostile run can use the limit up before its deadline. Mitigation: cooling per login, an API key entry in another row if the operator lists one, the deadline.
 

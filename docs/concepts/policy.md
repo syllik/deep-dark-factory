@@ -176,7 +176,7 @@ Rationale: [spec §6.5](../specs/2026-11-03-ddf-v1-design.md#65-path-policy).
 `evaluateMerge` returns `MERGE` only if every condition holds; each refusal reason is an enumerated value with its own test:
 
 1. effective autonomy is `merge-integration`; no global pause;
-2. task state is `merge`; no `needs-owner`/`hold` flag; the change never hit a hard stop or path policy;
+2. task state is `merge`; no `needs-owner`/`hold` flag; the change never hit a hard stop or path policy; for a revert change the state and flags are judged on the position of that change ([lifecycle.md](lifecycle.md#revert)), not on the reverted task, which stays in `ready` with `needs-owner`;
 3. change open, not draft;
 4. every reviewer required by the risk class has a valid signed review with verdict APPROVE and zero blocking findings, for the current head **or** for an ancestor head where every later commit is a base merge the daemon itself created (its SHA recorded in the store from the daemon's own intent; author metadata does not count) and `git patch-id --verbatim` of the change is unchanged; a base merge made by anyone else (e.g. a human "Update branch") never qualifies;
 5. every check in the profile's `checks.required` is present and successful on the current head (with no list: at least one check run, all successful);
@@ -188,7 +188,8 @@ Rules:
 
 - The merge is pinned to the evaluated head (GitHub: merge with the `sha` parameter; `forge-local`: compare-and-swap ref update). A moved head fails the merge.
 - Review signatures are Ed25519 with a key ID and a version (`ddf.review-signature/v1`), made with a private key only the daemon holds ([spec §6.6](../specs/2026-11-03-ddf-v1-design.md#66-merge-gate)); the gate reads reviews from the store and rejects an unknown version, an unknown key ID or a bad signature (fail-closed); forge comments are a projection.
-- Each refusal maps to a transition: [lifecycle.md](lifecycle.md#merge-refusals).
+- Each refusal maps to a transition: [lifecycle.md](lifecycle.md#merge-refusals). A refusal of a revert change moves no task: the change waits, or DDF leaves it to the owner ([lifecycle.md](lifecycle.md#revert)).
+- A revert change passes the same gate. A global pause has no exception for it, `revert-red` included, and owner approvals of hard-stop entries of the reverted task do not count for it.
 
 Rationale: [spec §6.6](../specs/2026-11-03-ddf-v1-design.md#66-merge-gate).
 

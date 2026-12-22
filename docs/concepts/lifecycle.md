@@ -134,8 +134,19 @@ Rationale: [spec §8.3](../specs/2026-11-03-ddf-v1-design.md#83-workspaces-and-p
 - If the integration branch's CI is red on the DDF merge commit itself (after one rerun), DDF opens a revert change of risk class `revert` and reopens the task.
 - A second DDF-attributed red within 24 h, across the project → global pause (reason `revert-red`, lifted only by `ddf resume` or `/resume`) and Telegram alert.
 - Red caused by a human merge is not attributed to DDF.
+- The daemon drives the open revert change itself while the reverted task waits in `ready` with exactly the flag `needs-owner`: checks with one rerun per head, one R1 review with the hard-stop checklist, the [merge gate](policy.md#merge-gate), the pinned merge. The task does not move, its flag stays, and the forge task stays open. The transitions of [Merge refusals](#merge-refusals) do not apply to it.
+- Every step first checks that the change is an exact revert of the merge commit: its patch-id is that of the reverse diff. If the base moved, the daemon may merge it in cleanly, at most twice per revert change. No Executor ever works on a revert.
+- The step does not run in dry-run, during a [global pause](#global-pause) or while the task has a pending intent. A pause has no exception for a revert, `revert-red` included: a human merges the revert or resumes. With effective autonomy `propose` or `hit_stop` set, the merge waits for a human.
+- In every case of doubt DDF **leaves the revert to the owner**: it stores the event `revert-left-to-owner` with the revert head, asks no new question and never acts on that change again. A human merges or closes it. The cases:
+  - checks red after the rerun, or no result within the CI wait ([Bounds](#bounds));
+  - R1 gives anything but a clean APPROVE: a blocking finding, a raised risk, a failed or lost run, a second `unassessed`, an exhausted run budget (P2 and P3 do not block);
+  - the change is not an exact revert, is a draft, has a moved head, or already landed while the forge says that it is open;
+  - a base merge has a conflict, workflow files or a changed patch-id, or a third one is needed;
+  - a merge or base merge failed, unless [recovery](#store-and-intents) proved that it was not applied;
+  - the gate refuses the review, or finds a hard stop or path policy. A hard stop or path policy also sets `hit_stop`; owner approvals of hard-stop entries of the reverted task do not count for its revert.
+- If CI is red on the merge commit of a revert that DDF itself merged, within 24 h of that merge and after one rerun, that is the second DDF-attributed red: global pause `revert-red` and alert, once per merge commit. DDF never reverts a revert, and it does not watch a revert merged by a human.
 - The reverted task waits in `ready` with `needs-owner`, and the daemon asks one [owner question](#owner-answers) of category `reverted`. An answer starts the re-run only once the revert change is merged; one given earlier is taken on the first tick that sees the merge.
-- The revert counts as merged when its stored change has a merge SHA, or when the forge no longer reports it open and a first-parent commit of the integration branch after the reverted merge has the revert's patch-id; that commit is then stored as its merge SHA. A revert closed without a merge starts no re-run: the task keeps waiting with `needs-owner`.
+- The revert counts as merged when its stored change has a merge SHA, or when the forge no longer reports it open and a first-parent commit of the integration branch after the first parent of the stored revert head has the revert's patch-id; that commit is then stored as its merge SHA. A revert closed without a merge starts no re-run: the task keeps waiting with `needs-owner`.
 - The re-run keeps the spec and acceptance, has no new Planner run, and publishes a new change on its own branch. Change 1 uses `ddf/task-<first 12 hex of the task key>`; change n >= 2 adds the suffix `-<n>`, where n is 1 plus the task's stored merged changes of kind `change`. If that change is reverted too, the same rules apply to the next one.
 - A revert that DDF could not open or record leaves the task in `done` with `needs-owner`; no question is asked and an answer does nothing.
 
@@ -144,7 +155,7 @@ Rationale: [spec §8.3](../specs/2026-11-03-ddf-v1-design.md#83-workspaces-and-p
 - Accepted only from allow-listed humans (forge comments) or the configured Telegram user ID.
 - An answer resumes a task from `needs-owner` but never authorizes an autonomous merge of a hard-stop or path-policy change ([policy.md](policy.md#hard-stops)).
 - An answer to a publish-time hard-stop or path-policy question returns the task to `running`, or `fixing` when it has a change that is not merged, and every later Executor brief carries it (`ownerAnswers`). It never authorizes a forbidden path or symlink. A secrets stop asks no question.
-- An answer to a `reverted` question clears `needs-owner` and the task stays in `ready`, from where it runs again ([revert](#revert)). Every later Executor brief carries it too; it approves no hard-stop entry and no path.
+- An answer to a `reverted` question clears `needs-owner` and the task stays in `ready`, from where it runs again ([revert](#revert)). It is not taken while the task has a pending intent. Every later Executor brief carries it too; it approves no hard-stop entry and no path.
 
 ## Merge refusals
 

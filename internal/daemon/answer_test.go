@@ -418,3 +418,98 @@ func TestTick_RevertedQuestionOutsideReadyLeftAlone(t *testing.T) {
 		t.Errorf("logs do not warn:\n%s", r.logs.String())
 	}
 }
+
+// closedRevert runs a new task to its revert, closed on the forge without a
+// merge, and forgets the commits looked up so far.
+func closedRevert(t *testing.T, adjust func(*daemon.Settings, *daemon.Deps)) (*rerunEnv, model.Change) {
+	t.Helper()
+	r := newRerunEnv(t, adjust)
+	rv := r.reverted(t)
+	editChangeRecord(t, r.engEnv, rv.ID, "state", "closed")
+	r.cs.looked()
+	return r, rv
+}
+
+// wantLooked ticks once and checks which commits the search for a merged
+// revert looked at.
+func (r *rerunEnv) wantLooked(t *testing.T, what string, want ...string) {
+	t.Helper()
+	wantReadyOwner(t, r.next(t))
+	if got := r.cs.looked(); !slices.Equal(got, want) {
+		t.Errorf("%s: commits checked = %v, want %v", what, got, want)
+	}
+}
+
+// The search for a merged revert checks each commit once per process (#243).
+func TestTick_RevertSearchIsBounded(t *testing.T) {
+	r, _ := closedRevert(t, nil)
+	one := pushBase(t, r.engEnv, map[string]string{"one.txt": "one\n"})
+	two := pushBase(t, r.engEnv, map[string]string{"two.txt": "two\n"})
+	r.wantLooked(t, "first search", one, two)
+	r.wantLooked(t, "unchanged tip")
+	three := pushBase(t, r.engEnv, map[string]string{"three.txt": "three\n"})
+	r.wantLooked(t, "one new commit", three)
+
+	work := workClone(t, r.engEnv)
+	engGit(t, r.git, work, "reset", "-q", "--hard", one)
+	writeFiles(t, work, map[string]string{"four.txt": "four\n"})
+	engGit(t, r.git, work, "add", "-A")
+	engGit(t, r.git, work, "commit", "-q", "-m", "rewritten")
+	engGit(t, r.git, work, "push", "-q", "--force-with-lease", "origin", "HEAD:refs/heads/"+engBranch)
+	r.wantLooked(t, "rewritten branch", one, mainTip(t, r.engEnv))
+
+	r.restart(t, nil)
+	r.cs.looked()
+	r.wantLooked(t, "after a restart", one, mainTip(t, r.engEnv))
+}
+
+// A commit that has the patch of the revert but is older than the revert
+// change is not its merge.
+func TestTick_RevertSearchStartsAtTheRevert(t *testing.T) {
+	r := newRerunEnv(t, nil)
+	doneWithMerge(t, r.engEnv)
+	work := workClone(t, r.engEnv)
+	engGit(t, r.git, work, "revert", "--no-edit", "HEAD")
+	engGit(t, r.git, work, "revert", "--no-edit", "HEAD")
+	engGit(t, r.git, work, "push", "-q", "origin", "HEAD:refs/heads/"+engBranch)
+	r.red(t)
+	rv := r.revert(t)
+	if older := engGit(t, r.git, work, "rev-parse", "HEAD~1^{tree}"); older != engGit(t, r.git, r.bare, "rev-parse", rv.HeadSHA+"^{tree}") {
+		t.Fatal("the older commit does not undo the merge as the revert does")
+	}
+	editChangeRecord(t, r.engEnv, rv.ID, "state", "closed")
+	r.answer(t, "again")
+	for range 2 {
+		wantReadyOwner(t, r.next(t))
+	}
+	if got := r.changesOf(t, model.ChangeKindRevert)[0]; got.MergeSHA != "" {
+		t.Errorf("stored revert = %+v, want unmerged", got)
+	}
+}
+
+// An unreadable commit holds only the task whose revert is searched.
+func TestTick_RevertSearchUnreadableCommit(t *testing.T) {
+	r, _ := closedRevert(t, nil)
+	readable := pushBase(t, r.engEnv, map[string]string{"one.txt": "one\n"})
+	broken := pushBase(t, r.engEnv, map[string]string{"broken.txt": "broken\n"})
+	if err := r.git.Fetch(t.Context(), r.settings.CloneDir); err != nil {
+		t.Fatal(err)
+	}
+	blob := engGit(t, r.git, r.bare, "rev-parse", broken+":broken.txt")
+	if err := os.Remove(filepath.Join(r.settings.CloneDir, "objects", blob[:2], blob[2:])); err != nil {
+		t.Fatal(err)
+	}
+	addInboxFile(t, r.engEnv, "0002-world.task.md", "# Add world\n\nPlease add world.txt.\n")
+	r.wantLooked(t, "first search", readable, broken) // takes in the second task
+	tasks, err := r.store.ListTasks(t.Context())
+	if err != nil || len(tasks) != 2 || tasks[1].State != model.TaskStateInbox {
+		t.Fatalf("tasks = %+v, %v; want the second one in inbox", tasks, err)
+	}
+	r.wantLooked(t, "second search", broken)
+	if got := getTask(t, r.engEnv, tasks[1].Key); got.State != model.TaskStatePlanning {
+		t.Errorf("second task = %s, want planning (its step ran)", got.State)
+	}
+	if !strings.Contains(r.logs.String(), "the merge of the revert change cannot be searched") {
+		t.Errorf("logs do not warn:\n%s", r.logs.String())
+	}
+}

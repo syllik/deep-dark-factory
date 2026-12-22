@@ -728,3 +728,32 @@ func TestRecover_OpenChangeAgainstClosedChange(t *testing.T) {
 		})
 	}
 }
+
+// A pending merge of a revert change that is not open is held when git does
+// not prove the merge, and so is one that names another change.
+func TestRecover_PendingRevertMergeWithoutProof(t *testing.T) {
+	for _, other := range []bool{false, true} {
+		t.Run(fmt.Sprintf("other change %v", other), func(t *testing.T) {
+			s := newRevertStepEnv(t, nil)
+			id := s.rv.ID
+			if other {
+				id = s.changesOf(t, model.ChangeKindChange)[0].ID
+				s.mergeRevert(t, s.rv)
+			} else {
+				editChangeRecord(t, s.engEnv, s.rv.ID, "state", "closed")
+			}
+			in := model.Intent{ID: "pending-merge", Key: s.key, Operation: model.IntentOperationMerge, Status: model.IntentStatusPending,
+				Marker: daemon.Marker(s.key), Args: json.RawMessage(`{"changeId":"` + id + `","headSha":"` + s.rv.HeadSHA + `"}`),
+				HeadSHA: s.rv.HeadSHA, CreatedAt: s.clock.Now()}
+			if err := s.store.CreateIntent(t.Context(), in); err != nil {
+				t.Fatal(err)
+			}
+			s.restart(t, nil)
+			s.wantPending(t, 1)
+			if rv := s.stored(t); rv.MergeSHA != "" {
+				t.Errorf("stored revert = %+v, want no write by recovery", rv)
+			}
+			wantReadyOwner(t, getTask(t, s.engEnv, s.key))
+		})
+	}
+}

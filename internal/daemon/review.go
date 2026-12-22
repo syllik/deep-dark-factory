@@ -96,17 +96,9 @@ func (e *Engine) review(ctx context.Context, it tickTask) error {
 	if err != nil {
 		return err
 	}
-	base, err := e.integrationTip(ctx)
+	diff, err := e.reviewDiff(ctx, head)
 	if err != nil {
 		return err
-	}
-	mb, err := e.mergeBase(ctx, base, head)
-	if err != nil {
-		return fmt.Errorf("review: %w", err)
-	}
-	diff, err := e.deps.Git.Run(ctx, e.settings.CloneDir, nil, "diff", "--no-ext-diff", "--no-textconv", "--no-color", mb, head)
-	if err != nil {
-		return fmt.Errorf("review: diff: %w", err)
 	}
 	reviews, err := e.deps.Store.ListReviews(ctx, t.Key, change.ID)
 	if err != nil {
@@ -121,12 +113,16 @@ func (e *Engine) review(ctx context.Context, it tickTask) error {
 		if err != nil {
 			return err
 		}
-		br, err := reviewBrief(it, head, string(diff), checks, required, pr.findings)
+		br, err := reviewBrief(it, head, diff, checks, required, pr.findings)
 		if err != nil {
 			return err
 		}
-		res, done, err := e.runReviewer(ctx, t, status, change, head, rv, br, w, pr)
-		if err != nil || done {
+		res, owner, err := e.runReviewer(ctx, t, status, change, head, rv, br, w, pr)
+		if owner != nil {
+			_, applyErr := e.apply(ctx, t, *owner, res.run)
+			return errors.Join(err, applyErr)
+		}
+		if err != nil {
 			return err
 		}
 		results = append(results, res.result)
@@ -166,6 +162,23 @@ func (e *Engine) review(ctx context.Context, it tickTask) error {
 	return fmt.Errorf("route review: unknown action %q", o.Action)
 }
 
+// reviewDiff is the diff of head from its merge base with the integration tip.
+func (e *Engine) reviewDiff(ctx context.Context, head string) (string, error) {
+	base, err := e.integrationTip(ctx)
+	if err != nil {
+		return "", err
+	}
+	mb, err := e.mergeBase(ctx, base, head)
+	if err != nil {
+		return "", fmt.Errorf("review: %w", err)
+	}
+	diff, err := e.deps.Git.Run(ctx, e.settings.CloneDir, nil, "diff", "--no-ext-diff", "--no-textconv", "--no-color", mb, head)
+	if err != nil {
+		return "", fmt.Errorf("review: diff: %w", err)
+	}
+	return string(diff), nil
+}
+
 // prior is the prior review of one role: the findings of its highest-round
 // review on the change whose head differs from the current head. has is
 // false when that role has none; findings is then empty.
@@ -197,14 +210,15 @@ type reviewed struct {
 }
 
 // runReviewer runs reviewer rv on head in its own run copy, stores the
-// signed review and posts its projection. done reports that the step ended
-// here because an outcome was applied to t.
+// signed review and posts its projection. A non-nil owner is the needs-owner
+// outcome of a run that stored no review, for the caller to apply with
+// out.run; nothing is written to the task here.
 func (e *Engine) runReviewer(ctx context.Context, t model.Task, status lifecycle.Status, change model.Change, head string,
-	rv policy.Reviewer, br []byte, w *ForgeWrites, pr prior) (out reviewed, done bool, err error) {
+	rv policy.Reviewer, br []byte, w *ForgeWrites, pr prior) (out reviewed, owner *lifecycle.Outcome, err error) {
 	g := e.deps.Git
 	dir := filepath.Join(e.settings.ScratchDir, "run-"+e.deps.IDs.NewID())
 	if err := g.NewRunCopy(ctx, e.settings.CloneDir, head, dir); err != nil {
-		return reviewed{}, false, err
+		return reviewed{}, nil, err
 	}
 	defer func() {
 		if rmErr := os.RemoveAll(dir); rmErr != nil {
@@ -217,22 +231,21 @@ func (e *Engine) runReviewer(ctx context.Context, t model.Task, status lifecycle
 		Revision: &rev, HeadSHA: head, Deep: rv.Deep,
 	})
 	if err != nil {
-		return reviewed{}, false, err
+		return reviewed{}, nil, err
 	}
 	ri := &runInfo{role: rv.Role, usage: ar.res.Usage}
-	stop := func(o lifecycle.Outcome) (reviewed, bool, error) {
-		_, err := e.apply(ctx, t, o, ri)
-		return reviewed{}, true, err
+	stop := func(reason string) (reviewed, *lifecycle.Outcome, error) {
+		return reviewed{run: ri}, ownerOutcome(status, reason), nil
 	}
 	if owner != nil {
-		return stop(*owner)
+		return reviewed{run: ri}, owner, nil
 	}
 	var r reviewerResult
 	if err := decodeResult(model.ResultKindReviewer, ar.res.Result, &r); err != nil {
-		return reviewed{}, false, err
+		return reviewed{}, nil, err
 	}
 	if r.Role != rv.Role {
-		return stop(*ownerOutcome(status, fmt.Sprintf("reviewer result role %q, want %q", r.Role, rv.Role)))
+		return stop(fmt.Sprintf("reviewer result role %q, want %q", r.Role, rv.Role))
 	}
 	reviewID := e.deps.IDs.NewID()
 	findings := make([]model.Finding, 0, len(r.Findings))
@@ -245,7 +258,7 @@ func (e *Engine) runReviewer(ctx context.Context, t model.Task, status lifecycle
 		}
 		b, err := policy.IsBlocking(f)
 		if err != nil {
-			return stop(*ownerOutcome(status, fmt.Sprintf("review results: %s findings[%d]: invalid finding", rv.Role, i)))
+			return stop(fmt.Sprintf("review results: %s findings[%d]: invalid finding", rv.Role, i))
 		}
 		f.Blocking = b
 		if b {
@@ -255,15 +268,15 @@ func (e *Engine) runReviewer(ctx context.Context, t model.Task, status lifecycle
 	}
 	digest, err := signature.FindingsDigest(findings)
 	if err != nil {
-		return stop(*ownerOutcome(status, fmt.Sprintf("review results: %s: findings digest failed", rv.Role)))
+		return stop(fmt.Sprintf("review results: %s: findings digest failed", rv.Role))
 	}
 	checklist, err := lifecycle.ParseChecklist(r.HardStopChecklist)
 	if err != nil {
-		return stop(*ownerOutcome(status, fmt.Sprintf("review results: %s: invalid hard-stop checklist", rv.Role)))
+		return stop(fmt.Sprintf("review results: %s: invalid hard-stop checklist", rv.Role))
 	}
 	round, err := e.deps.Store.NextReviewRound(ctx, t.Key, change.ID, rv.Role)
 	if err != nil {
-		return reviewed{}, false, err
+		return reviewed{}, nil, err
 	}
 	keyID := e.deps.Signer.KeyID()
 	sig, err := e.deps.Signer.Sign(signature.Payload{
@@ -272,7 +285,7 @@ func (e *Engine) runReviewer(ctx context.Context, t model.Task, status lifecycle
 		BlockingCount: blocking, FindingsDigest: digest,
 	})
 	if err != nil {
-		return reviewed{}, false, fmt.Errorf("sign review: %w", err)
+		return reviewed{}, nil, fmt.Errorf("sign review: %w", err)
 	}
 	if err := e.deps.Store.CreateReview(ctx, model.Review{
 		Key: t.Key, ID: reviewID, ChangeID: change.ID, Role: rv.Role, HeadSHA: head, Round: round,
@@ -280,14 +293,14 @@ func (e *Engine) runReviewer(ctx context.Context, t model.Task, status lifecycle
 		SigVersion: 1, KeyID: keyID, Signature: sig, RunID: ar.run.ID, HardStopChecklist: r.HardStopChecklist,
 		CreatedAt: e.deps.Clock.Now(),
 	}, findings); err != nil {
-		return reviewed{}, false, err
+		return reviewed{}, nil, err
 	}
 	if err := w.PostReview(ctx, t.Key, ports.ReviewPost{
 		ChangeID: change.ID, HeadSHA: head,
 		Reviewer: ports.Identity{ID: "ddf-" + string(rv.Role), Name: "DDF reviewer " + string(rv.Role)},
 		Verdict:  r.Verdict, Body: reviewBody(t.Key, rv.Role, round, head, r.Verdict, blocking, len(findings)),
 	}); err != nil {
-		return reviewed{}, false, err
+		return reviewed{}, nil, err
 	}
 	e.deps.Logger.Info("review stored", "key", string(t.Key), "role", string(rv.Role), "round", round,
 		"verdict", string(r.Verdict), "blocking", blocking)
@@ -297,7 +310,7 @@ func (e *Engine) runReviewer(ctx context.Context, t model.Task, status lifecycle
 			Checklist: checklist, Prior: pr.findings, HasPrior: pr.has,
 		},
 		run: ri,
-	}, false, nil
+	}, nil, nil
 }
 
 // reviewBrief is the reviewer brief of one role: the task brief plus the

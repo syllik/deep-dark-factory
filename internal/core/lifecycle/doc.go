@@ -32,6 +32,8 @@
 //   - the revert rule (RouteMergeCI, lifecycle.md#revert): red CI on a DDF
 //     merge commit after one rerun opens a revert and reopens the task to
 //     ready, and a second DDF-attributed red within 24 h pauses the daemon;
+//     red CI on the merge commit of a DDF revert after one rerun only pauses
+//     it, and a revert is never reverted;
 //   - the global pause (lifecycle.md#global-pause): the set of PauseReason
 //     values, how a reason is set (SetPause, IsolationPause), the automatic
 //     lift of runtime only (LiftAutomatic) and Resume, which clears the set.
