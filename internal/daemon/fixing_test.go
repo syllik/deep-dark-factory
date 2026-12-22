@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -77,6 +78,21 @@ func decodeBrief(t *testing.T, b []byte, v any) {
 	t.Helper()
 	if err := json.Unmarshal(b, v); err != nil {
 		t.Fatalf("decode brief %s: %v", b, err)
+	}
+}
+
+// checkReviewBrief checks that a reviewer brief has exactly the known
+// top-level keys and does not carry the Executor's summary (#202).
+func checkReviewBrief(t *testing.T, brief []byte, summary string) {
+	t.Helper()
+	var m map[string]json.RawMessage
+	decodeBrief(t, brief, &m)
+	want := []string{"acceptance", "body", "checks", "diff", "head", "priorFindings", "reviewers", "spec", "title"}
+	if got := slices.Sorted(maps.Keys(m)); !slices.Equal(got, want) {
+		t.Errorf("review brief keys = %v, want %v", got, want)
+	}
+	if strings.Contains(string(brief), summary) {
+		t.Errorf("review brief = %s, want no Executor summary %q", brief, summary)
 	}
 }
 
@@ -194,7 +210,6 @@ func TestTick_CorrectionBatchToMerge(t *testing.T) {
 	var first, second struct {
 		Head          string          `json:"head"`
 		PriorFindings []model.Finding `json:"priorFindings"`
-		ChangeBody    string          `json:"changeBody"`
 	}
 	decodeBrief(t, r1[0].Brief, &first)
 	decodeBrief(t, r1[1].Brief, &second)
@@ -208,9 +223,8 @@ func TestTick_CorrectionBatchToMerge(t *testing.T) {
 	if len(second.PriorFindings) == 1 && second.PriorFindings[0].WontFixReason != "the greeting text is final" {
 		t.Errorf("re-review prior f1 wontFixReason = %q, want the Executor's reason", second.PriorFindings[0].WontFixReason)
 	}
-	if !strings.Contains(second.ChangeBody, "- f1: the greeting text is final") {
-		t.Errorf("re-review change body = %q, want the won't-fix line", second.ChangeBody)
-	}
+	checkReviewBrief(t, r1[0].Brief, "Added hello.txt.")
+	checkReviewBrief(t, r1[1].Brief, "Fixed the greeting.")
 	rs := storedReviews(t, e, task, rev2)
 	if len(rs) != 2 || rs[1].Round != 2 || rs[1].HeadSHA != rev2.HeadSHA || rs[1].Verdict != model.ReviewVerdictApprove {
 		t.Errorf("stored reviews = %+v, want round 2 APPROVE on %s", rs, rev2.HeadSHA)
@@ -315,16 +329,13 @@ func TestTick_WontFixSurvivesCIFix(t *testing.T) {
 	var second struct {
 		Head          string          `json:"head"`
 		PriorFindings []model.Finding `json:"priorFindings"`
-		ChangeBody    string          `json:"changeBody"`
 	}
 	decodeBrief(t, r1[1].Brief, &second)
 	if second.Head != rev2fix.HeadSHA || len(second.PriorFindings) != 1 || second.PriorFindings[0].ID != "f1" ||
 		second.PriorFindings[0].WontFixReason != "the greeting text is final" {
 		t.Errorf("re-review brief head %s prior %+v, want f1 with the wontFix reason", second.Head, second.PriorFindings)
 	}
-	if strings.Contains(second.ChangeBody, "- f1: the greeting text is final") {
-		t.Errorf("re-review change body = %q, want the old path to have lost the line", second.ChangeBody)
-	}
+	checkReviewBrief(t, r1[1].Brief, "Fixed the build.")
 	if f := storedFinding(t, e, task, rev1, "f1"); f.WontFixReason != "the greeting text is final" {
 		t.Errorf("stored f1 = %+v, want the wontFix reason", f)
 	}
