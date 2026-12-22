@@ -30,7 +30,8 @@ func (c *AgentFailureClass) UnmarshalText(b []byte) error {
 }
 
 // AgentFailure is the only error Agent.Run returns. ResetAt is set only for
-// AgentFailureRateLimited.
+// AgentFailureRateLimited. Err may hold CLI output and so a credential:
+// callers use Class and ResetAt and never log, store or return its text.
 type AgentFailure struct {
 	Class   AgentFailureClass
 	ResetAt time.Time

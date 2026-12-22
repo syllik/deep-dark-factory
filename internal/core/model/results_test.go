@@ -87,6 +87,78 @@ func TestValidate_RejectsInvalidResults(t *testing.T) {
 	}
 }
 
+// TestValidate_ErrorHoldsNoResultText places a marker in every kind of
+// failure: the whole error text is fixed or built from the schema.
+func TestValidate_ErrorHoldsNoResultText(t *testing.T) {
+	const marker = "result-text-marker"
+	const planner = `{"schema":"ddf.planner.result/v1","verdict":"ASK","question":"q"`
+	reviewer := func(findings string) string {
+		return `{"schema":"ddf.reviewer.result/v1","role":"r1","verdict":"APPROVE","findings":[` + findings + `]}`
+	}
+	finding := func(ids string) string {
+		return `{` + ids + `,"severity":"P3","category":"docs","evidence":"e"}`
+	}
+	v := newValidator(t)
+	for _, tt := range []struct {
+		name string
+		kind model.ResultKind
+		data string
+		want string
+	}{
+		{"property name", model.ResultKindPlanner, planner + `,"` + marker + `":1}`,
+			"validate planner result: invalid role result: schema rule #/additionalProperties"},
+		{"property name of a referenced schema", model.ResultKindReviewer, reviewer(finding(`"id":"a","` + marker + `":1`)),
+			"validate reviewer result: invalid role result: schema rule #/$defs/finding/additionalProperties"},
+		{"enum value", model.ResultKindPlanner, strings.Replace(planner, "ASK", marker, 1) + `}`,
+			"validate planner result: invalid role result: schema rule #/properties/verdict/enum"},
+		{"const value", model.ResultKindPlanner, strings.Replace(planner, "ddf.planner.result/v1", marker, 1) + `}`,
+			"validate planner result: invalid role result: schema rule #/properties/schema/const"},
+		{"duplicate id", model.ResultKindReviewer, reviewer(finding(`"id":"`+marker+`"`) + "," + finding(`"id":"`+marker+`"`)),
+			"validate reviewer result: invalid role result: findings[1]: duplicate id"},
+		{"duplicate priorId", model.ResultKindReviewer,
+			reviewer(finding(`"id":"a","priorId":"`+marker+`"`) + "," + finding(`"id":"b","priorId":"`+marker+`"`)),
+			"validate reviewer result: invalid role result: findings[1]: duplicate priorId"},
+		{"undecodable findings", model.ResultKindReviewer, reviewer(finding(`"id":{"` + marker + `":1},"id":"a"`)),
+			"validate reviewer result: invalid role result: decode findings"},
+		{"broken JSON", model.ResultKindExecutor, `{"` + marker + `":` + marker,
+			"parse executor result: invalid role result: not exactly one JSON value"},
+		{"trailing data", model.ResultKindPlanner, planner + `} "` + marker + `"`,
+			"parse planner result: invalid role result: not exactly one JSON value"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			err := v.Validate(tt.kind, []byte(tt.data))
+			if !errors.Is(err, model.ErrInvalidResult) {
+				t.Fatalf("Validate = %v, want ErrInvalidResult", err)
+			}
+			if strings.Contains(err.Error(), marker) {
+				t.Errorf("error quotes the result: %v", err)
+			}
+			if err.Error() != tt.want {
+				t.Errorf("error = %q, want %q", err, tt.want)
+			}
+		})
+	}
+}
+
+func TestValidate_SchemaLocationsSortedAndCapped(t *testing.T) {
+	const data = `{"schema":"x","role":"x","verdict":"x","raiseRisk":"x","extra":1,"findings":[` +
+		`{"id":"","severity":"x","category":"x","evidence":""},{"id":"","severity":"x","category":"x","evidence":""}],` +
+		`"hardStopChecklist":[{"item":"","status":"x"}]}`
+	const want = "validate reviewer result: invalid role result: schema rule #/$defs/finding/properties/category/enum, " +
+		"#/$defs/finding/properties/evidence/minLength, #/$defs/finding/properties/id/minLength, " +
+		"#/$defs/finding/properties/severity/enum, #/additionalProperties and 6 more"
+	v := newValidator(t)
+	for i := range 20 {
+		err := v.Validate(model.ResultKindReviewer, []byte(data))
+		if !errors.Is(err, model.ErrInvalidResult) {
+			t.Fatalf("Validate = %v, want ErrInvalidResult", err)
+		}
+		if err.Error() != want {
+			t.Fatalf("call %d: error = %q, want %q", i+1, err, want)
+		}
+	}
+}
+
 // TestReviewerFindingSchema_MatchesModel fails when the reviewer schema has a
 // finding property that model.Finding does not carry.
 func TestReviewerFindingSchema_MatchesModel(t *testing.T) {

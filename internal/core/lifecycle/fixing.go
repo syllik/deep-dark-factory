@@ -20,24 +20,25 @@ func invalidResult(role model.Role, format string, args ...any) error {
 // ID of r.Prior, whether that prior finding was blocking. Identity is by
 // Finding.ID and Finding.PriorID only (lifecycle.md#fixing): a duplicate
 // finding id, a duplicate non-empty priorId, a priorId without a prior review
-// and a priorId naming no prior finding are invalid results.
+// and a priorId naming no prior finding are invalid results. The errors reach
+// the daemon log, so they name positions, never an id.
 func priorBlocking(r ReviewResult) (map[string]bool, error) {
 	ids := make(map[string]bool, len(r.Findings))
 	priorIDs := make(map[string]bool, len(r.Findings))
 	for i, f := range r.Findings {
 		if ids[f.ID] {
-			return nil, invalidResult(r.Role, "findings[%d]: duplicate finding id %q", i, f.ID)
+			return nil, invalidResult(r.Role, "findings[%d]: duplicate finding id", i)
 		}
 		ids[f.ID] = true
 		if f.PriorID == "" {
 			continue
 		}
 		if priorIDs[f.PriorID] {
-			return nil, invalidResult(r.Role, "findings[%d]: duplicate priorId %q", i, f.PriorID)
+			return nil, invalidResult(r.Role, "findings[%d]: duplicate priorId", i)
 		}
 		priorIDs[f.PriorID] = true
 		if !r.HasPrior {
-			return nil, invalidResult(r.Role, "findings[%d]: priorId %q without a prior review", i, f.PriorID)
+			return nil, invalidResult(r.Role, "findings[%d]: priorId without a prior review", i)
 		}
 	}
 	if !r.HasPrior {
@@ -46,7 +47,7 @@ func priorBlocking(r ReviewResult) (map[string]bool, error) {
 	prior := make(map[string]bool, len(r.Prior))
 	for i, f := range r.Prior {
 		if _, dup := prior[f.ID]; dup {
-			return nil, fmt.Errorf("%w: %s prior[%d]: duplicate finding id %q", ErrInvalidInput, r.Role, i, f.ID)
+			return nil, fmt.Errorf("%w: %s prior[%d]: duplicate finding id", ErrInvalidInput, r.Role, i)
 		}
 		b, err := policy.IsBlocking(f)
 		if err != nil {
@@ -59,7 +60,7 @@ func priorBlocking(r ReviewResult) (map[string]bool, error) {
 			continue
 		}
 		if _, ok := prior[f.PriorID]; !ok {
-			return nil, invalidResult(r.Role, "findings[%d]: priorId %q names no finding of the prior review", i, f.PriorID)
+			return nil, invalidResult(r.Role, "findings[%d]: priorId names no finding of the prior review", i)
 		}
 	}
 	return prior, nil

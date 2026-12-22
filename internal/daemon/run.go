@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -141,10 +142,11 @@ func (e *Engine) runAgent(ctx context.Context, t model.Task, status lifecycle.St
 		case d.err != nil:
 			return agentRun{}, nil, d.err
 		case d.retry:
-			log.Warn(d.logMsg+"; retrying", "limit", limit, "err", d.logErr)
+			log.Warn(d.logMsg+"; retrying", "limit", limit, "class", string(d.class), "detail", d.detail)
 			continue
 		case d.owner != nil:
-			log.Warn(d.logMsg, "limit", limit, "reason", d.owner.Reason, "err", d.logErr)
+			log.Warn(d.logMsg, "limit", limit, "reason", d.owner.Reason,
+				"class", string(d.class), "detail", d.detail)
 			return agentRun{res: res, run: last, loaded: loaded}, d.owner, nil
 		}
 		return agentRun{res: res, run: last, loaded: loaded}, nil, nil
@@ -162,7 +164,9 @@ type runDecision struct {
 	// err is an undecidable result; the run is still finished first.
 	err    error
 	logMsg string
-	logErr error
+	// detail is logged with logMsg. It is DDF-written text only, never text
+	// of an agent or its adapter: empty for a timeout and an agent failure.
+	detail string
 }
 
 // decideRun judges one returned attempt: the run timeout first, then an
@@ -183,6 +187,7 @@ func (e *Engine) decideRun(status lifecycle.Status, r model.Run, kind model.Resu
 		return d, nil
 	}
 	if runErr != nil {
+		// Only the class is used: the error text may hold CLI output.
 		class := ports.AgentFailureFatal
 		var af *ports.AgentFailure
 		if errors.As(runErr, &af) {
@@ -192,7 +197,7 @@ func (e *Engine) decideRun(status lifecycle.Status, r model.Run, kind model.Resu
 		if perr != nil {
 			fc = model.FailureClassFatal
 		}
-		return runDecision{class: fc, errMsg: runErrAgentFailure + string(fc), logMsg: "agent run failed", logErr: runErr,
+		return runDecision{class: fc, errMsg: runErrAgentFailure + string(fc), logMsg: "agent run failed",
 			owner: ownerOutcome(status, fmt.Sprintf("%s run failed: %s", r.Role, fc))}, nil
 	}
 	valErr := e.deps.Validator.Validate(kind, res.Result)
@@ -207,13 +212,23 @@ func (e *Engine) decideRun(status lifecycle.Status, r model.Run, kind model.Resu
 	if err != nil {
 		return runDecision{}, fmt.Errorf("run %s %s: %w", r.Role, r.ID, err)
 	}
-	d := runDecision{class: model.FailureClassFatal, errMsg: runErrInvalidResult, logMsg: "invalid agent result", logErr: valErr}
+	d := runDecision{class: model.FailureClassFatal, errMsg: runErrInvalidResult, logMsg: "invalid agent result", detail: valErr.Error()}
 	if o.Action == lifecycle.ActionRetry {
 		d.retry = true
 	} else {
 		d.owner = &o
 	}
 	return d, nil
+}
+
+// decodeResult decodes the validated result data of kind into v. The JSON
+// error is dropped: a result with a duplicate member passes the schema with
+// its last value, while an enum decoder refuses the first one and quotes it.
+func decodeResult(kind model.ResultKind, data []byte, v any) error {
+	if err := json.Unmarshal(data, v); err != nil {
+		return fmt.Errorf("decode %s result: %w", kind, model.ErrInvalidResult)
+	}
+	return nil
 }
 
 // finishedRun is r finished at now with the outcome d and the usage and

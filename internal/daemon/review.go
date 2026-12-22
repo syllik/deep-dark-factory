@@ -242,8 +242,8 @@ func (e *Engine) runReviewer(ctx context.Context, t model.Task, status lifecycle
 		return stop(*owner)
 	}
 	var r reviewerResult
-	if err := json.Unmarshal(ar.res.Result, &r); err != nil {
-		return reviewed{}, false, fmt.Errorf("decode reviewer result: %w", err)
+	if err := decodeResult(model.ResultKindReviewer, ar.res.Result, &r); err != nil {
+		return reviewed{}, false, err
 	}
 	if r.Role != rv.Role {
 		return stop(*ownerOutcome(status, fmt.Sprintf("reviewer result role %q, want %q", r.Role, rv.Role)))
@@ -251,7 +251,7 @@ func (e *Engine) runReviewer(ctx context.Context, t model.Task, status lifecycle
 	reviewID := e.deps.IDs.NewID()
 	findings := make([]model.Finding, 0, len(r.Findings))
 	blocking := 0
-	for _, rf := range r.Findings {
+	for i, rf := range r.Findings {
 		f := model.Finding{
 			Key: t.Key, ReviewID: reviewID, Role: rv.Role, HeadSHA: head, ID: rf.ID, PriorID: rf.PriorID,
 			Severity: rf.Severity, Category: rf.Category, SecurityLevel: rf.SecurityLevel,
@@ -259,7 +259,7 @@ func (e *Engine) runReviewer(ctx context.Context, t model.Task, status lifecycle
 		}
 		b, err := policy.IsBlocking(f)
 		if err != nil {
-			return stop(*ownerOutcome(status, fmt.Sprintf("review results: %s finding %q: %v", rv.Role, rf.ID, err)))
+			return stop(*ownerOutcome(status, fmt.Sprintf("review results: %s findings[%d]: invalid finding", rv.Role, i)))
 		}
 		f.Blocking = b
 		if b {
@@ -269,11 +269,11 @@ func (e *Engine) runReviewer(ctx context.Context, t model.Task, status lifecycle
 	}
 	digest, err := signature.FindingsDigest(findings)
 	if err != nil {
-		return stop(*ownerOutcome(status, fmt.Sprintf("review results: %s: %v", rv.Role, err)))
+		return stop(*ownerOutcome(status, fmt.Sprintf("review results: %s: findings digest failed", rv.Role)))
 	}
 	checklist, err := lifecycle.ParseChecklist(r.HardStopChecklist)
 	if err != nil {
-		return stop(*ownerOutcome(status, fmt.Sprintf("review results: %s: %v", rv.Role, err)))
+		return stop(*ownerOutcome(status, fmt.Sprintf("review results: %s: invalid hard-stop checklist", rv.Role)))
 	}
 	round, err := e.deps.Store.NextReviewRound(ctx, t.Key, change.ID, rv.Role)
 	if err != nil {
