@@ -613,7 +613,7 @@ schemas/         role results, project.yaml, routing.yaml, projects.yaml
 templates/project/  .ddf/project.yaml, issue forms (task, request, bug), AGENTS.md skeleton
 ```
 
-- **manual-mode**: the procedure for an interactive LLM session without the daemon — same lifecycle, roles, bounds and policy; one owner approval per task; executor subagents with exact briefs; reviews by fresh-context, read-only subagents started from a clean integration-branch checkout, or in separate sessions; ≤3 correction batches. In manual mode a human always merges. DDF itself is built this way until M5.
+- **manual-mode**: the procedure for an interactive LLM session without the daemon — same lifecycle, roles and policy, no looser bounds; one owner approval per task; executor subagents with exact briefs; reviews by fresh-context, read-only subagents started from a clean integration-branch checkout, or in separate sessions; at most 2 correction batches. In manual mode a human always merges. DDF itself is built this way until M5. Until M6 the general process rules come from the public repository `syllik/ai-workflow`; they cannot remove or loosen a rule written in DDF, and handoff, approval record, context budget and rotation stay in DDF.
 - **supervisor-mode**: an interactive session that operates the factory through `ddf` (requests, answers, unblocking); it does not write code.
 - **handoff**: replaces dated local handoff files; state lives in the forge and `ddf status`; a handoff is one templated comment on a tracking task.
 - Docs are in English. Roles documentation links to `prompts/` instead of duplicating it.
@@ -652,7 +652,7 @@ DDF is a pilot of itself (D1). Its profile marks these paths `sensitive` (R1 + R
 | M3 Real execution | `sandbox-docker`, base image, isolation rules, `context`, `agent-claude-code`, `agent-opencode`; re-adoption of live runs and drain on upgrade; internal events beside the tick | One real task on a fixture repository through `forge-local` with a real model, both adapters; isolation probes pass | maintainer |
 | M4 GitHub + channel | `forge-github` (`apps create`, token broker, intake actors, PRs, reviews, pinned merge, labels), CLI (`notify-cli`); `notify-telegram` deferred to V1.1 | Dry-run against a sandbox repository: correct reads, intended writes logged, no writes performed | maintainer |
 | M5 Install + pilot | Linux container profile (control-plane container, `ddf` host user, three mounts), operator config, secrets; macOS colima profile (`ddf` user, launchd) as the second profile; 24 h dry run on DDF; DDF at `merge-integration`; pilot product profile PR and CI prerequisites; Telegram deferred to V1.1; store migrations start; store backup and restore; review-signing key rotation | §14.1 acceptance on a small always-on arm64 Linux host | maintainer until DDF autonomy is on |
-| M6 Retire | Archive the old workflow repository; remove routing blocks elsewhere; replace standalone agent role configs | No repository references the old canon | DDF / maintainer |
+| M6 Retire | First move the general process rules that manual mode takes from the old workflow repository into `docs/orchestrator/`, then archive that repository; remove routing blocks elsewhere; replace standalone agent role configs | No repository references the old canon | DDF / maintainer |
 
 Each milestone gets its own implementation plan.
 
@@ -788,3 +788,4 @@ Answers, evidence and probe definitions: `docs/research/2026-11-m0-facts.md`; de
 - 2026-11-29 Issue #175: §4.5 — `tasks` payload gains the children plan of a DECOMPOSE, so child creation through create-task intents survives a restart without duplicates (see .ai/decisions.md)
 - 2026-12-02 Issue #180: §6.4, §6.5 — a publish-time hard stop or path-policy refusal records an owner question; the answer reruns the Executor with it in the brief (`running`, or `fixing` with a stored change) and the Publisher publishes the rerun revision when all its hard-stop entries are approved (the refused patch is never stored, #146); forbidden paths are never authorized; `hit_stop` stays (see .ai/decisions.md)
 - 2026-12-22 Issue #206: §11 — manual mode: one owner approval per task; reviews may run as fresh-context, read-only subagents of the orchestrator as well as in separate sessions (see .ai/decisions.md)
+- 2026-12-22 Issue #209: §11, §14 — manual mode takes the general process rules from `syllik/ai-workflow` until M6 and allows at most 2 correction batches; M6 moves those rules into DDF before the archive (see .ai/decisions.md)
