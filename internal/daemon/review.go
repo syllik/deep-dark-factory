@@ -135,7 +135,7 @@ func (e *Engine) review(ctx context.Context, it tickTask) error {
 		if err != nil {
 			return err
 		}
-		br, err := reviewBrief(it, head, string(diff), checks, required, pr.findings, info.Body)
+		br, err := reviewBrief(it, head, string(diff), checks, required, pr.findings)
 		if err != nil {
 			return err
 		}
@@ -315,12 +315,13 @@ func (e *Engine) runReviewer(ctx context.Context, t model.Task, status lifecycle
 }
 
 // reviewBrief is the reviewer brief of one role: the task brief plus the
-// head, its diff from the merge base, its checks, the reviewer roles, the
-// findings of that role's prior review (empty on a first review), which
-// carry the Executor's wontFix reasons of the last correction batch
-// (wontFixReason, #166), and the forge change body as extra untrusted data.
+// head, its diff from the merge base, its checks, the reviewer roles,
+// and the findings of that role's prior review (empty on a first review),
+// which carry the Executor's wontFix reasons of the last correction batch
+// (wontFixReason, #166). The forge change body is not in the brief: it holds
+// the Executor's own prose (#202).
 func reviewBrief(it tickTask, head, diff string, checks []ports.Check, required []policy.Reviewer,
-	priorFindings []model.Finding, changeBody string) ([]byte, error) {
+	priorFindings []model.Finding) ([]byte, error) {
 	cs := make([]reviewCheck, 0, len(checks))
 	for _, c := range checks {
 		cs = append(cs, reviewCheck{Name: c.Name, Completed: c.Completed, Passed: c.Passed})
@@ -339,8 +340,7 @@ func reviewBrief(it tickTask, head, diff string, checks []ports.Check, required 
 		Checks        []reviewCheck   `json:"checks"`
 		Reviewers     []model.Role    `json:"reviewers"`
 		PriorFindings []model.Finding `json:"priorFindings"`
-		ChangeBody    string          `json:"changeBody"`
-	}{it.task.Title, it.cand.Body, it.task.Spec, it.task.Acceptance, head, diff, cs, roles, priorFindings, changeBody})
+	}{it.task.Title, it.cand.Body, it.task.Spec, it.task.Acceptance, head, diff, cs, roles, priorFindings})
 	if err != nil {
 		return nil, fmt.Errorf("encode review brief: %w", err)
 	}
