@@ -31,7 +31,7 @@ Not used in V1 (dropped 2026-11-14): there are no run leases. The instance lock 
 See [spec §4.5](specs/2026-11-03-ddf-v1-design.md#45-store-and-intents), [lifecycle.md#store-and-intents](concepts/lifecycle.md#store-and-intents), [spec §9](specs/2026-11-03-ddf-v1-design.md#45-store-and-intents), [spec §9](specs/2026-11-03-ddf-v1-design.md#9-notifications-failures-and-recovery).
 
 **manual mode**
-The procedure an interactive LLM session follows to run one DDF task without the daemon, keeping the same lifecycle, roles, bounds and policy; a human merges. DDF itself is built this way until M5.
+The procedure an interactive LLM session follows to run one DDF task without the daemon, keeping the same lifecycle, roles and policy, with bounds no looser than the daemon's; a human merges. Its general process rules come from `syllik/ai-workflow` until M6. DDF itself is built this way until M5.
 See [manual-mode.md](orchestrator/manual-mode.md), [spec §11](specs/2026-11-03-ddf-v1-design.md#11-documentation-set-the-orchestrator-canon).
 
 **pause reason**
