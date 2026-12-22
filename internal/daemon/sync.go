@@ -289,8 +289,8 @@ func (e *Engine) syncBatch(ctx context.Context, it tickTask, t model.Task, store
 	}()
 
 	var r executorResult
-	if err := json.Unmarshal(ar.res.Result, &r); err != nil {
-		return true, fmt.Errorf("decode executor result: %w", err)
+	if err := decodeResult(model.ResultKindExecutor, ar.res.Result, &r); err != nil {
+		return true, err
 	}
 	o, err := lifecycle.RouteExecutor(statusOf(t), r.Verdict)
 	if err != nil {

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/syllik/deep-dark-factory/internal/core/model"
@@ -330,4 +331,45 @@ func TestReview_SetWontFixReasons(t *testing.T) {
 			t.Fatalf("%s: wrote =\n%+v\nwant\n%+v", name, got, want)
 		}
 	}
+}
+
+// Store errors reach the caller of Tick, so they name a finding by position,
+// never by the id an agent wrote.
+func TestReview_ErrorsHoldNoFindingID(t *testing.T) {
+	const marker = "finding-id-marker"
+	for name, mutate := range map[string]func(f *model.Finding){
+		"severity":  func(f *model.Finding) { f.Severity = "P9" },
+		"key":       func(f *model.Finding) { f.Key = taskKey(t, "2") },
+		"review id": func(f *model.Finding) { f.ReviewID = "rv2" },
+		"role":      func(f *model.Finding) { f.Role = model.RoleR2 },
+		"head":      func(f *model.Finding) { f.HeadSHA = "other" },
+		// The insert itself fails on the primary key.
+		"duplicate id": func(*model.Finding) {},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, _, key := reviewSetup(t)
+			r := newReview(key, "rv1", model.RoleR1, 1)
+			bad := newFinding(r, marker, false)
+			mutate(&bad)
+			err := s.CreateReview(t.Context(), r, []model.Finding{newFinding(r, marker, false), bad})
+			if err == nil {
+				t.Fatal("CreateReview succeeded")
+			}
+			if strings.Contains(err.Error(), marker) || !strings.Contains(err.Error(), "findings[1]") {
+				t.Errorf("CreateReview error = %q, want findings[1] and no id", err)
+			}
+		})
+	}
+	t.Run("SetWontFixReasons", func(t *testing.T) {
+		s, _, key := reviewSetup(t)
+		r := newReview(key, "rv1", model.RoleR1, 1)
+		mustCreateReview(t, s, r, newFinding(r, "f1", false))
+		err := s.SetWontFixReasons(t.Context(), key, "rv1", map[string]string{marker: "x"})
+		if !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("SetWontFixReasons error = %v, want ErrNotFound", err)
+		}
+		if strings.Contains(err.Error(), marker) || !strings.Contains(err.Error(), "named finding: ") {
+			t.Errorf("SetWontFixReasons error = %q, want no id", err)
+		}
+	})
 }

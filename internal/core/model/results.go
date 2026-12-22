@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"slices"
+	"strings"
 
 	"github.com/santhosh-tekuri/jsonschema/v6"
 
@@ -89,7 +91,9 @@ func NewResultValidator() (*ResultValidator, error) {
 // reviewer result it also rejects a duplicate finding id and a duplicate
 // non-empty finding priorId; checks against the prior review are made
 // elsewhere. A parse or validation failure wraps ErrInvalidResult; an unknown
-// kind is an error.
+// kind is an error. The error text never quotes the result, not even a
+// property name or an id: it names only schema locations and finding
+// positions, so callers may log it.
 func (v *ResultValidator) Validate(kind ResultKind, data []byte) error {
 	sch, ok := v.schemas[kind]
 	if !ok {
@@ -97,10 +101,10 @@ func (v *ResultValidator) Validate(kind ResultKind, data []byte) error {
 	}
 	doc, err := jsonschema.UnmarshalJSON(bytes.NewReader(data))
 	if err != nil {
-		return fmt.Errorf("parse %s result: %w: %w", kind, ErrInvalidResult, err)
+		return fmt.Errorf("parse %s result: %w: not exactly one JSON value", kind, ErrInvalidResult)
 	}
 	if err := sch.Validate(doc); err != nil {
-		return fmt.Errorf("validate %s result: %w: %w", kind, ErrInvalidResult, err)
+		return fmt.Errorf("validate %s result: %w: %s", kind, ErrInvalidResult, schemaFailure(err))
 	}
 	if kind == ResultKindReviewer {
 		if err := checkFindingIDs(data); err != nil {
@@ -110,8 +114,46 @@ func (v *ResultValidator) Validate(kind ResultKind, data []byte) error {
 	return nil
 }
 
+// maxSchemaLocations bounds the schema locations one error names.
+const maxSchemaLocations = 5
+
+// schemaFailure describes a schema validation error by the failing locations
+// of DDF's own schema, sorted because the library visits object members in map
+// order. The library's error text, instance locations and error-kind fields
+// quote the validated value, so none of them is used.
+func schemaFailure(err error) string {
+	var ve *jsonschema.ValidationError
+	if !errors.As(err, &ve) {
+		return "schema validation failed"
+	}
+	locs := schemaLocations(ve, nil)
+	slices.Sort(locs)
+	locs = slices.Compact(locs)
+	more := ""
+	if n := len(locs) - maxSchemaLocations; n > 0 {
+		locs, more = locs[:maxSchemaLocations], fmt.Sprintf(" and %d more", n)
+	}
+	return "schema rule " + strings.Join(locs, ", ") + more
+}
+
+// schemaLocations appends the schema location of every leaf of e to locs.
+func schemaLocations(e *jsonschema.ValidationError, locs []string) []string {
+	if len(e.Causes) > 0 {
+		for _, c := range e.Causes {
+			locs = schemaLocations(c, locs)
+		}
+		return locs
+	}
+	_, fragment, _ := strings.Cut(e.SchemaURL, "#")
+	loc := "#" + fragment
+	for _, token := range e.ErrorKind.KeywordPath() {
+		loc += "/" + token
+	}
+	return append(locs, loc)
+}
+
 // checkFindingIDs reports a duplicate finding id or a duplicate non-empty
-// priorId in a schema-valid reviewer result.
+// priorId in a schema-valid reviewer result, by position only.
 func checkFindingIDs(data []byte) error {
 	var res struct {
 		Findings []struct {
@@ -120,20 +162,20 @@ func checkFindingIDs(data []byte) error {
 		} `json:"findings"`
 	}
 	if err := json.Unmarshal(data, &res); err != nil {
-		return fmt.Errorf("decode findings: %w", err)
+		return errors.New("decode findings")
 	}
 	ids := make(map[string]bool, len(res.Findings))
 	priors := make(map[string]bool, len(res.Findings))
 	for i, f := range res.Findings {
 		if ids[f.ID] {
-			return fmt.Errorf("findings[%d]: duplicate id %q", i, f.ID)
+			return fmt.Errorf("findings[%d]: duplicate id", i)
 		}
 		ids[f.ID] = true
 		if f.PriorID == "" {
 			continue
 		}
 		if priors[f.PriorID] {
-			return fmt.Errorf("findings[%d]: duplicate priorId %q", i, f.PriorID)
+			return fmt.Errorf("findings[%d]: duplicate priorId", i)
 		}
 		priors[f.PriorID] = true
 	}

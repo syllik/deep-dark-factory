@@ -775,7 +775,7 @@ Source: planner result of #157 (https://github.com/syllik/deep-dark-factory/issu
 - 2026-12-22 AGENT-DEFAULT: Is the parent title in the child body redacted with loaded values too? → No, only with the secret patterns, then sanitized to one line. It is human text already on the forge, and child creation after a restart must not need the credential. If nothing usable remains, the Parent line is left out. Task: #201.
 - 2026-12-22 AGENT-DEFAULT: Does the parent of an accepted DECOMPOSE store the other fields of the Planner result? → No, only the cleaned children plan. The parent is never run or published, so nothing reads those fields, and raw Planner text could repeat a child's secret there. Task: #201.
 - 2026-12-22 AGENT-DEFAULT: Are children plans stored by an earlier daemon version cleaned when their children are created? → No. There is no daemon binary or deployment yet, so no such store exists. Task: #201.
-- 2026-12-22 AGENT-DEFAULT: Does the raw ASK and REJECT text that reaches the daemon log belong to this task? → No. It is not child text and no forge write; it goes to the minors Issue. Task: #201.
+- 2026-12-22 AGENT-DEFAULT: Does the raw ASK and REJECT text that reaches the daemon log belong to this task? → No. It is not child text and no forge write; it goes to the minors Issue. Task: #201. (superseded by the #224 entry)
 
 ## 2026-12-22 Loaded secrets passed to the Publisher (Issue #200)
 
@@ -793,6 +793,18 @@ Source: planner result of #211 and #216 (https://github.com/syllik/deep-dark-fac
 - 2026-12-22 AGENT-DEFAULT: Are values recorded per attempt or per run with its retry? → Per attempt, because each attempt is its own stored run and container. A value from a failed first attempt must not hide that the second attempt recorded none. Task: #211.
 - 2026-12-22 AGENT-DEFAULT: What happens to recorded values on a daemon restart? → They are lost with the raw result and the patch, which are also only in memory. The run is discarded or rerun, and a publish without recorded values fails closed. Neither a value nor a digest of it is stored. Task: #211.
 - 2026-12-22 AGENT-DEFAULT: Is a loaded value split by a zero-width character inside file content refused too? → No. File content is not sanitized, so nothing joins the parts; this is an encoded secret, a known limit of exact-value scanning. New path names are checked in sanitized form, because DDF shows sanitized paths. Task: #216.
+
+## 2026-12-22 Daemon log: no raw agent text (Issue #224)
+
+Source: planner result of #224 (https://github.com/syllik/deep-dark-factory/issues/224#issuecomment-7957876258).
+
+- 2026-12-22 AGENT-DEFAULT: Are the schema error and the adapter error redacted before logging, or left out? → Left out. Only the failure class is logged, plus the failing schema location for an invalid result. Escaping in the error and a cut stderr excerpt can hide a value from the Redactor. Adapter detail comes with the redacted run log of M3 Task 15. Task: #224.
+- 2026-12-22 AGENT-DEFAULT: What detail does an invalid result keep in the log? → Schema locations taken only from DDF's embedded schemas, sorted, at most 5, and the position of a finding with a duplicate id. Never a property name, a value or an id from the result. Task: #224.
+- 2026-12-22 AGENT-DEFAULT: Is ASK and REJECT text still logged? → Yes, cleaned with the credential values recorded for that attempt, because the log line is its only copy today. Without a recorded value, or when the text does not settle, the log says [agent text withheld]. Supersedes the #201 entry that left this text to the minors Issue. Task: #224.
+- 2026-12-22 AGENT-DEFAULT: How long may logged ASK and REJECT text be? → Up to the sanitizer's 16 KiB cap (Redactor.Clean). The 120-rune line cap would cut the owner's question. Task: #224.
+- 2026-12-22 AGENT-DEFAULT: Are reviewer finding ids cleaned or removed from reasons and errors? → Removed and replaced by the position in the result. Ids come from several runs, and the credential values of the run behind a prior finding are no longer known. The stored findings keep their ids. Task: #224.
+- 2026-12-22 AGENT-DEFAULT: Does the ASK question become a stored question in this task? → No. This task stores nothing new. A stored question and an owner signal belong to audit finding F1. Task: #224.
+- 2026-12-22 AGENT-DEFAULT: Are result decode errors part of this task? → Yes. A result with a duplicate member passes the schema, but the decoder's error quotes the first value and Tick returns it. The error becomes a fixed text; rejecting duplicate members is a follow-up. Task: #224.
 
 ## 2026-12-22 M3 plan: owner decisions (Issue #207)
 

@@ -92,7 +92,7 @@ func (s *Store) CreateReview(ctx context.Context, r model.Review, findings []mod
 			Schema: model.SchemaIDFinding, Evidence: f.Evidence, Location: f.Location, FixHint: f.FixHint,
 			WontFixReason: f.WontFixReason,
 		}); err != nil {
-			return fmt.Errorf("create review %s: finding %s: %w", r.ID, f.ID, err)
+			return fmt.Errorf("create review %s: findings[%d]: %w", r.ID, i, err)
 		}
 	}
 	err = s.inTx(ctx, func(tx *sql.Tx) error {
@@ -130,7 +130,7 @@ func (s *Store) CreateReview(ctx context.Context, r model.Review, findings []mod
 				f.ReviewID, f.ID, string(f.Key), string(f.Role), f.HeadSHA, string(f.Severity), string(f.Category),
 				nullText(f.SecurityLevel), boolInt(f.Blocking), nullText(f.PriorID), nullText(f.Routed),
 				fpayloads[i]); err != nil {
-				return fmt.Errorf("finding %s: %w", f.ID, err)
+				return fmt.Errorf("findings[%d]: %w", i, err)
 			}
 		}
 		return nil
@@ -231,21 +231,21 @@ func (s *Store) SetWontFixReasons(ctx context.Context, key model.TaskKey, review
 			var raw string
 			if err := tx.QueryRowContext(ctx, getFindingPayloadSQL, reviewID, id).Scan(&raw); err != nil {
 				if errors.Is(err, sql.ErrNoRows) {
-					return fmt.Errorf("finding %s: %w", id, ErrNotFound)
+					return fmt.Errorf("named finding: %w", ErrNotFound)
 				}
-				return fmt.Errorf("finding %s: %w", id, err)
+				return fmt.Errorf("named finding: %w", err)
 			}
 			var p findingPayload
 			if err := decodePayload(tableFindings, raw, &p, &p.Schema, model.SchemaIDFinding); err != nil {
-				return fmt.Errorf("finding %s: %w", id, err)
+				return fmt.Errorf("named finding: %w", err)
 			}
 			p.WontFixReason = reasons[id]
 			payload, err := encodePayload(tableFindings, p)
 			if err != nil {
-				return fmt.Errorf("finding %s: %w", id, err)
+				return fmt.Errorf("named finding: %w", err)
 			}
 			if _, err := tx.ExecContext(ctx, setFindingPayloadSQL, payload, reviewID, id); err != nil {
-				return fmt.Errorf("finding %s: %w", id, err)
+				return fmt.Errorf("named finding: %w", err)
 			}
 		}
 		return nil
@@ -256,7 +256,8 @@ func (s *Store) SetWontFixReasons(ctx context.Context, key model.TaskKey, review
 	return nil
 }
 
-// checkReview validates a review and its findings before a write.
+// checkReview validates a review and its findings before a write. Its errors
+// name a finding by position: the id is agent text and never goes into one.
 func checkReview(r model.Review, findings []model.Finding) error {
 	if err := r.Validate(); err != nil {
 		return err
@@ -278,21 +279,21 @@ func checkReview(r model.Review, findings []model.Finding) error {
 		return fmt.Errorf("blockingCount %d, want >= 0", r.BlockingCount)
 	}
 	blocking := 0
-	for _, f := range findings {
+	for i, f := range findings {
 		if err := f.Validate(); err != nil {
-			return fmt.Errorf("finding %s: %w", f.ID, err)
+			return fmt.Errorf("findings[%d]: %w", i, err)
 		}
 		switch {
 		case f.ID == "":
-			return errors.New("finding with an empty id")
+			return fmt.Errorf("findings[%d]: empty id", i)
 		case f.Key != r.Key:
-			return fmt.Errorf("finding %s: key differs from the review's", f.ID)
+			return fmt.Errorf("findings[%d]: key differs from the review's", i)
 		case f.ReviewID != r.ID:
-			return fmt.Errorf("finding %s: reviewId %q differs from the review's", f.ID, f.ReviewID)
+			return fmt.Errorf("findings[%d]: reviewId %q differs from the review's", i, f.ReviewID)
 		case f.Role != r.Role:
-			return fmt.Errorf("finding %s: role %q differs from the review's", f.ID, f.Role)
+			return fmt.Errorf("findings[%d]: role %q differs from the review's", i, f.Role)
 		case f.HeadSHA != r.HeadSHA:
-			return fmt.Errorf("finding %s: headSha %q differs from the review's", f.ID, f.HeadSHA)
+			return fmt.Errorf("findings[%d]: headSha %q differs from the review's", i, f.HeadSHA)
 		}
 		if f.Blocking {
 			blocking++

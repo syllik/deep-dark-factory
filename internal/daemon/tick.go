@@ -347,6 +347,21 @@ func brief(it tickTask) ([]byte, error) {
 	return b, nil
 }
 
+// agentLogText is agent text s in the only form that may reach the daemon
+// log: cleaned with the credential values loaded into the run that wrote it,
+// or publisher.Withheld when no value was recorded, the text does not settle
+// or nothing is left.
+func agentLogText(loaded []ports.Secret, s string) string {
+	if len(loaded) == 0 {
+		return publisher.Withheld
+	}
+	text := publisher.NewRedactor(loaded).Clean(s)
+	if strings.TrimSpace(text) == "" {
+		return publisher.Withheld
+	}
+	return text
+}
+
 // plan runs the Planner on a task in planning and routes its verdict; a
 // DECOMPOSE within maxAutoChildren stores the children plan and creates the
 // children. A task with a stored plan only creates its missing children.
@@ -377,12 +392,18 @@ func (e *Engine) plan(ctx context.Context, it tickTask) error {
 		return err
 	}
 	var r plannerResult
-	if err := json.Unmarshal(ar.res.Result, &r); err != nil {
-		return fmt.Errorf("decode planner result: %w", err)
+	if err := decodeResult(model.ResultKindPlanner, ar.res.Result, &r); err != nil {
+		return err
 	}
-	reason := r.Reason
-	if r.Verdict == model.PlannerVerdictAsk {
-		reason = r.Question
+	// Cleaned before routing, so a text that ends up blank still reaches the
+	// owner instead of failing the tick.
+	reason := ""
+	switch r.Verdict {
+	case model.PlannerVerdictAsk:
+		reason = agentLogText(ar.loaded, r.Question)
+	case model.PlannerVerdictReject:
+		reason = agentLogText(ar.loaded, r.Reason)
+	case model.PlannerVerdictReady, model.PlannerVerdictDecompose:
 	}
 	o, err := lifecycle.RoutePlanner(status, r.Verdict, len(r.Children), e.settings.Project.Planning.MaxAutoChildren, reason)
 	if err != nil {

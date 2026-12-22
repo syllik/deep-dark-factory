@@ -37,6 +37,15 @@
 // Correction, CI-fix and sync batches run within their bounds, and Recover
 // reconciles the pending intents on start.
 //
+// Text an agent or its adapter wrote never reaches the daemon log, or an
+// error that Tick returns, uncleaned. The text of a failed or invalid run is
+// not logged at all, not even redacted: the log gets the failure class and,
+// for an invalid result, the failing location in DDF's own schema or the
+// position of a finding. ASK and REJECT text is logged only after agentLogText
+// cleaned it with the credential values recorded for that attempt. Reviewer
+// findings are named by position, never by id; the finding ids of a wontFix
+// list are logged only cleaned with the Redactor of the run that wrote them.
+//
 // Each live tick first runs the revert scan over the DDF merge commits of
 // the last 24 h: a red commit is rerun once, a red after the rerun opens a
 // revert change, reopens the task to ready with needs-owner, and a second

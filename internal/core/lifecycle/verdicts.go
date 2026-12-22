@@ -155,7 +155,7 @@ func summarize(r ReviewResult, head string) (reviewSummary, error) {
 		if b {
 			sum.blocking++
 			if f.PriorID != "" && prior[f.PriorID] && sum.loop == "" {
-				sum.loop = fmt.Sprintf("%s finding %s continues blocking prior finding %s", r.Role, f.ID, f.PriorID)
+				sum.loop = fmt.Sprintf("%s findings[%d] continues a blocking prior finding", r.Role, i)
 			}
 		}
 		if f.Category == model.FindingCategoryHardStop {

@@ -48,7 +48,7 @@ A result that carries different data per variant is a sealed interface: an inter
 - **Fail closed.** On a gate, policy, publish or recovery path an error is never turned into a default value or a permissive outcome: a read error refuses the merge, an unknown value refuses the input, a failed check counts as failed ([spec §6.6](../specs/2026-11-03-ddf-v1-design.md#66-merge-gate)).
 - Expected outcomes are values, not errors: a merge refusal is a `Refusal` value returned with a nil error; an error means the decision could not be made.
 - No `panic` in `internal/core`, except for a broken invariant that a test proves unreachable. Adapters and the daemon recover nothing silently; a panic in a run handler is logged and the run is failed.
-- Error text and log lines never contain secret values, tokens or the review-signing key; redaction ([spec §8.4](../specs/2026-11-03-ddf-v1-design.md#84-containers)) applies before anything leaves the daemon.
+- Error text and log lines never contain secret values, tokens or the review-signing key; redaction ([spec §8.4](../specs/2026-11-03-ddf-v1-design.md#84-containers)) applies before anything leaves the daemon. Text an agent or its CLI wrote is not put into an error or a log line either: log a class or a position instead. The one exception is text cleaned by the Redactor of the run that wrote it.
 
 ## Purity, time and I/O
 

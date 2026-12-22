@@ -3,6 +3,7 @@ package lifecycle_test
 import (
 	"errors"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/syllik/deep-dark-factory/internal/core/lifecycle"
@@ -62,7 +63,7 @@ func TestRouteReviewFindingIdentity(t *testing.T) {
 	t.Run("loop guard: blocking continues blocking prior", func(t *testing.T) {
 		got, err := route(withPrior(requestChanges(model.RoleR1, "h2", p1("a", "x")), p1("x", "")))
 		check(t, got, err, lifecycle.Outcome{State: model.TaskStateReview, Flag: model.TaskFlagNeedsOwner,
-			Reason: "fix loop: r1 finding a continues blocking prior finding x"})
+			Reason: "fix loop: r1 findings[0] continues a blocking prior finding"})
 	})
 	t.Run("blocking continues non-blocking prior goes to fixing", func(t *testing.T) {
 		got, err := route(withPrior(requestChanges(model.RoleR1, "h2", p1("a", "x")), p3("x", "")))
@@ -92,6 +93,45 @@ func TestRouteReviewFindingIdentity(t *testing.T) {
 			t.Fatal("input mutated")
 		}
 	})
+}
+
+// The identity errors reach the daemon log, so they name positions, never an
+// id written by an agent.
+func TestRouteReviewIdentityErrorsHoldNoID(t *testing.T) {
+	const marker = "finding-id-marker"
+	p1 := func(id, prior string) model.Finding {
+		return fid(id, prior, model.SeverityP1, model.FindingCategoryCorrectness)
+	}
+	for _, c := range []struct {
+		name     string
+		findings []model.Finding
+		hasPrior bool
+		prior    []model.Finding
+		invalid  bool // the result itself is unusable
+		want     string
+	}{
+		{"duplicate id", []model.Finding{p1(marker, ""), p1(marker, "")}, false, nil, true, "findings[1]: duplicate finding id"},
+		{"duplicate priorId", []model.Finding{p1("a", marker), p1("b", marker)}, true, []model.Finding{p1(marker, "")}, true,
+			"findings[1]: duplicate priorId"},
+		{"no prior review", []model.Finding{p1("a", marker)}, false, nil, true, "findings[0]: priorId without a prior review"},
+		{"unknown priorId", []model.Finding{p1("a", ""), p1("b", marker)}, true, []model.Finding{p1("x", "")}, true,
+			"findings[1]: priorId names no finding of the prior review"},
+		{"duplicate prior finding", []model.Finding{p1("a", "")}, true, []model.Finding{p1(marker, ""), p1(marker, "")}, false,
+			"prior[1]: duplicate finding id"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := clearChecklist(requestChanges(model.RoleR1, "h2", c.findings...))
+			r.Prior, r.HasPrior = c.prior, c.hasPrior
+			_, err := lifecycle.RouteReview(st(model.TaskStateReview), "h2", reviewers(t, model.RiskClassLow), []lifecycle.ReviewResult{r})
+			checkErr(t, err, lifecycle.ErrInvalidInput)
+			if errors.Is(err, model.ErrInvalidResult) != c.invalid {
+				t.Errorf("error = %v, wraps model.ErrInvalidResult = %v, want %v", err, !c.invalid, c.invalid)
+			}
+			if strings.Contains(err.Error(), marker) || !strings.HasSuffix(err.Error(), c.want) {
+				t.Errorf("error = %q, want no id and the end %q", err, c.want)
+			}
+		})
+	}
 }
 
 func TestRouteFindings(t *testing.T) {
