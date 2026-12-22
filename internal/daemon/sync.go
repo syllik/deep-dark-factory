@@ -337,7 +337,7 @@ func (e *Engine) syncBatch(ctx context.Context, it tickTask, t model.Task, store
 	if err := finish(model.RunStatusSucceeded); err != nil {
 		return true, err
 	}
-	if _, _, err := e.publish(ctx, t, revision{runID: runID, kind: model.RunPurposeSync, change: &stored, base: m,
+	if _, _, err := e.publish(ctx, t, revision{runID: runID, provider: open.Provider, kind: model.RunPurposeSync, change: &stored, base: m,
 		syncTip: tip, patch: res.Patch, summary: r.Summary, wontFix: r.WontFix}); err != nil {
 		// The patch is never stored, so a task left in publishing cannot
 		// resume (#146). The flag is written even when ctx is canceled.
