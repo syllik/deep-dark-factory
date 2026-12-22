@@ -18,8 +18,7 @@ type blobPair struct{ path, old, new string }
 // scan looks for secrets that are new in the revision (spec §8.4): in the
 // blobs of every changed path that is not deleted (for a rename the old
 // blob is the source blob) and in every changed path name against its old
-// name, both raw and sanitized: DDF shows sanitized paths, which joins a value
-// split by a zero-width character. It returns Failed when a blob is too large
+// name (nameHits). It returns Failed when a blob is too large
 // to scan, NeedsOwner on a hit and a nil Outcome when clean; every path in the
 // outcome passes redactPath.
 func (p *Publisher) scan(ctx context.Context, red Redactor, paths []policy.ChangedPath) (Outcome, error) {
@@ -35,8 +34,9 @@ func (p *Publisher) scan(ctx context.Context, red Redactor, paths []policy.Chang
 		}
 	}
 	for _, c := range paths {
-		hit(c.Path, red.NewHits(oldName(c), newName(c)))
-		hit(c.Path, red.NewHits(shownName(oldName(c)), shownName(newName(c))))
+		for _, h := range nameHits(red, c) {
+			hit(c.Path, h)
+		}
 		if c.Status == policy.ChangeStatusDeleted {
 			continue
 		}
@@ -117,13 +117,27 @@ func newName(c policy.ChangedPath) []byte {
 	return []byte(c.Path)
 }
 
-// shownName is a path name in sanitized form; a name that does not settle
-// stays raw and nil stays nil.
-func shownName(name []byte) []byte {
+// nameHits compares the new name of c with its old name: raw, with control and
+// hidden characters removed, and sanitized as DDF shows it, the last two also
+// with the same forms of the loaded values. Both names are always in the same
+// view, so a name that already held a secret gives no hit. The joined view
+// finds a value that sanitizing rewrites because of the text next to it, and a
+// new value whose sanitized form the old name already held.
+func nameHits(red Redactor, c policy.ChangedPath) []Hit {
+	hits := []Hit{red.NewHits(oldName(c), newName(c))}
+	for _, v := range []view{joinedView, textView} {
+		hits = append(hits, red.withForms(v).NewHits(viewName(v, oldName(c)), viewName(v, newName(c))))
+	}
+	return hits
+}
+
+// viewName is a path name in view v; a name that does not settle stays raw and
+// nil stays nil.
+func viewName(v view, name []byte) []byte {
 	if name == nil {
 		return nil
 	}
-	if out, ok := textView(string(name)); ok {
+	if out, ok := v(string(name)); ok {
 		return []byte(out)
 	}
 	return name

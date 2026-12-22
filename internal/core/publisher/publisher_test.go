@@ -328,6 +328,29 @@ func TestPrepare_SecretsInPathNames(t *testing.T) {
 			noSideEffects(t, e, before)
 		})
 	}
+	for _, tc := range []struct{ name, loaded, path, want string }{
+		{"split loaded value with an at sign", "Pw!" + "@Zq7xP2", "src/Pw!" + zwsp + "@Zq7xP2.txt", "src/[redacted].txt"},
+		{"split loaded value before a host", "Pw9!" + "@", "src/Pw" + zwsp + "9!" + "@host.txt", publisher.Withheld},
+	} {
+		t.Run("added file name holds a "+tc.name, func(t *testing.T) {
+			e := newPubEnv(t)
+			before := e.commits(t)
+			in := e.input(t, edit(tc.path, "harmless\n"))
+			in.Loaded = append(in.Loaded, ports.NewSecret([]byte(tc.loaded)))
+			got := asType[publisher.NeedsOwner](t, prepare(t, e, in))
+			if got.Stop != publisher.StopSecrets || !reflect.DeepEqual(got.Paths, []string{tc.want}) {
+				t.Errorf("needs owner %+v, want a secrets stop with path %q", got, tc.want)
+			}
+			for _, s := range append([]string{got.Question}, got.Paths...) {
+				for _, part := range []string{"Pw", "9!", "Zq7", "xP2"} {
+					if strings.Contains(s, part) {
+						t.Errorf("outcome text %q holds %q", s, part)
+					}
+				}
+			}
+			noSideEffects(t, e, before)
+		})
+	}
 	t.Run("modified file whose base name holds a token: not refused", func(t *testing.T) {
 		e := newPubEnv(t)
 		asType[publisher.Ready](t, prepare(t, e, e.input(t, edit(tokenName(), "changed\n"))))
@@ -410,8 +433,10 @@ func TestPrepare_HardStops(t *testing.T) {
 		noSideEffects(t, e, before)
 	})
 	t.Run("unapproved path without a secret stays byte for byte", func(t *testing.T) {
-		path := "deploy/@org/a  `b`" + zwsp + ".yaml"
-		got := asType[publisher.NeedsOwner](t, prepare(t, e, renamed(t, e, "deploy/new.yaml", path)))
+		path := "deploy/@org/a  `b`" + zwsp + "\u200e\ufe0f.yaml"
+		in := renamed(t, e, "deploy/new.yaml", path)
+		in.Loaded = append(in.Loaded, ports.NewSecret([]byte("Pw!"+"@Zq7xP2")))
+		got := asType[publisher.NeedsOwner](t, prepare(t, e, in))
 		if len(got.HardStops) != 1 || got.HardStops[0].Path != path || !reflect.DeepEqual(got.Paths, []string{path}) {
 			t.Errorf("hard stops %+v paths %+q, want exactly %+q", got.HardStops, got.Paths, path)
 		}
@@ -422,6 +447,20 @@ func TestPrepare_HardStops(t *testing.T) {
 		got := asType[publisher.NeedsOwner](t, prepare(t, e, spaced))
 		if want := []string{"deploy/[redacted].yaml"}; !reflect.DeepEqual(got.Paths, want) || got.HardStops[0].Path != want[0] {
 			t.Errorf("hard stops %+v paths %+q, want %q", got.HardStops, got.Paths, want)
+		}
+	})
+	t.Run("path that shows the sanitized form of a loaded value: redacted", func(t *testing.T) {
+		in := renamed(t, e, "deploy/new.yaml", "deploy/Pw!"+"@Zq7  xP2.yaml")
+		in.Loaded = append(in.Loaded, ports.NewSecret([]byte("Pw!"+"@Zq7 xP2")))
+		got := asType[publisher.NeedsOwner](t, prepare(t, e, in))
+		if got.Stop != publisher.StopHardStop {
+			t.Errorf("stop %s, want %s", got.Stop, publisher.StopHardStop)
+		}
+		if want := []string{"deploy/[redacted].yaml"}; !reflect.DeepEqual(got.Paths, want) || len(got.HardStops) != 1 || got.HardStops[0].Path != want[0] {
+			t.Errorf("hard stops %+v paths %+q, want %q", got.HardStops, got.Paths, want)
+		}
+		if strings.Contains(got.Question, "Zq7") {
+			t.Errorf("question %q holds a part of the value", got.Question)
 		}
 	})
 	t.Run("approved exactly: Ready, sensitive, hard stops set", func(t *testing.T) {
