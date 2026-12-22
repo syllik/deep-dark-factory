@@ -1,6 +1,7 @@
 package publisher_test
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"reflect"
@@ -306,6 +307,27 @@ func TestPrepare_SecretsInPathNames(t *testing.T) {
 			noSideEffects(t, e, before)
 		})
 	}
+	for name, split := range map[string]string{
+		"loaded value": splitAt(loadedValue, 8, zwsp),
+		"token":        splitAt(tok, 10, zwsp),
+	} {
+		t.Run("added file name holds a split "+name, func(t *testing.T) {
+			e := newPubEnv(t)
+			before := e.commits(t)
+			got := asType[publisher.NeedsOwner](t, prepare(t, e, e.input(t, edit("src/"+split+".txt", "harmless\n"))))
+			if got.Stop != publisher.StopSecrets || !reflect.DeepEqual(got.Paths, []string{"src/[redacted].txt"}) {
+				t.Errorf("needs owner %+v, want a secrets stop with a redacted path", got)
+			}
+			for _, s := range append([]string{got.Question}, got.Paths...) {
+				for _, part := range []string{split, loadedValue, "test-", "7f3a", tok, "X7X7"} {
+					if strings.Contains(s, part) {
+						t.Errorf("outcome text %q holds %q", s, part)
+					}
+				}
+			}
+			noSideEffects(t, e, before)
+		})
+	}
 	t.Run("modified file whose base name holds a token: not refused", func(t *testing.T) {
 		e := newPubEnv(t)
 		asType[publisher.Ready](t, prepare(t, e, e.input(t, edit(tokenName(), "changed\n"))))
@@ -354,6 +376,15 @@ func TestPrepare_PathPolicy(t *testing.T) {
 	})
 }
 
+// renamed returns an input that adds a file named path, which may hold spaces:
+// BuildPatch refuses those, so the patch is built for plain and renamed.
+func renamed(t *testing.T, e *pubEnv, plain, path string) publisher.Input {
+	t.Helper()
+	in := e.input(t, edit(plain, "replicas: 2\n"))
+	in.Patch = bytes.ReplaceAll(in.Patch, []byte(plain), []byte(path))
+	return in
+}
+
 func TestPrepare_HardStops(t *testing.T) {
 	e := newPubEnv(t)
 	prod := "replicas: 2\n"
@@ -377,6 +408,21 @@ func TestPrepare_HardStops(t *testing.T) {
 			}
 		}
 		noSideEffects(t, e, before)
+	})
+	t.Run("unapproved path without a secret stays byte for byte", func(t *testing.T) {
+		path := "deploy/@org/a  `b`" + zwsp + ".yaml"
+		got := asType[publisher.NeedsOwner](t, prepare(t, e, renamed(t, e, "deploy/new.yaml", path)))
+		if len(got.HardStops) != 1 || got.HardStops[0].Path != path || !reflect.DeepEqual(got.Paths, []string{path}) {
+			t.Errorf("hard stops %+v paths %+q, want exactly %+q", got.HardStops, got.Paths, path)
+		}
+	})
+	t.Run("path that whitespace collapsing turns into a loaded value: redacted", func(t *testing.T) {
+		spaced := renamed(t, e, "deploy/new.yaml", "deploy/test-secret  spaced.yaml")
+		spaced.Loaded = []ports.Secret{ports.NewSecret([]byte("test-secret spaced"))}
+		got := asType[publisher.NeedsOwner](t, prepare(t, e, spaced))
+		if want := []string{"deploy/[redacted].yaml"}; !reflect.DeepEqual(got.Paths, want) || got.HardStops[0].Path != want[0] {
+			t.Errorf("hard stops %+v paths %+q, want %q", got.HardStops, got.Paths, want)
+		}
 	})
 	t.Run("approved exactly: Ready, sensitive, hard stops set", func(t *testing.T) {
 		ok := in
@@ -491,6 +537,26 @@ func TestPrepare_Redaction(t *testing.T) {
 			t.Errorf("%d closing keywords in body, want 1:\n%s", n, ready.Change.Body)
 		}
 	})
+}
+
+// TestPrepare_CapCutsNoSecret puts the loaded value across the line cap of
+// the title and of a failed verify command.
+func TestPrepare_CapCutsNoSecret(t *testing.T) {
+	long := strings.Repeat("T", publisher.MaxLineRunes-10) + loadedValue
+	e := newPubEnv(t)
+	in := e.input(t, edit("src/a.go", "package a\n\nvar H = 8\n"))
+	in.Title, in.Verify = long, []string{long}
+	ready := asType[publisher.Ready](t, prepare(t, e, in))
+	for name, s := range map[string]string{"title": ready.Change.Title, "body": ready.Change.Body, "squash message": ready.SquashMessage} {
+		if f := leaks(s, []string{loadedValue}); f != "" {
+			t.Errorf("%s %q leaks %q", name, s, f)
+		}
+	}
+	e.host.ScriptRun(pubKey, fake.RunStep{Outcome: ports.CellRunOutcome{ExitCode: 1}})
+	failed := asType[publisher.GateFailed](t, prepare(t, e, in))
+	if f := leaks(failed.Command, []string{loadedValue}); f != "" {
+		t.Errorf("gate command %q leaks %q", failed.Command, f)
+	}
 }
 
 func TestPrepare_InvalidInput(t *testing.T) {

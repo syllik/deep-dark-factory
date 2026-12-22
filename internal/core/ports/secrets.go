@@ -54,5 +54,7 @@ func (s Secret) MarshalText() ([]byte, error) {
 
 // Secrets reads named secrets.
 type Secrets interface {
+	// Read returns the value of the secret name without one trailing line
+	// ending (LF or CRLF); a file-backed reader strips it.
 	Read(ctx context.Context, name string) (Secret, error)
 }

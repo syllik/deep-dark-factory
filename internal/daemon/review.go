@@ -226,14 +226,14 @@ func (e *Engine) runReviewer(ctx context.Context, t model.Task, status lifecycle
 		}
 	}()
 	rev := change.Revision
-	res, run, owner, err := e.runAgent(ctx, t, status, runSpec{
+	ar, owner, err := e.runAgent(ctx, t, status, runSpec{
 		Role: rv.Role, Purpose: model.RunPurposeReview, Brief: br, Workspace: os.DirFS(dir),
 		Revision: &rev, HeadSHA: head, Deep: rv.Deep,
 	})
 	if err != nil {
 		return reviewed{}, false, err
 	}
-	ri := &runInfo{role: rv.Role, usage: res.Usage}
+	ri := &runInfo{role: rv.Role, usage: ar.res.Usage}
 	stop := func(o lifecycle.Outcome) (reviewed, bool, error) {
 		_, err := e.apply(ctx, t, o, ri)
 		return reviewed{}, true, err
@@ -242,7 +242,7 @@ func (e *Engine) runReviewer(ctx context.Context, t model.Task, status lifecycle
 		return stop(*owner)
 	}
 	var r reviewerResult
-	if err := json.Unmarshal(res.Result, &r); err != nil {
+	if err := json.Unmarshal(ar.res.Result, &r); err != nil {
 		return reviewed{}, false, fmt.Errorf("decode reviewer result: %w", err)
 	}
 	if r.Role != rv.Role {
@@ -291,7 +291,7 @@ func (e *Engine) runReviewer(ctx context.Context, t model.Task, status lifecycle
 	if err := e.deps.Store.CreateReview(ctx, model.Review{
 		Key: t.Key, ID: reviewID, ChangeID: change.ID, Role: rv.Role, HeadSHA: head, Round: round,
 		Verdict: r.Verdict, BlockingCount: blocking, FindingsDigest: digest, RaiseRisk: r.RaiseRisk,
-		SigVersion: 1, KeyID: keyID, Signature: sig, RunID: run.ID, HardStopChecklist: r.HardStopChecklist,
+		SigVersion: 1, KeyID: keyID, Signature: sig, RunID: ar.run.ID, HardStopChecklist: r.HardStopChecklist,
 		CreatedAt: e.deps.Clock.Now(),
 	}, findings); err != nil {
 		return reviewed{}, false, err

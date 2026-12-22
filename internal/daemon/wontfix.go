@@ -10,12 +10,12 @@ import (
 	"github.com/syllik/deep-dark-factory/internal/core/publisher"
 )
 
-// wontFixReason is the stored form of an Executor's wontFix reason: redacted
-// with red (the Publisher's secret pattern table and the values loaded into
-// the run, #200) and sanitized to one line, as the change body's Won't fix
-// lines are.
+// wontFixReason is the stored form of an Executor's wontFix reason: one line
+// cleaned with red (the Publisher's secret pattern table and the values
+// loaded into the run, #200), or publisher.Withheld when it may hold a part
+// of a secret.
 func wontFixReason(reason string, red publisher.Redactor) string {
-	return publisher.SanitizeLine(red.Redact(reason))
+	return red.CleanLine(reason)
 }
 
 // storeWontFix stores the wontFix list of a correction revision of change c
@@ -26,7 +26,7 @@ func wontFixReason(reason string, red publisher.Redactor) string {
 // first such entry), or an empty reason when none names it; non-blocking
 // findings are untouched. Ids that name no such finding are logged and not
 // stored. red is the Redactor of the run's loaded values: reasons and
-// logged ids are redacted with it.
+// logged ids are cleaned with it.
 func (e *Engine) storeWontFix(ctx context.Context, t model.Task, c model.Change, list []wontFix, red publisher.Redactor) error {
 	required, err := policy.Reviewers(t.Risk)
 	if err != nil {
@@ -73,7 +73,7 @@ func (e *Engine) storeWontFix(ctx context.Context, t model.Task, c model.Change,
 	var unmatched []string
 	for id := range reasons {
 		if !matched[id] {
-			unmatched = append(unmatched, publisher.SanitizeLine(red.Redact(id)))
+			unmatched = append(unmatched, red.CleanLine(id))
 		}
 	}
 	if len(unmatched) > 0 {

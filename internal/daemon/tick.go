@@ -353,9 +353,9 @@ func brief(it tickTask) ([]byte, error) {
 //
 // The children plan holds only redacted, sanitized text (spec §8.4), and the
 // parent stores nothing else of such a result. A child text that is unusable
-// after cleaning, or a credential of the Planner run that cannot be read
-// again, sets needs-owner with nothing of the result stored or written to
-// the forge; an error instead would run the Planner again on every tick.
+// after cleaning, or a Planner run that recorded no credential value, sets
+// needs-owner with nothing of the result stored or written to the forge; an
+// error instead would run the Planner again on every tick.
 func (e *Engine) plan(ctx context.Context, it tickTask) error {
 	t := it.task
 	if len(t.Children) > 0 {
@@ -367,17 +367,17 @@ func (e *Engine) plan(ctx context.Context, it tickTask) error {
 	if err != nil {
 		return err
 	}
-	res, planned, owner, err := e.runAgent(ctx, t, status, runSpec{Role: model.RolePlanner, Purpose: model.RunPurposePlanning, Brief: br})
+	ar, owner, err := e.runAgent(ctx, t, status, runSpec{Role: model.RolePlanner, Purpose: model.RunPurposePlanning, Brief: br})
 	if err != nil {
 		return err
 	}
-	run := &runInfo{role: model.RolePlanner, usage: res.Usage}
+	run := &runInfo{role: model.RolePlanner, usage: ar.res.Usage}
 	if owner != nil {
 		_, err := e.apply(ctx, t, *owner, run)
 		return err
 	}
 	var r plannerResult
-	if err := json.Unmarshal(res.Result, &r); err != nil {
+	if err := json.Unmarshal(ar.res.Result, &r); err != nil {
 		return fmt.Errorf("decode planner result: %w", err)
 	}
 	reason := r.Reason
@@ -403,17 +403,15 @@ func (e *Engine) plan(ctx context.Context, it tickTask) error {
 	}
 	if o.Action == lifecycle.ActionCreateChildren {
 		// Only it.task is written here: t carries raw fields of the result.
-		loaded, err := e.loadedSecrets(ctx, planned.Provider)
-		if err != nil {
-			e.deps.Logger.Warn("children not planned: loaded secrets unreadable", "key", string(it.task.Key), "err", err)
-			_, err := e.apply(ctx, it.task, *ownerOutcome(status, "decompose: loaded secrets unreadable"), run)
+		if len(ar.loaded) == 0 {
+			_, err := e.apply(ctx, it.task, *ownerOutcome(status, "decompose: no credential recorded for the run"), run)
 			return err
 		}
 		raw := make([]model.ChildPlan, len(r.Children))
 		for i, c := range r.Children {
 			raw[i].Title, raw[i].Spec = c.Title, c.Spec
 		}
-		plans, refused := childPlans(publisher.NewRedactor(loaded), raw)
+		plans, refused := childPlans(publisher.NewRedactor(ar.loaded), raw)
 		if refused != "" {
 			_, err := e.apply(ctx, it.task, *ownerOutcome(status, refused), run)
 			return err
@@ -497,26 +495,40 @@ func (e *Engine) execute(ctx context.Context, it tickTask) error {
 // integration tip syncTip into the change head.
 type revision struct {
 	runID string
-	// provider is the Provider of the stored Executor run that produced
-	// patch: its credential is the loaded value the publish redacts (#200).
-	provider string
-	kind     model.RunPurpose
-	change   *model.Change
-	base     string
-	syncTip  string
-	patch    []byte
-	summary  string
-	wontFix  []wontFix
+	// loaded are the credential values the Executor run that produced patch
+	// received: the publish redacts and refuses them (#200, #211). They live
+	// in memory only; never pass a revision to a log or fmt call.
+	loaded  []ports.Secret
+	kind    model.RunPurpose
+	change  *model.Change
+	base    string
+	syncTip string
+	patch   []byte
+	summary string
+	wontFix []wontFix
 }
 
+// errNoLoaded means that the run of a revision recorded no credential value,
+// so its text and patch cannot be checked for it.
+var errNoLoaded = errors.New("no credential value was recorded for the run")
+
 // agentNotes is the summary plus, when wontFix is non-empty, a daemon-written
-// 'Won't fix:' list with one line per entry. The Publisher sanitizes and
-// redacts it with the rest of the change body.
-func agentNotes(summary string, wontFix []wontFix) string {
+// 'Won't fix:' list with one line per entry. Each id and reason is cleaned
+// with red before it is joined to one line, because joining changes a loaded
+// value that holds whitespace; one that may hold a part of a secret becomes
+// publisher.Withheld. The summary stays raw: the Publisher cleans the whole
+// notes, so it still sees a private key that spans lines.
+func agentNotes(red publisher.Redactor, summary string, wontFix []wontFix) string {
 	if len(wontFix) == 0 {
 		return summary
 	}
-	line := func(s string) string { return strings.Join(strings.Fields(s), " ") }
+	line := func(s string) string {
+		out, ok := red.SettleLine(s)
+		if !ok {
+			return publisher.Withheld
+		}
+		return out
+	}
 	var b strings.Builder
 	b.WriteString(summary)
 	b.WriteString("\n\nWon't fix:\n")
@@ -534,6 +546,11 @@ func agentNotes(summary string, wontFix []wontFix) string {
 // answered question are passed as approved hard-stop entries; a path-policy
 // or hard-stop refusal records one publish-time question (askPublishStop).
 func (e *Engine) publish(ctx context.Context, t model.Task, rv revision) (model.Task, *publisher.GateFailed, error) {
+	// Checked before any store, intent or forge write (fail closed).
+	if len(rv.loaded) == 0 {
+		return t, nil, fmt.Errorf("publish: %w", errNoLoaded)
+	}
+	red := publisher.NewRedactor(rv.loaded)
 	forge := e.deps.Forge
 	s := e.settings
 	key := string(t.Key)
@@ -544,13 +561,7 @@ func (e *Engine) publish(ctx context.Context, t model.Task, rv revision) (model.
 	branchHead, changedFrom, tip := "", rv.base, rv.base
 	sync := rv.kind == model.RunPurposeSync
 	pusher := e.intents.Pusher(t.Key, e.deps.Pusher)
-	// The values loaded into the run, read before any store, intent or
-	// forge write: an unreadable value fails closed (#200).
-	loaded, err := e.loadedSecrets(ctx, rv.provider)
-	if err != nil {
-		return t, nil, fmt.Errorf("publish: read loaded secrets: %w", err)
-	}
-	red := publisher.NewRedactor(loaded)
+	var err error
 	if c := rv.change; c != nil {
 		if tip, err = e.integrationTip(ctx); err != nil {
 			return t, nil, err
@@ -594,8 +605,8 @@ func (e *Engine) publish(ctx context.Context, t model.Task, rv revision) (model.
 		Branch: branch, BaseBranch: s.Project.IntegrationBranch, BranchHead: branchHead,
 		Base: rv.base, ChangedFrom: changedFrom, Patch: rv.patch, Profile: s.Profile, PlannerRisk: t.PlannerRisk,
 		Template: s.ChangeTemplate, Verify: s.Project.Verify, Registries: s.Project.Registries,
-		AgentNotes: agentNotes(rv.summary, rv.wontFix), Identity: s.Identity, Approved: approvedEntries(questions),
-		Loaded: loaded,
+		AgentNotes: agentNotes(red, rv.summary, rv.wontFix), Identity: s.Identity, Approved: approvedEntries(questions),
+		Loaded: rv.loaded,
 	})
 	if err != nil {
 		return t, nil, err

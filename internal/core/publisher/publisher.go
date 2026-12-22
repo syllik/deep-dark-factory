@@ -122,7 +122,8 @@ func (in Input) validate() error {
 // refusal (Failed) > secrets > path policy > unapproved hard stop
 // (NeedsOwner) > gate (GateFailed); no cell is created and no commit is
 // written for Failed or NeedsOwner. Every agent-controlled path in a
-// Failed or NeedsOwner is redacted; Ready.ChangedPaths stay raw because a
+// Failed or NeedsOwner passes redactPath, so only a path without a secret
+// stays exact; Ready.ChangedPaths stay raw because a
 // Ready exists only after the path-name secret scan passed. Every error
 // returns a nil Outcome.
 func (p *Publisher) Prepare(ctx context.Context, in Input) (Outcome, error) {
@@ -175,7 +176,7 @@ func (p *Publisher) Prepare(ctx context.Context, in Input) (Outcome, error) {
 		paths := make([]string, 0, len(pr.Unapproved))
 		stops := make([]policy.HardStopEntry, 0, len(pr.Unapproved))
 		for _, e := range pr.Unapproved {
-			e.Path = red.Redact(e.Path)
+			e.Path = redactPath(red, e.Path)
 			stops = append(stops, e)
 			paths = append(paths, e.Path)
 			if e.Deleted {
@@ -224,7 +225,7 @@ func (p *Publisher) Prepare(ctx context.Context, in Input) (Outcome, error) {
 		return nil, fmt.Errorf("prepare: %w", err)
 	}
 	if !gate.Passed {
-		return GateFailed{Command: red.Redact(SanitizeLine(in.Verify[gate.Failed])), Index: gate.Failed, Outcome: gate.Outcome}, nil
+		return GateFailed{Command: red.CleanLine(in.Verify[gate.Failed]), Index: gate.Failed, Outcome: gate.Outcome}, nil
 	}
 	for _, v := range in.Verify {
 		text.Verify = append(text.Verify, VerifyLine{Command: v, Passed: true})
@@ -236,6 +237,6 @@ func (p *Publisher) Prepare(ctx context.Context, in Input) (Outcome, error) {
 	return Ready{Commit: commit, Tree: applied.Tree, Class: class, ChangedPaths: applied.ChangedPaths, HardStops: pr.HardStops,
 		Push: PushRequest{Clone: p.Clone, Branch: in.Branch, OldSHA: in.BranchHead, NewSHA: commit},
 		Change: ports.PublishRequest{Key: in.Key, Branch: in.Branch, BaseBranch: in.BaseBranch, HeadSHA: commit,
-			Title: red.Redact(SanitizeLine(in.Title)), Body: body},
+			Title: red.CleanLine(in.Title), Body: body},
 		SquashMessage: msg}, nil
 }

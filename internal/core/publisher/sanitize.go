@@ -48,15 +48,25 @@ func Sanitize(s string) string {
 }
 
 func sanitize(s string, rounds int) string {
+	out, ok := sanitizeText(s, rounds)
+	if !ok {
+		return Withheld
+	}
+	return capBytes(out)
+}
+
+// sanitizeText returns the uncapped fixed point of the rules on s, or false
+// when s does not settle within rounds.
+func sanitizeText(s string, rounds int) (string, bool) {
 	rules := newSanitizeRules()
 	for range rounds {
 		next := rules.once(s)
 		if next == s {
-			return capBytes(s)
+			return s, true
 		}
 		s = next
 	}
-	return Withheld
+	return "", false
 }
 
 func (r sanitizeRules) once(s string) string {
@@ -131,9 +141,5 @@ func capBytes(s string) string {
 // then every whitespace run becomes one space, trimmed, capped at
 // MaxLineRunes.
 func SanitizeLine(s string) string {
-	line := strings.Join(strings.Fields(Sanitize(s)), " ")
-	if utf8.RuneCountInString(line) <= MaxLineRunes {
-		return line
-	}
-	return strings.TrimSpace(string([]rune(line)[:MaxLineRunes]))
+	return capLine(strings.Join(strings.Fields(Sanitize(s)), " "))
 }

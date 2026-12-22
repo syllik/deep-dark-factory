@@ -2,6 +2,7 @@ package daemon_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -89,8 +90,8 @@ func TestTick_LoadedValueInSummaryRedacted(t *testing.T) {
 }
 
 func TestTick_LoadedValueInSyncSummaryRedacted(t *testing.T) {
-	// A sync batch publishes with the provider of its open run (sync.go): an
-	// empty provider would fail the publish, a missing Loaded would leak.
+	// A sync batch publishes with the values recorded in its open run
+	// (sync.go): none would fail the publish, a missing Loaded would leak.
 	e, _, logs := syncEnv(t)
 	e.addInbox(t)
 	e.scriptToMerge()
@@ -188,13 +189,6 @@ func (s *publishSecrets) Read(ctx context.Context, name string) (ports.Secret, e
 	return s.inner.Read(ctx, name)
 }
 
-// allowMore answers n more reads from now on.
-func (s *publishSecrets) allowMore(n int) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.allow = s.reads + n
-}
-
 // withPublishSecrets wraps the deps' Secrets in ps.
 func withPublishSecrets(ps *publishSecrets, logs *syncBuffer) func(*daemon.Settings, *daemon.Deps) {
 	return func(st *daemon.Settings, d *daemon.Deps) {
@@ -217,26 +211,212 @@ func tickUntilErr(t *testing.T, e *engEnv, n int) error {
 	return nil
 }
 
-func TestTick_LoadedSecretsUnreadableAtPublish(t *testing.T) {
+// agentRun is a run of the wrapped agent inner for the request r.
+type agentRun func(ctx context.Context, inner ports.Agent, r ports.AgentRunRequest) (ports.AgentRunResult, error)
+
+// roleAgent sends every run of role through run and all other runs straight
+// to the wrapped agent.
+type roleAgent struct {
+	ports.Agent
+	role model.Role
+	run  agentRun
+}
+
+func (a roleAgent) Run(ctx context.Context, r ports.AgentRunRequest) (ports.AgentRunResult, error) {
+	if r.Role != a.role {
+		return a.Agent.Run(ctx, r)
+	}
+	return a.run(ctx, a.Agent, r)
+}
+
+// withAgentRun sends the runs of role through run and, when secrets is not
+// nil, makes it the deps' Secrets.
+func withAgentRun(logs *syncBuffer, secrets *fakes.Secrets, role model.Role, run agentRun) func(*daemon.Settings, *daemon.Deps) {
+	return func(st *daemon.Settings, d *daemon.Deps) {
+		d.Agent = roleAgent{Agent: d.Agent, role: role, run: run}
+		if secrets != nil {
+			d.Secrets = secrets
+		}
+		withLogs(logs)(st, d)
+	}
+}
+
+// credentialName is the Secrets port name of the engEnv agent credential.
+const credentialName = "agent/" + engProvider
+
+// rotatedValue replaces loadedValue in the rotation tests.
+const rotatedValue = "other-rotated-value"
+
+// rotating is a run that receives loadedValue; the secret is rotated to
+// rotatedValue before the run returns.
+func rotating(secrets *fakes.Secrets) agentRun {
+	return func(ctx context.Context, inner ports.Agent, r ports.AgentRunRequest) (ports.AgentRunResult, error) {
+		secrets.Set(credentialName, loadedValue)
+		defer secrets.Set(credentialName, rotatedValue)
+		return inner.Run(ctx, r)
+	}
+}
+
+// neverAsks is a run that never asks the engine's credential source.
+func neverAsks(ctx context.Context, inner ports.Agent, r ports.AgentRunRequest) (ports.AgentRunResult, error) {
+	r.Credentials = fakes.NewCredential(loadedValue)
+	return inner.Run(ctx, r)
+}
+
+// executorSummary is a COMPLETE Executor step that adds hello.txt and
+// reports summary.
+func executorSummary(t *testing.T, summary string) fakes.AgentStep {
+	t.Helper()
+	b, err := json.Marshal(map[string]any{
+		"schema": "ddf.executor.result/v1", "verdict": "COMPLETE", "summary": summary,
+		"verify": map[string]any{"commands": []string{"make verify"}, "passed": true},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return fakes.AgentStep{Result: b, Edits: []fakes.FileEdit{{Path: "hello.txt", Content: []byte("hello\n")}}}
+}
+
+// changeBody returns the body of the forge change of task.
+func changeBody(t *testing.T, e *engEnv, task model.Task) string {
+	t.Helper()
+	info, found, err := e.forge.FindChangeByTaskKey(t.Context(), task.Key)
+	if err != nil || !found {
+		t.Fatalf("forge change found=%v err=%v, want one", found, err)
+	}
+	return info.Body
+}
+
+func TestTick_RotatedDuringRunRedacted(t *testing.T) {
+	logs := &syncBuffer{}
+	secrets := fakes.NewSecrets(nil)
+	secrets.Set(credentialName, loadedValue)
+	e := newEngEnv(t, ports.WriteModeLive, withAgentRun(logs, secrets, model.RoleExecutor, rotating(secrets)))
+	e.addInbox(t)
+	e.agent.Script(model.RolePlanner, fakes.AgentStep{Result: []byte(plannerReady)})
+	e.agent.Script(model.RoleExecutor, executorSummary(t, "Added hello.txt with "+loadedValue+"."),
+		executorFix("hello world\n", "f1", "the key "+loadedValue+" is a fixture"))
+	e.agent.Script(model.RoleR1, fakes.AgentStep{Result: []byte(reviewerFinding("f1", ""))})
+	task := e.tickUntil(t, 8, model.TaskStateCI)
+	body := changeBody(t, e, task)
+	if !strings.Contains(body, "Added hello.txt with [redacted].") {
+		t.Errorf("change body = %q, want the summary with [redacted]", body)
+	}
+	wantNoLoaded(t, "change body", body)
+
+	e.tickUntil(t, 6, model.TaskStateFixing)
+	rev1 := storedChange(t, e, task.Key)
+	task = e.tickUntil(t, 1, model.TaskStateCI)
+	if f := storedFinding(t, e, task, rev1, "f1"); f.WontFixReason != "the key [redacted] is a fixture" {
+		t.Errorf("stored f1 wontFixReason = %q, want the value [redacted]", f.WontFixReason)
+	}
+	body = changeBody(t, e, task)
+	if !strings.Contains(body, "the key [redacted] is a fixture") {
+		t.Errorf("change body = %q, want the wontFix reason with [redacted]", body)
+	}
+	wantNoLoaded(t, "change body", body)
+	wantNoLoaded(t, "logs", logs.String())
+}
+
+func TestTick_RotatedDuringRunPatchStops(t *testing.T) {
+	secrets := fakes.NewSecrets(nil)
+	secrets.Set(credentialName, loadedValue)
+	s := newStopEnv(t, withAgentRun(&syncBuffer{}, secrets, model.RoleExecutor, rotating(secrets)))
+	s.agent.Script(model.RolePlanner, fakes.AgentStep{Result: []byte(plannerReady)})
+	s.agent.Script(model.RoleExecutor, executorWrites(stopEdit{"hello.txt", "key = " + loadedValue + "\n"}))
+	loadedStop(t, s, s.tickUntilFlagged(t, 8))
+}
+
+func TestTick_TwoCredentialsInOneRunRedacted(t *testing.T) {
+	logs := &syncBuffer{}
+	secrets := fakes.NewSecrets(nil)
+	secrets.Set(credentialName, loadedValue)
+	// The agent asks once here and, after a rotation, once in the fake.
+	run := func(ctx context.Context, inner ports.Agent, r ports.AgentRunRequest) (ports.AgentRunResult, error) {
+		if _, err := r.Credentials.Credential(ctx); err != nil {
+			return ports.AgentRunResult{}, err
+		}
+		secrets.Set(credentialName, rotatedValue)
+		return inner.Run(ctx, r)
+	}
+	e := newEngEnv(t, ports.WriteModeLive, withAgentRun(logs, secrets, model.RoleExecutor, run))
+	e.addInbox(t)
+	e.agent.Script(model.RolePlanner, fakes.AgentStep{Result: []byte(plannerReady)})
+	e.agent.Script(model.RoleExecutor, executorSummary(t, "First "+loadedValue+", then "+rotatedValue+"."))
+	body := changeBody(t, e, e.tickUntil(t, 8, model.TaskStateCI))
+	if !strings.Contains(body, "First [redacted], then [redacted].") {
+		t.Errorf("change body = %q, want both values [redacted]", body)
+	}
+	for _, v := range []string{loadedValue, rotatedValue} {
+		if strings.Contains(body, v) || strings.Contains(logs.String(), v) {
+			t.Errorf("change body or logs contain %q", v)
+		}
+	}
+}
+
+func TestTick_SecretsGoneAfterRunPublishes(t *testing.T) {
 	for _, empty := range []bool{false, true} {
 		t.Run(fmt.Sprintf("empty=%v", empty), func(t *testing.T) {
 			logs := &syncBuffer{}
-			// allow is the number of credential reads before publish: one
-			// by the Planner run and one by the Executor run (the fake agent
-			// reads once per run). The publish-time read is the third. Change
-			// it if the number of runs or reads per run changes.
+			// The fake agent reads the credential once per run: the Planner
+			// and the Executor run use up allow, every later read fails.
 			ps := &publishSecrets{allow: 2, empty: empty}
 			e := newEngEnv(t, ports.WriteModeLive, withPublishSecrets(ps, logs))
 			e.addInbox(t)
+			e.agent.Script(model.RolePlanner, fakes.AgentStep{Result: []byte(plannerReady)})
+			e.agent.Script(model.RoleExecutor, executorSummary(t, "Added hello.txt with "+loadedValue+"."))
+			body := changeBody(t, e, e.tickUntil(t, 8, model.TaskStateCI))
+			if !strings.Contains(body, "Added hello.txt with [redacted].") {
+				t.Errorf("change body = %q, want the summary with [redacted]", body)
+			}
+			wantNoLoaded(t, "change body", body)
+			wantNoLoaded(t, "logs", logs.String())
+		})
+	}
+}
+
+// errNothingRecorded is the text of a publish without a recorded value.
+const errNothingRecorded = "publish: no credential value was recorded for the run"
+
+func TestTick_NoRecordedValueAtPublish(t *testing.T) {
+	// recordsThenInvalid asks for the credential and returns an invalid
+	// result with a nil error, which is retried; the retry never asks.
+	recordsThenInvalid := func() agentRun {
+		attempts := 0
+		return func(ctx context.Context, inner ports.Agent, r ports.AgentRunRequest) (ports.AgentRunResult, error) {
+			if attempts++; attempts > 1 {
+				return neverAsks(ctx, inner, r)
+			}
+			if _, err := r.Credentials.Credential(ctx); err != nil {
+				return ports.AgentRunResult{}, err
+			}
+			return ports.AgentRunResult{Result: []byte(`{}`)}, nil
+		}
+	}
+	for _, tc := range []struct {
+		name string
+		run  agentRun
+		runs int
+	}{
+		{"the Executor never asks", neverAsks, 1},
+		{"only the invalid first attempt asks", recordsThenInvalid(), 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			logs := &syncBuffer{}
+			e := newEngEnv(t, ports.WriteModeLive, withAgentRun(logs, nil, model.RoleExecutor, tc.run))
+			e.addInbox(t)
 			e.scriptHappyPath()
 			err := tickUntilErr(t, e, 8)
-			if !strings.Contains(err.Error(), "publish: read loaded secrets") {
-				t.Fatalf("tick err = %v, want the loaded secrets error", err)
+			if !strings.Contains(err.Error(), errNothingRecorded) {
+				t.Fatalf("tick err = %v, want %q", err, errNothingRecorded)
 			}
 			wantNoLoaded(t, "tick error", err.Error())
 			task := getTask(t, e, e.candidateKey(t))
 			if task.State != model.TaskStatePublishing || !slices.Equal(task.Flags, []model.TaskFlag{model.TaskFlagNeedsOwner}) {
 				t.Errorf("task = %s %v, want publishing with needs-owner", task.State, task.Flags)
+			}
+			if runs := executorRuns(t, e, task.Key, model.RunPurposeInitial); len(runs) != tc.runs {
+				t.Errorf("executor runs = %+v, want %d", runs, tc.runs)
 			}
 			if !strings.Contains(logs.String(), `reason="publish failed"`) {
 				t.Errorf("logs do not flag the task with reason \"publish failed\":\n%s", logs.String())
@@ -250,10 +430,17 @@ func TestTick_LoadedSecretsUnreadableAtPublish(t *testing.T) {
 	}
 }
 
-func TestTick_LoadedSecretsUnreadableAtCorrectionPublish(t *testing.T) {
+func TestTick_NoRecordedValueAtCorrectionPublish(t *testing.T) {
 	logs := &syncBuffer{}
-	ps := &publishSecrets{allow: -1}
-	e := newEngEnv(t, ports.WriteModeLive, withPublishSecrets(ps, logs))
+	// The first Executor run is recorded; the correction never asks.
+	runs := 0
+	run := func(ctx context.Context, inner ports.Agent, r ports.AgentRunRequest) (ports.AgentRunResult, error) {
+		if runs++; runs > 1 {
+			return neverAsks(ctx, inner, r)
+		}
+		return inner.Run(ctx, r)
+	}
+	e := newEngEnv(t, ports.WriteModeLive, withAgentRun(logs, nil, model.RoleExecutor, run))
 	e.addInbox(t)
 	e.scriptHappyPath()
 	e.agent.Script(model.RoleR1, fakes.AgentStep{Result: []byte(reviewerFinding("f1", ""))})
@@ -262,11 +449,9 @@ func TestTick_LoadedSecretsUnreadableAtCorrectionPublish(t *testing.T) {
 	rev1 := storedChange(t, e, task.Key)
 	events := len(e.rec.eventStrings())
 
-	// The correction run reads the credential; its publish-time read fails.
-	ps.allowMore(1)
 	err := e.engine.Tick(t.Context())
-	if err == nil || !strings.Contains(err.Error(), "publish: read loaded secrets") {
-		t.Fatalf("tick err = %v, want the loaded secrets error", err)
+	if err == nil || !strings.Contains(err.Error(), errNothingRecorded) {
+		t.Fatalf("tick err = %v, want %q", err, errNothingRecorded)
 	}
 	task = getTask(t, e, task.Key)
 	if task.State != model.TaskStatePublishing || !slices.Equal(task.Flags, []model.TaskFlag{model.TaskFlagNeedsOwner}) {
@@ -285,4 +470,54 @@ func TestTick_LoadedSecretsUnreadableAtCorrectionPublish(t *testing.T) {
 		t.Errorf("intent and write calls after the correction = %v, want none", got[events:])
 	}
 	wantNoLoaded(t, "logs", logs.String())
+}
+
+func TestTick_LoadedValueWithNewlineInWontFixRedacted(t *testing.T) {
+	const loaded = "Alpha9\nBeta8"
+	logs := &syncBuffer{}
+	e := newEngEnv(t, ports.WriteModeLive, func(st *daemon.Settings, d *daemon.Deps) {
+		d.Secrets = fakes.NewSecrets(map[string]string{credentialName: loaded})
+		withLogs(logs)(st, d)
+	})
+	e.addInbox(t)
+	e.scriptHappyPath()
+	e.agent.Script(model.RoleR1, fakes.AgentStep{Result: []byte(reviewerFinding("f1", ""))})
+	e.agent.Script(model.RoleExecutor, executorFix("hello world\n", "f1", "the key "+loaded+" is a fixture"))
+	task := e.tickUntil(t, 12, model.TaskStateFixing)
+	rev1 := storedChange(t, e, task.Key)
+	task = e.tickUntil(t, 1, model.TaskStateCI)
+
+	const want = "the key [redacted] is a fixture"
+	reason, body := storedFinding(t, e, task, rev1, "f1").WontFixReason, changeBody(t, e, task)
+	if reason != want {
+		t.Errorf("stored f1 wontFixReason = %q, want %q", reason, want)
+	}
+	if !strings.Contains(body, "- f1: "+want) {
+		t.Errorf("change body = %q, want the reason %q", body, want)
+	}
+	for _, part := range []string{"Alpha9", "Beta8"} {
+		if strings.Contains(reason+body+logs.String(), part) {
+			t.Errorf("reason, change body or logs contain %q", part)
+		}
+	}
+}
+
+func TestTick_SplitLoadedValueInSummaryWithheld(t *testing.T) {
+	const tail = "TailMark42"
+	loaded := "s" + "k-" + strings.Repeat("Qz7Xw9", 9) + tail
+	logs := &syncBuffer{}
+	e := newEngEnv(t, ports.WriteModeLive, func(st *daemon.Settings, d *daemon.Deps) {
+		d.Secrets = fakes.NewSecrets(map[string]string{credentialName: loaded})
+		withLogs(logs)(st, d)
+	})
+	e.addInbox(t)
+	e.agent.Script(model.RolePlanner, fakes.AgentStep{Result: []byte(plannerReady)})
+	e.agent.Script(model.RoleExecutor, executorSummary(t, "Used "+loaded[:40]+"\u200b"+loaded[40:]+" here."))
+	body := changeBody(t, e, e.tickUntil(t, 8, model.TaskStateCI))
+	if !strings.Contains(body, "[agent text withheld]") {
+		t.Errorf("change body = %q, want the summary withheld", body)
+	}
+	if strings.Contains(body, tail) || strings.Contains(logs.String(), tail) {
+		t.Errorf("change body or logs contain the tail of the loaded value:\n%s", body)
+	}
 }

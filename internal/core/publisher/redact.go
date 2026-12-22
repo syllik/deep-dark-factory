@@ -55,13 +55,14 @@ type Redactor struct {
 	values []ports.Secret
 }
 
-// NewRedactor returns a Redactor for the loaded secrets; empty secrets are
-// skipped.
+// NewRedactor returns a Redactor for the loaded secrets. Each value is held
+// without leading and trailing whitespace, so the trailing newline of a
+// credential file never hides a match; a value that is then empty is skipped.
 func NewRedactor(loaded []ports.Secret) Redactor {
 	var values []ports.Secret
 	for _, s := range loaded {
-		if !s.IsEmpty() {
-			values = append(values, s)
+		if v := bytes.TrimSpace(s.Bytes()); len(v) > 0 {
+			values = append(values, ports.NewSecret(v))
 		}
 	}
 	return Redactor{values: values}

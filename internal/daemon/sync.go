@@ -263,11 +263,12 @@ func (e *Engine) syncBatch(ctx context.Context, it tickTask, t model.Task, store
 	}
 	e.deps.Logger.Info("sync batch on a local merge commit", "key", string(t.Key), "head", head, "base", tip,
 		"merge", m, "paths", conflicts)
-	runID, res, run, open, owner, err := e.runExecutor(ctx, t, batch{purpose: model.RunPurposeSync, change: &stored,
+	runID, ar, owner, err := e.runExecutor(ctx, t, batch{purpose: model.RunPurposeSync, change: &stored,
 		base: m, brief: br, keepOpen: true})
 	if err != nil {
 		return true, err
 	}
+	run, open := &runInfo{role: model.RoleExecutor, usage: ar.res.Usage}, ar.run
 	if owner != nil {
 		_, err := e.apply(ctx, t, *owner, run)
 		return true, err
@@ -288,7 +289,7 @@ func (e *Engine) syncBatch(ctx context.Context, it tickTask, t model.Task, store
 	}()
 
 	var r executorResult
-	if err := json.Unmarshal(res.Result, &r); err != nil {
+	if err := json.Unmarshal(ar.res.Result, &r); err != nil {
 		return true, fmt.Errorf("decode executor result: %w", err)
 	}
 	o, err := lifecycle.RouteExecutor(statusOf(t), r.Verdict)
@@ -337,8 +338,8 @@ func (e *Engine) syncBatch(ctx context.Context, it tickTask, t model.Task, store
 	if err := finish(model.RunStatusSucceeded); err != nil {
 		return true, err
 	}
-	if _, _, err := e.publish(ctx, t, revision{runID: runID, provider: open.Provider, kind: model.RunPurposeSync, change: &stored, base: m,
-		syncTip: tip, patch: res.Patch, summary: r.Summary, wontFix: r.WontFix}); err != nil {
+	if _, _, err := e.publish(ctx, t, revision{runID: runID, loaded: ar.loaded, kind: model.RunPurposeSync, change: &stored, base: m,
+		syncTip: tip, patch: ar.res.Patch, summary: r.Summary, wontFix: r.WontFix}); err != nil {
 		// The patch is never stored, so a task left in publishing cannot
 		// resume (#146). The flag is written even when ctx is canceled.
 		_, applyErr := e.apply(context.WithoutCancel(ctx), t, *ownerOutcome(statusOf(t), "publish failed"), nil)

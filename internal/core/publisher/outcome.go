@@ -35,8 +35,8 @@ type Failed struct {
 	Paths  []string
 }
 
-// GateFailed is a local gate failure: verify command Index (Command, after
-// SanitizeLine) ended with Outcome. The task goes back to the Executor as a
+// GateFailed is a local gate failure: verify command Index (Command, cleaned
+// to one line with Redactor.CleanLine) ended with Outcome. The task goes back to the Executor as a
 // correction batch.
 type GateFailed struct {
 	Command string

@@ -35,7 +35,7 @@ func childMarkerKey(parent model.TaskKey, index int) model.TaskKey {
 // children in the same step. The plan holds only redacted, sanitized text:
 // plan calls decompose only after every child text is cleaned, and sets
 // needs-owner with nothing stored or written when a child is refused or the
-// credential is unreadable.
+// Planner run recorded no credential value.
 func (e *Engine) decompose(ctx context.Context, it tickTask, run *runInfo) error {
 	t := it.task
 	now := e.deps.Clock.Now()
@@ -59,8 +59,8 @@ func (e *Engine) decompose(ctx context.Context, it tickTask, run *runInfo) error
 // child's key on the parent. A plan whose children all have keys writes
 // nothing. In dry-run no forge task is created and nothing is stored.
 //
-// The stored plan holds only redacted, sanitized text (a refused child or an
-// unreadable credential set needs-owner before anything was stored), so this
+// The stored plan holds only redacted, sanitized text (a refused child or a
+// run without a recorded credential set needs-owner before anything was stored), so this
 // step, restart and repair included, uses it as it is and needs no
 // credential. Only the parent title is cleaned here (childBody).
 //

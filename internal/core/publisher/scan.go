@@ -18,8 +18,10 @@ type blobPair struct{ path, old, new string }
 // scan looks for secrets that are new in the revision (spec §8.4): in the
 // blobs of every changed path that is not deleted (for a rename the old
 // blob is the source blob) and in every changed path name against its old
-// name. It returns Failed when a blob is too large to scan, NeedsOwner on a
-// hit and a nil Outcome when clean; every path in the outcome is redacted.
+// name, both raw and sanitized: DDF shows sanitized paths, which joins a value
+// split by a zero-width character. It returns Failed when a blob is too large
+// to scan, NeedsOwner on a hit and a nil Outcome when clean; every path in the
+// outcome passes redactPath.
 func (p *Publisher) scan(ctx context.Context, red Redactor, paths []policy.ChangedPath) (Outcome, error) {
 	var pairs []blobPair
 	var tooLarge []string
@@ -34,6 +36,7 @@ func (p *Publisher) scan(ctx context.Context, red Redactor, paths []policy.Chang
 	}
 	for _, c := range paths {
 		hit(c.Path, red.NewHits(oldName(c), newName(c)))
+		hit(c.Path, red.NewHits(shownName(oldName(c)), shownName(newName(c))))
 		if c.Status == policy.ChangeStatusDeleted {
 			continue
 		}
@@ -114,6 +117,18 @@ func newName(c policy.ChangedPath) []byte {
 	return []byte(c.Path)
 }
 
+// shownName is a path name in sanitized form; a name that does not settle
+// stays raw and nil stays nil.
+func shownName(name []byte) []byte {
+	if name == nil {
+		return nil
+	}
+	if out, ok := textView(string(name)); ok {
+		return []byte(out)
+	}
+	return name
+}
+
 // blobSize returns the size of blob sha in the clone.
 func (p *Publisher) blobSize(ctx context.Context, sha string) (int64, error) {
 	if !isFullSHA(sha) {
@@ -140,9 +155,9 @@ func (p *Publisher) blob(ctx context.Context, sha string) ([]byte, error) {
 }
 
 // quotePath renders an agent-controlled path for an owner question:
-// redacted, sanitized to one line, then quoted Go-style.
+// cleaned to one line (CleanLine), then quoted Go-style.
 func quotePath(red Redactor, path string) string {
-	return strconv.Quote(SanitizeLine(red.Redact(path)))
+	return strconv.Quote(red.CleanLine(path))
 }
 
 // quoteAll applies quotePath to each path and joins them with ", ".

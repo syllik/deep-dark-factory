@@ -75,6 +75,8 @@ func TestRedact_LoadedValues(t *testing.T) {
 		{"prefix overlap leaves no fragment", []string{"test-secret-a", "test-secret-abc"}, "k=test-secret-abc;", "k=[redacted];"},
 		{"inner overlap leaves no fragment", []string{"xab", "abc-secret"}, "k=xabc-secret;", "k=x[redacted];"},
 		{"empty secret ignored", []string{""}, "abc", "abc"},
+		{"trailing newline of the loaded value ignored", []string{"test-secret-alpha\n"}, "k=test-secret-alpha;", "k=[redacted];"},
+		{"whitespace-only value ignored", []string{" \r\n"}, "a \r\nb", "a \r\nb"},
 		{"value inside the marker stays idempotent", []string{"act"}, "act [redacted]", "[redacted] [redacted]"},
 		{"values before patterns", []string{"test-secret-beta"}, "https://u" + ":test-secret-beta@h", "https://[redacted]@h"},
 	}
@@ -103,13 +105,14 @@ func TestRedactor_PrintsNoValue(t *testing.T) {
 
 func TestRedactor_NewHits(t *testing.T) {
 	tok := fakeTokens()[1].token
-	r := publisher.NewRedactor(secrets("test-secret-hit", ""))
+	r := publisher.NewRedactor(secrets("test-secret-hit\n", "", "\n"))
 	cases := []struct {
 		name     string
 		old, new string
 		want     publisher.Hit
 	}{
 		{"loaded value only in new", "a", "a test-secret-hit", publisher.Hit{Loaded: true}},
+		{"whitespace-only value ignored", "a", "a\n", publisher.Hit{}},
 		{"loaded value in both", "test-secret-hit", "x test-secret-hit", publisher.Hit{}},
 		{"pattern only in new", "a", "a " + tok, publisher.Hit{Patterns: []string{"github-token"}}},
 		{"same token in old and new", tok, "b " + tok, publisher.Hit{}},
