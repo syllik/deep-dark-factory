@@ -860,6 +860,24 @@ Source: planner result of #221 (https://github.com/syllik/deep-dark-factory/issu
 - 2026-12-22 AGENT-DEFAULT: Does forge-local keep `implemented in M2` although parts of its page are missing? → Yes, with the missing parts named in the Status line, because the adapter itself is implemented and tested. Task: #225.
 - 2026-12-22 AGENT-DEFAULT: Are the concept documents marked where the code lacks their behaviour? → Not here. They are `normative`, so they state rules and not what is built; #229 decides and marks each item. Task: #225.
 
+## 2026-12-23 M3 plan: review points and owner decision D4 (Issue #232)
+
+Source: planner result of #232 (https://github.com/syllik/deep-dark-factory/issues/232#issuecomment-7961841537).
+
+- 2026-12-23 AGENT-DEFAULT: Where does the missing store method of the requeue go, Task 10 or Task 42? → Task 10, as its own step, because it already changes the store and its schema version in W4; Task 42 only calls it. The method can also insert a revert change, which the new revert row needs. Task: #232.
+- 2026-12-23 AGENT-DEFAULT: What does a requeue do after a failed or unrecorded revert? → It is refused without a statement of the actor whether the revert change exists; never a blind second revert. With 'it does not exist' the scan may revert again inside the 24 h window; with 'it exists' the change is checked, stored, and the reverted path follows. Task: #232.
+- 2026-12-23 AGENT-DEFAULT: How is the shared-fault case of Task 29a bounded? → One global attention record after 5 ticks in a row in which all stepped tasks failed, once per series and without flagging a task, because a shared fault says nothing about one task. Task: #232.
+- 2026-12-23 AGENT-DEFAULT: Who is the actor of a requeue in M3? → The local operator identity of forge-local, set by ddfd itself, and the engine still checks it against allowedActors, so the M4 command inherits the check. Task: #232.
+- 2026-12-23 AGENT-DEFAULT: Does the plan still call D3, D5, D8, D12, D15, D16 and D25 open? → No. The owner accepted them as recommended on 2026-12-22. The count is corrected and the texts stay for Task 2; otherwise the new count would be false. Task: #232.
+- 2026-12-23 AGENT-DEFAULT: Which provider and login does opencode use after D4? → The same provider with an API key, as recommended before, so M3 has one API format and one filter. It is marked as the orchestrator's reading, which the owner can change. Task: #232.
+- 2026-12-23 AGENT-DEFAULT: Which login do the exit runs use? → Runs 1 to 3 use API keys in every case, because that is the default login and must be proven. The subscription login gets a separate conditional Run 4. Task: #232.
+- 2026-12-23 AGENT-DEFAULT: Is the answer condition enforced by code? → No. The login is off by default, the operator docs mark it as not released, and every live run needs the owner's go-ahead. A code lock would need a release only to record an answer. Task: #232.
+- 2026-12-23 AGENT-DEFAULT: How does DDF know which entries belong to a limited model family without model names in its code? → It compares the provider's word for the family with the model names the operator wrote. If the word is missing or the type is unknown, the whole login cools. Task: #232.
+- 2026-12-23 AGENT-DEFAULT: How long may a cooling time be? → The cap is at least 8 days, because a weekly limit can reset 7 days later. Waiting for a known reset uses no attempt. Task: #232.
+- 2026-12-23 AGENT-DEFAULT: Do two provider rows with the same host count as different providers for r2DifferentProvider? → No. They differ only in how they are paid for, so R2 would not get a different provider. Task: #232.
+- 2026-12-23 AGENT-DEFAULT: Are a request cap per run and a stop near the subscription limit part of M3? → No. Cooling and the deadline are enough for M3; the stop near the limit is listed for M4 at the earliest, and the remaining risk is named. Task: #232.
+- 2026-12-23 AGENT-DEFAULT: What happens if the provider's server refuses the replaced token? → D4 goes back to the owner and M3 goes on with API keys. No tunnel, no TLS interception and no imitation of the client is tried. Task: #232.
+
 ## 2026-12-22 M3 plan: findings of the M2 audit (Issue #223)
 
 Source: planner result of #223 (https://github.com/syllik/deep-dark-factory/issues/223#issuecomment-7958024838).

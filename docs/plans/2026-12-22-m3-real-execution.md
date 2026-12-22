@@ -2,11 +2,11 @@
 
 Purpose: the task-by-task plan for milestone M3: real agents in real, isolated containers, driven by the daemon through `forge-local`.
 
-Status: accepted (Issue #207, PR #213); extended by Issue #223 with the findings of the M2 milestone audit; 5 of the 16 owner decisions are made, 11 are open ([Owner decisions](#owner-decisions))
+Status: accepted (Issue #207, PR #213); extended by Issue #223 with the findings of the M2 milestone audit and by Issue #232 with review points and owner decision D4; 13 of the 16 owner decisions are made, D19, D21 and D24 are open ([Owner decisions](#owner-decisions))
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking. Subagents never commit, push or change GitHub; the orchestrator session commits, opens PRs and closes Issues. Every task runs by [manual mode](../orchestrator/manual-mode.md) and the owner merges. Code follows the [code conventions](../development/code-conventions.md).
 
-Base: `master` at `79434f2`. Every `file:line` is at that commit, unless it is marked (`81bf3b1`), the commit of the [M2 milestone audit](https://github.com/syllik/deep-dark-factory/issues/191#issuecomment-7957344670). PR #203 (#200) merged later and changed `internal/daemon/{run,tick,fixing,sync,wontfix}.go`, so line numbers there may have shifted.
+Base: `master` at `79434f2`. Every `file:line` is at that commit, unless it is marked (`81bf3b1`), the commit of the [M2 milestone audit](https://github.com/syllik/deep-dark-factory/issues/191#issuecomment-7957344670), or (`65a89c2`), the commit used by Issue #232. PR #203 (#200) merged later and changed `internal/daemon/{run,tick,fixing,sync,wontfix}.go`, so line numbers there may have shifted.
 
 Short references: `spec:N` is line N of `docs/specs/2026-11-03-ddf-v1-design.md`. `daemon/` and `core/` are short for the paths under `internal/`; `store/`, `lifecycle/`, `scheduler/`, `ports/`, `publisher/` and `model/` for the paths under `internal/core/`. All are at `79434f2` unless marked.
 
@@ -17,13 +17,13 @@ Claim labels: **(code)** read in this repository; **(docs)** read in vendor docs
 **Architecture in short:**
 
 - **Cell** = one internal network, per-cell volumes and one container per command ("step"). An agent cell also has one egress sidecar. Everything is labelled and destroyed together.
-- **Egress sidecar** (`cmd/ddf-egress`): the only peer an agent container can reach. It holds the real provider key, forwards to one fixed host and filters the requests.
+- **Egress sidecar** (`cmd/ddf-egress`): the only peer an agent container can reach. It holds the real provider credential, an API key or a subscription token, forwards to one fixed host and filters the requests.
 - **One port contract** (Task 7) lands before any adapter.
 - **One engine goroutine** makes every store, git and forge change; only agent runs happen beside it (Task 29a). A result is applied only after the task, the change and the pause set are read again.
 - **A flagged task is never silent** (Task 42): each flag change leaves one attention record that `ddfd` prints, and one engine operation puts the task back on the conveyor by a fixed rule per cause.
 - New logic goes into new packages. `internal/daemon` gets small wiring PRs in one serial lane.
 
-**Written for** the five decided points as decided and the 11 open ones as recommended. Where an owner decision or the spike can change the plan, [Branches](#branches-what-changes-the-plan) says how.
+**Written for** the 13 decided points as decided and the 3 open ones (D19, D21, D24) as recommended. Where an owner decision or the spike can change the plan, [Branches](#branches-what-changes-the-plan) says how.
 
 **Verify** = the **verify** sequence of the [M2 plan](2026-11-05-m2-offline-core.md), items 1-8.
 
@@ -33,7 +33,7 @@ Claim labels: **(code)** read in this repository; **(docs)** read in vendor docs
 
 | Criterion or content | Tasks | Shown by |
 |---|---|---|
-| Exit: one real task on a fixture repository through `forge-local`, real model, both adapters | 5-20, 23-33, 42 | 39 |
+| Exit: one real task on a fixture repository through `forge-local`, real model, both adapters. An API key is enough for it | 5-20, 23-33, 42 | 39 |
 | Exit: isolation probes pass (`security-model.md:78-88`; `spec:528`, `spec:669`: every profile, in M3 the Linux one) | 11, 12, 16-20 | 38 |
 | Named M3 probes of §16 item 4 (`spec:691`) that need no credential | 18, 24, 25 | 37 |
 | `claude-executor-output`, `opencode-executor-output`, the remote-settings part of `claude-config-isolation` | 24, 25 | 39 (they need a real credential) |
@@ -43,8 +43,15 @@ Claim labels: **(code)** read in this repository; **(docs)** read in vendor docs
 | Content: re-adoption of live runs | 7, 10, 28a, 29a, 34 | 34 |
 | Content: drain on upgrade | 33, 35 | 35 |
 | Content: internal events beside the tick | 28a-29b | 29a |
+| Added by owner decision D4, not an exit criterion of spec §14: DDF works with a subscription login of Claude Code | 1, 2, 5, 17a, 17b, 24, 26, 37 | 37 with a dummy token; the live part by 39, only under the answer condition of "Subscription login (D4)" in [Global Constraints](#global-constraints) |
 
 Re-adoption, drain and internal events are M3 content by owner decision (`.ai/decisions.md:279`, `:285`, `:292`), not exit criteria. This plan keeps them.
+
+**Without the answer from Anthropic** (the condition is in [Global Constraints](#global-constraints)):
+
+- **Closes:** Task 1 (its live step is recorded as not run), Task 2, all code tasks, Task 37 in both login modes, Task 38, Task 39 with API keys, every exit criterion of spec §14, and M3 itself.
+- **Stays open:** the live part of the D4 row. It is never called met, in no document. Task 40 records it as open and names the Issue that carries it.
+- Nothing waits for the answer. If it comes later, the live probe and the live run are done under that Issue.
 
 **Findings of the M2 audit** (F-numbers of the audit; none is an exit criterion):
 
@@ -71,6 +78,11 @@ All M2 constraints apply: English only; no secrets, addresses or host names of r
 - A forbidden file (`.github/workflows/ci.yml`, Task 36) needs the owner's authorization for that exact path, and the session itself makes the edit.
 - Fabro is a research reference only: nothing copied, no dependency.
 - Container images are built and tested for amd64 only. The static binaries keep their cross-builds for linux and darwin on arm64 and amd64 (`spec:93`).
+- **Subscription login (D4).** The rules for a login with a Claude subscription; other sections link here.
+  - An API key is the default login. A login with a Claude subscription is an explicit operator setting, off by default, for `agent-claude-code` only, never for opencode.
+  - The CLI runs unmodified. DDF forges no header, client name or system prompt, offers no Claude.ai sign-in, ships no token, and uses one subscription login, never several.
+  - The real token (made with `claude setup-token`) lives only in the secrets directory, the daemon and the sidecar of a run. There is no CONNECT tunnel and no TLS interception for it.
+  - **The answer condition:** no run sends a real subscription token through the sidecar until Anthropic has answered in writing that this is allowed. The owner sends the question and records the answer in #234. After that each live run still needs the owner's go-ahead. Until then this login is tested only with a generated dummy token against a local scripted provider, and live runs use an API key.
 
 **Test environments** (D1). Both are dedicated VMs on the owner's x86_64 Linux server. This plan and all evidence use only these names:
 
@@ -104,19 +116,23 @@ One sidecar container per cell, compared here with one shared proxy.
 How it works:
 
 - **Isolation basis.** The cell network is created `--internal` with gateway mode `isolated`. Docker then assigns no address to the bridge **(docs)**. dockerd no longer forwards external DNS from internal networks since 23.0.11, 25.0.5 and 26.0.0-rc3 **(docs; the advisory lists no exceptions, Task 1 tests it)**.
-- **Provider.** The agent container gets a base URL on the sidecar and a per-run token. The sidecar checks the token, removes it, sets the real key and forwards to one fixed host. For Claude Code this is the documented gateway setup (`ANTHROPIC_BASE_URL` plus a gateway credential) **(docs)**; for opencode, `provider.<id>.options.baseURL` **(docs)**. No TLS interception and no general proxy: it is a small reverse proxy.
+- **Provider.** The agent container gets a base URL on the sidecar and a per-run token. The sidecar checks the token, puts the real credential in its place and forwards to one fixed host. There are two login kinds and one sidecar:
+  - **API key** (default): the sidecar removes the per-run token and sets the real key. Claude Code gets `ANTHROPIC_BASE_URL` plus the per-run token as gateway credential **(docs)**; opencode gets `provider.<id>.options.baseURL` **(docs)**.
+  - **Subscription** (Claude Code only, [Global Constraints](#global-constraints)): the container gets `ANTHROPIC_BASE_URL` and the per-run token as `CLAUDE_CODE_OAUTH_TOKEN`. The sidecar checks it and replaces only the value of `Authorization` by the real token. The CLI itself sends the OAuth beta value; the sidecar passes it on unchanged and never adds it. This was seen locally with CLI 2.1.355, a made-up token and a scripted server ([decision comment](https://github.com/syllik/deep-dark-factory/issues/234#issuecomment-7959283968)). Whether Anthropic's server accepts the replaced token is not tested.
+
+  No TLS interception and no general proxy: it is a small reverse proxy.
 - **The provider itself is a way out.** With a valid run token, a hostile process can send its own request. On the normal inference path the provider can then fetch a URL or call a server named in the request **(docs)**: `web_fetch` and `web_search` (no beta header needed), the MCP connector (`mcp_servers`), and images given by URL. So filtering path, method and headers is not enough. The sidecar parses the body and **allows only what the CLIs need**: known top-level fields, the routed model, and client-side tools. It refuses everything else, URL sources included.
 - **Gate and check cells** get no sidecar and so no egress at all, because M3 refuses a project with `registries` (D5).
 - **Denials** apply to the address actually dialled, whatever the configuration says: loopback, private, CGNAT, link-local, metadata, multicast, all IPv6 (#121).
 - **Second line.** The sidecar joins one outbound network and parses input from hostile code, so its own dialler must not be the only barrier. Container-to-container traffic on that network is off (Docker allows it by default **(docs)**), its listener binds to the cell network only, and firewall rules on the outbound network block the host and private ranges.
-- **How the key reaches the sidecar.** Over standard input at start, into memory only: never an env value, label, file or argument. `docker cp` cannot write to tmpfs mounts **(docs)**. No restart policy: a dead sidecar has no key, so the run fails closed.
+- **How the key reaches the sidecar.** This point and the next two hold for an API key and for a subscription token. Over standard input at start, into memory only: never an env value, label, file or argument. `docker cp` cannot write to tmpfs mounts **(docs)**. No restart policy: a dead sidecar has no key, so the run fails closed.
 - **Deadline.** The sidecar stops serving at the run's deadline and exits, and the agent step runs under its own time limit. Both hold when `ddfd` is down.
 - **Daemon restart.** The sidecar keeps the token hash and the key, so an adopted run needs no new token. If `ddfd` dies during hand-over, the sidecar is not healthy and recovery destroys the cell.
-- **Signals.** The sidecar reports decision, upstream status and reset time, never headers or bodies. Its own refusals are a separate kind, so a hostile run cannot fake a provider `credential` failure and pause the factory.
+- **Signals.** The sidecar reports decision, upstream status, reset time and the kind of limit it was told (the whole login or one model family), never headers or bodies. Its own refusals are a separate kind, so a hostile run cannot fake a provider `credential` failure and pause the factory.
 
-**Trust change to accept (D3):** a real provider key leaves the `ddfd` process and lives in a DDF-built sidecar for one run. Today the control plane alone holds the secrets (`spec:95`, ADR 1).
+**Trust change accepted (D3):** a real API key or a real subscription token leaves the `ddfd` process and lives in a DDF-built sidecar for one run. Today the control plane alone holds the secrets (`spec:95`, ADR 1). The subscription login does not change the shape of the sidecar, so D3 does not go back to the owner.
 
-**Missing today:** nothing maps `provider` in `routing.yaml` to a host, an API format or a header form. An entry has only `adapter`, `provider`, `model`, `effort`, and the schema refuses other keys (`schemas/routing.json`). Task 17a adds a `providers` table. The body filter is per API format, so M3 ships **one format** (D4).
+**Missing today:** nothing maps `provider` in `routing.yaml` to a host, an API format or a header form. An entry has only `adapter`, `provider`, `model`, `effort`, and the schema refuses other keys (`schemas/routing.json`). Task 17a adds a `providers` table, which also names the login kind. The body filter is per API format, so M3 ships **one format** (D4).
 
 **Registry filter, for when it is built (D5):** TLS termination in the sidecar with a per-cell CA, not per-ecosystem mirrors. `registries` is a list of bare host names (`schemas/project.json:40-48`), so DDF cannot tell npm from PyPI; mirrors would need a schema change and rewriting per ecosystem. Client support for the custom CA is **unverified**.
 
@@ -127,19 +143,21 @@ How it works:
 | `:78` | agent port `run(…)` | adds resume and a transcript; the credential is more than a value |
 | `:79` | cell = "container plus any volume or network" | adds the sidecar; start, wait, probe, destroy one cell |
 | `:91` | trusted code = daemon + adapters on the host | plus the egress sidecar |
-| `:95` | control plane holds the secrets | one provider key per run may live in that run's sidecar |
+| `:95` | control plane holds the secrets | one provider key or subscription token per run may live in that run's sidecar |
 | `:103`, `:154`, `:561` | an interrupted run is discarded; leases open | re-adoption; no lease returns |
 | `:213` | an owner answer resumes a task from `needs-owner`; nothing says how a flag without a question, `hold` or `failed` ends | the attention record and the requeue rule per cause (Task 42) |
+| `:454` | an entry names a provider; only this name is compared | a `providers` table with host, API format and login kind; two rows with the same host are one provider for `r2DifferentProvider` |
+| `:456` | a rate limit cools one entry | a limit of a login cools every entry of that login, or those of one model family |
 | `:463`, `:483`, `:491` | result always from `/out/result.json` | read-only roles return it as the final message |
-| `:469`, `:538` | per-run token "with no port change", valid against a "control-plane endpoint" | valid only against the cell's sidecar; the port does change |
-| `:481` | adapter delivers the credential as environment | the per-run token plus base URL |
+| `:469`, `:538` | per-run token "with no port change", valid against a "control-plane endpoint"; `:469` leaves subscription tokens that cannot be proxied visible in the container | valid only against the cell's sidecar, for a key and for a subscription token; the port does change; the exception of `:469` for subscription tokens is removed |
+| `:481` | adapter delivers the credential as environment | the per-run token plus base URL, in the variable of the login kind; never the real key or token |
 | `:527` | one container per run | one container per step, sharing the cell's volumes |
 | `:528`, `:669` | no route to private ranges, "DNS excepted" | the only exception is the cell's own sidecar; no external DNS |
 | `:529` | probes before every container start | host check and a fast set in the new cell every time; the full set at most 24 h old (D8) |
 | `:534` | Linux mechanism open | isolated network, sidecar, second line; rootful or rootless from Task 1 |
 | `:535` | colima firewall is the way to "no route"; containers reach the internet | the isolated network is first; the firewall is the second line |
 | `:537` | registries reachable; each profile's own mechanism | the sidecar on both profiles; a project with `registries` is refused until the filter lands |
-| `:539` | exact values loaded into the container | also the real key held by the sidecar |
+| `:539` | exact values loaded into the container | also the real key or token held by the sidecar |
 | `:557`, `:559` | what a pause does to running work is not said | the rule of D25 |
 | `:561` | recovery destroys every resource whose task the store does not know | only resources of its own DDF instance (Task 7) |
 | `:565` | a forge error fails closed with backoff | an error in the step of one task does not stop the others; the limit of Task 29a; reads for the whole tick still fail closed |
@@ -147,10 +165,10 @@ How it works:
 | `:623` | sensitive paths | adds `cmd/ddf-egress/**` and the paths of D16 |
 | `:654` | M5 row: acceptance on a small always-on arm64 Linux host | a small x86_64 Linux host or VM with 1 vCPU and 1-2 GB; arm64 later. The colima profile's probes of §16 item 5 belong to this row |
 | `:662` | acceptance on a small arm64 host; development and probes in a Linux arm64 VM with 1 vCPU and 1-2 GB | both on a small x86_64 Linux host or VM with 1 vCPU and 1-2 GB; arm64 later |
-| `:676-679` | credential, egress and IPv6 risks | rewritten: no real provider key in an agent container; IPv6 off; the provider's server-side tools named, with what the filter does not cover |
+| `:676-679` | credential, egress and IPv6 risks | rewritten: no real provider key or subscription token in an agent container; the exception of `:676` for subscription tokens that cannot be proxied is removed; IPv6 off; the provider's server-side tools named, with what the filter does not cover; what is weaker for a subscription login: possible suspension of the account, a limit that stops every entry of the login, perhaps no account switch as second line ([Risks](#risks) 4, 19 and 20) |
 | `:692` | §16 item 5: `vm-firewall-reapply`, `runtime-recovery` and `coexistence` are M3 probes | the colima probes are M5 probes; `runtime-recovery` also runs in M3, on Linux |
 
-The same text is mirrored in `security-model.md:30-32, 52, 78-88, 94-97`, `identity.md:62-67`, `routing.md:59-88`, `sandbox-docker.md:3, 27-32` and `agent-*.md:19`. They change in the same PR.
+The same text is mirrored in `security-model.md:30-32, 52, 78-88, 94-97`, `identity.md:62-67`, `routing.md:59-88`, `sandbox-docker.md:3, 27-32`, `agent-*.md:19` and `docs/operator/setup.md:78` (`65a89c2`; it repeats the exception for subscription tokens). They change in the same PR.
 
 ### 2. One port contract, owned by Task 7
 
@@ -164,7 +182,7 @@ type CellSpec struct {
 	WorkspaceReadOnly bool
 	Limits CellLimits         // a zero field is an error (enforced from Task 9)
 	Network NetworkRules      // stays; sandbox-docker refuses a non-empty list in M3
-	Provider *ProviderAccess  // sidecar only: host, API format, model, run token, real key
+	Provider *ProviderAccess  // sidecar only: host, API format, login kind, model, run token, real key or token
 	Deadline time.Time
 }
 type Cell struct { ID, ProviderURL string }
@@ -199,6 +217,7 @@ Run(ctx, AgentRunRequest) (AgentRunResult, error)
 Resume(ctx, AgentRunRequest) (AgentRunResult, error)     // collect an already started run
 // AgentRunRequest gains Transcript io.Writer
 // AgentRunResult and AgentFailure gain StartedAt, FinishedAt (of the agent container)
+// AgentFailure gains the scope of a limit: this entry | one model family | the whole login
 ```
 
 Points the contract settles:
@@ -214,7 +233,7 @@ Points the contract settles:
 | Values to redact | the values the credential source hands out during the run are recorded in memory (#211); per-run tokens also carry a fixed prefix added to the redaction patterns. Nothing secret is stored. After a restart nothing is recorded, so a resumed run fails closed until its values come through the credential source again |
 | Instance | A sandbox is opened for exactly one DDF instance ID and puts it on everything it creates. Listing, kill, destroy and teardown by task key see only that instance; an empty ID is an error. So recovery cannot reach the cells of another `ddfd` or of a Docker test on the same runtime. The ID outlives a restart (Task 33); each Docker test run uses its own. It is not the runtime's instance ID of Tasks 10 and 20 |
 
-Also in the contract: `RoutingEntry.Adapter`; usage on `AgentFailure`, with cache tokens and cost; a distinct invalid-result marker, so that the one retry of §5.3 can happen.
+Also in the contract: `RoutingEntry.Adapter`; usage on `AgentFailure`, with cache tokens and cost; the scope of a limit on `AgentFailure` (this entry, one model family with the provider's word for it, or the whole login), because only the adapter sees it and Task 26 needs it; a distinct invalid-result marker, so that the one retry of §5.3 can happen.
 
 **The isolation guard is a decorator over `ports.Sandbox`.** Cells are created in three places the engine cannot see into: the agent runner, `LocalGate` (`publisher/gate.go:64`) and `forge-local`'s check loop. So the engine cannot probe "before each start" itself. The decorator (Task 22) checks the host before `CreateCell` and runs the fast set between `CreateCell` and the first `StartRun`. All three callers get the wrapped sandbox (Task 30). It never writes the store: it compares with a baseline the engine gave it and returns `ErrCellRefused`; only the engine re-applies rules, stores a baseline or sets a pause.
 
@@ -275,8 +294,9 @@ Teardown becomes a **sweep** at each tick ("which finished runs and tasks still 
 | Moves | To | Why it is not needed |
 |---|---|---|
 | Access to package registries, with its fetch-only filter | M5, before any project with `registries` runs | not in §14 M3 and not in the isolation probe list (`security-model.md:78-88`); the fixture installs nothing. Until then DDF **refuses** such a project at start (Task 9). #120 asks for M3 and stays open: D5 |
-| Subscription logins | after M3, with their own live test | D4 |
 | A second provider API format | after M3 | each format needs its own request filter: D4 |
+| A live run with a subscription login, if Anthropic has not answered by Task 39 | its own Issue after M3 | the answer condition of "Subscription login (D4)" in [Global Constraints](#global-constraints); no exit criterion of spec §14 needs it |
+| Starting no new run when a subscription is near its limit | M4 at the earliest | cooling (Task 26) is enough for M3 |
 | Adaptive sizing table, operator capacity override (#34) | M5 | M5 acceptance is the weak host (`spec:650-672`). M3 keeps fixed, measured limits, live-cell counting and the disk floor |
 | `--drain=wait` | M5 | useful only for an upgrade that changes the cell contract; the first real install is M5 |
 | 30-day deletion of run logs | M5 | no log is that old in M3 |
@@ -315,7 +335,7 @@ These are not owner decisions. Each goes into the task's Planner result as an `A
 | A minimal `ddfd` for one project in M3 | drain cannot be shown without a process | - |
 | Package name `internal/core/brief` for the `context` module | `context` clashes with Go's package | one line in spec §4.1 |
 | Changed settings: `ddfd` stops acting and opens the engine again with the new ones (Task 33) | `forge-local` and the Publisher also hold copies (verify commands, registries, template), so reading the profile at each use would miss some | a change of a config file costs one reopening |
-| A task is flagged after 5 failed steps in a row, counted in memory (Task 29a) | about five minutes at a 60 s tick; long enough for a short fault | a restart starts the count again |
+| A task is flagged after 5 failed steps in a row, counted in memory. After 5 ticks in a row in which at least two tasks were stepped and all failed, one global event is stored and no task is flagged (Task 29a) | about five minutes at a 60 s tick; long enough for a short fault | a restart starts the count again |
 | In M3 the owner requeues with the one-shot command `ddfd requeue <task>`, which takes the instance lock (Task 33) | no control channel into the running daemon before the `ddf` CLI of M4 | the daemon must be stopped for a moment |
 | Attention records go out through the `Notify` port; `ddfd` gives it a printer (Tasks 42, 33) | the port exists and has no caller; `notify-cli` can replace the printer in M4 | after a restart the open flags are printed again |
 | A forge write that recovery could not prove needs the owner's word, applied or not applied, for that one intent; never for a merge (Task 42) | some operations can never be proven by reads (`daemon/recover.go:380-383`) | a wrong statement can repeat or lose one write |
@@ -325,7 +345,7 @@ These are not owner decisions. Each goes into the task's Planner result as an `A
 
 | If | Then |
 |---|---|
-| **Task 1: a CLI does not work with the base URL alone** | Task 8 adds `elazarl/goproxy`; Task 16 adds a CONNECT path to the one allowed host, with a check that the TLS server name matches. The body filter cannot see inside that tunnel, so D3 and D4 go back to the owner first |
+| **Task 1: a CLI does not work with the base URL alone** | API key login only: Task 8 adds `elazarl/goproxy`; Task 16 adds a CONNECT path to the one allowed host, with a check that the TLS server name matches. The body filter cannot see inside that tunnel, so D3 and D4 go back to the owner first. For the subscription login there is no CONNECT: that login is then not built further, and D4 goes back to the owner |
 | Task 1: rootless fails a probe or limit on `linux-amd64` or `linux-small` | a failure on either means rootful; report before Task 2 |
 | Task 1: files cannot be copied into a never-started container | Task 11 uses a started helper that reads a tar stream on standard input |
 | Task 1: only the owner can place the Linux firewall rules, but the daemon can **read** them | the owner installs them so that they survive a restart. The daemon reads the fingerprint and probes from a plain container. Its "re-apply" becomes "read and probe again", which passes when the rules are intact. Missing rules after a restart are `runtime` until the owner acts; missing rules without a restart are `security`, as in §8.4 |
@@ -334,8 +354,10 @@ These are not owner decisions. Each goes into the task's Planner result as an `A
 | Task 1: a finished container or its output does not survive a runtime restart | re-adoption covers a restart of `ddfd` only; after a runtime restart runs are discarded, as today, and cost budget |
 | Task 1: `isolated` networks leak on a runtime | firewall rules per profile become the first line; at least one more task |
 | Task 1: CLI and sidecar do not fit in 1 GB, measured on `linux-small` | the minimum host in Task 32 goes up |
-| D4 = subscription logins allowed | the CONNECT branch above; the token stays readable in the container and the request filter cannot apply; one more live run in Task 39 |
-| D4 = a second provider format | Task 17b gets a second filter and probe set; likely one more PR |
+| D4: no answer from Anthropic | see "Without the answer from Anthropic" in [Exit criteria](#exit-criteria-mapped-to-tasks) |
+| D4: the answer is no, or it sets a limit that the design breaks | no real token is used, the operator setting is refused again, D4 goes back to the owner, and M3 goes on with API keys |
+| D4: the live probe (Task 1 Step 11) shows that the server refuses the replaced token | the same as for the answer no; nothing is changed to imitate the client |
+| The owner wants a second provider API format in M3 | Task 17b gets a second filter and probe set; likely one more PR |
 | D5 = registry access in M3 | `goproxy`, a per-cell CA and a registry task between 19 and 20; Task 9 does not refuse `registries`; gate and check cells get a sidecar |
 | D25 = kill on every pause | Task 30 kills on any reason; no result waits in a cell; every pause costs a run of the budget |
 | D25 = finish and publish during a pause | not planned: it would publish work made while the host is suspect |
@@ -360,21 +382,24 @@ Task numbers are stable names, not the order; the order is in [Waves](#waves-and
 - [ ] **Step 5:** Hand a dummy key to a sidecar over stdin; check it is absent from inspect, logs and disk; kill the client, then check that the sidecar still serves and still stops at its deadline.
 - [ ] **Step 6:** Kill and restart client and runtime during a run; runtime restarts only inside the VMs. Record what survives: state, `OOMKilled`, start and finish times, output, instance identifier.
 - [ ] **Step 7:** Output retention: the `json-file` driver drops the oldest file at its limit and has no limit by default **(docs)**. Find settings that bound the disk and make a cut detectable.
-- [ ] **Step 8:** On `linux-amd64`: both CLIs with a dummy key against a scripted provider, **by base URL only**, without external DNS. Record every host they ask for, every top-level request field, tool type, content source type and beta header they send. This is the input of the Task 17b filter. If the base URL is not enough, repeat with CONNECT.
+- [ ] **Step 8:** On `linux-amd64`: both CLIs with a dummy key against a scripted provider, **by base URL only**, without external DNS. Record every host they ask for, every top-level request field, tool type, content source type and beta header they send. This is the input of the Task 17b filter. Record Claude Code in both login modes; the subscription mode has a dummy `CLAUDE_CODE_OAUTH_TOKEN` and neither `ANTHROPIC_AUTH_TOKEN` nor `ANTHROPIC_API_KEY`. If the base URL is not enough, repeat with CONNECT, in the API key mode only.
 - [ ] **Step 9:** Memory of CLI and sidecar at a 1 GB limit, measured on `linux-small`; storage drivers that accept a size limit; how to read free disk of the runtime's data root, in both environments.
-- [ ] **Verify:** each fact has a command, output, runtime version and the name of its environment; a difference between environments is recorded, not averaged; each row of [Branches](#branches-what-changes-the-plan) that names Task 1 has an answer; `node scripts/docs-check.mjs`.
+- [ ] **Step 10:** No login needed: with the scripted provider simulate a five-hour limit, a weekly limit, a limit of one model family, a 429 without limit headers, and a 401. Record the headers and the CLI events.
+- [ ] **Step 11, live, conditional:** only under the answer condition of "Subscription login (D4)" in [Global Constraints](#global-constraints). With a login that the owner places on `linux-amd64`, run a throwaway reverse proxy that replaces the token. Record whether the server accepts it, what pays for the run, the limit headers, and how long a revoked token still works. Task 1 closes without this step: it then writes "not run, answer missing", and the step is done before the first live subscription run.
+- [ ] **Verify:** each fact has a command, output, runtime version and the name of its environment; a difference between environments is recorded, not averaged; each row of [Branches](#branches-what-changes-the-plan) that names Task 1 has an answer, except the row of Step 11 when that step is recorded as "not run, answer missing"; `node scripts/docs-check.mjs`.
 
 ### Task 2: Spec and operator docs
 
-**Files:** Modify the spec (lines listed in point 1, plus §4.1 module name, §4.5 transcript, §7.2 `providers`, §9, §14, §14.1, §16, Changelog); `docs/operator/{security-model,config-reference}.md`; `docs/concepts/{identity,routing,lifecycle}.md`; `docs/adapters/{sandbox-docker,agent-claude-code,agent-opencode}.md`; `docs/orchestrator/manual-mode.md` (profile rows); `.ai/decisions.md`.
-**Risk class:** `standard`; **raise** (it rewrites the security boundary). **Depends on:** 1; D3, D4, D5, D8, D12, D15, D16, D25.
+**Files:** Modify the spec (lines listed in point 1, plus §4.1 module name, §4.5 transcript, §7.2 `providers`, §9, §14, §14.1, §16, Changelog); `docs/operator/{security-model,config-reference}.md`; `docs/operator/setup.md`; `docs/concepts/{identity,routing,lifecycle}.md`; `docs/adapters/{sandbox-docker,agent-claude-code,agent-opencode}.md`; `docs/orchestrator/manual-mode.md` (profile rows); `.ai/decisions.md`.
+**Risk class:** `standard`; **raise** (it rewrites the security boundary). **Depends on:** 1; D3, D4, D5, D8, D12, D15, D16, D25 (all decided).
 
 - [ ] **Step 1:** Record the decisions; rewrite the lines of point 1. One PR, so that no version of the spec contradicts itself. From D1 and D14 come the changes of §14.1 (`spec:662`), the M5 row of §14 (`spec:654`) and §16 item 5 (`spec:692`), and a dated amendment to the reference-host decision of #45 in `.ai/decisions.md`: acceptance and probes on small x86_64 Linux, arm64 later. The cross-build rule (`spec:93`) stays.
 - [ ] **Step 2:** Probe list: the sidecar is the only reachable peer; no external DNS (today's text says "it still resolves names", `security-model.md:82`); one probe per new denial (#121); a refused server-side tool, MCP server and URL source; the second line tested without the sidecar.
 - [ ] **Step 3:** §9: what each pause reason does to running work, and the finish rule of point 3. Re-adoption, drain, teardown (#33), transcript and retention (#122). From the M2 audit: the attention record and the requeue rules (Task 42), the DDF instance of a cell (Task 7), the step error limit (Task 29a), and what a change of the profile or the operator files does to a running daemon (Task 33).
 - [ ] **Step 4:** §15: what the request filter does not cover (data inside an ordinary prompt goes to the provider; other API formats).
 - [ ] **Step 5:** Mark what stays open: #120 (registries), #34 (adaptive sizing).
-- [ ] **Verify:** `node scripts/docs-check.mjs`; every changed rule names the task that implements it.
+- [ ] **Step 6:** The subscription login (D4): write its rules and the answer condition from [Global Constraints](#global-constraints) into spec §7.2, §7.3, §8.4 and §15 and their mirrors. The operator docs mark this login as not released for use until the answer is there. They name the owner's account settings: a dedicated account, pay-as-you-go after the limit off, use of data for training off ([owner list](#what-the-owner-must-provide-and-when)).
+- [ ] **Verify:** `node scripts/docs-check.mjs`; every changed rule names the task that implements it; no changed document says that a real subscription token is visible in a container.
 
 ### Task 3: Re-run a reverted task (#168)
 
@@ -400,7 +425,7 @@ Task numbers are stable names, not the order; the order is in [Waves](#waves-and
 **Files:** Create `test/faults/{forge,pusher,store}.go` and tests, `internal/daemon/crash_test.go`.
 **Risk class:** default row; at least `standard`. **Depends on:** nothing in M3.
 
-Audit finding F10. It lands before Task 28a, so that it guards the rewrite of the steps. The wrappers are not in `test/fakes`: `internal/daemon/intent_test.go` is in package `daemon` and imports `test/fakes`, so a wrapper of `daemon.Store` there would be an import cycle. The matrix builds the engine with `daemon.New`, because `daemon.Open` makes the store and the forge itself.
+Audit finding F10. It lands before Task 28a, so that it guards the rewrite of the steps. The wrappers are not in `test/fakes`: `internal/daemon/intent_test.go` is in package `daemon` and imports `test/fakes`, so a wrapper of `daemon.Store` there would be an import cycle. For the same reason `crash_test.go` is in package `daemon_test`: it imports `test/faults`, which imports `internal/daemon`, so in package `daemon` it would be the same import cycle. The matrix builds the engine with `daemon.New`, because `daemon.Open` makes the store and the forge itself.
 
 - [ ] **Step 1:** Wrappers over `ports.Forge`, `publisher.Pusher` and `daemon.Store`. On the Nth write they do one of: fail with nothing applied; apply the write and return an error (the caller cannot know the outcome); crash before the write; crash after it. The crash is a panic value, as in `test/e2e/recovery_test.go`.
 - [ ] **Step 2:** The matrix. Rows: every value of `model.IntentOperation`, and the one forge write without an intent, the check rerun of a merge commit (`daemon/revert.go:274`). Columns: crash after the intent is stored and before the call; crash after the call and before the intent is resolved; crash after that and before the next store write; call error, not applied; call error, applied; store error while the intent is resolved. After a crash a new engine runs `Recover` on the same store, forge and clone. A cell that cannot occur says why. An operation without a row fails the test.
@@ -408,7 +433,7 @@ Audit finding F10. It lands before Task 28a, so that it guards the rewrite of th
 - [ ] **Step 4:** Every sandbox run in these tests is scripted, so that the strict fake of Task 7 changes nothing here.
 - [ ] **Verify:** verify; a cell whose fault never fired fails; the PR states the hosted time of `internal/daemon` before and after.
 
-A task that adds an intent or moves a step updates its rows: Tasks 3, 4, 28a, 28b, 34 and 35. Tasks 4 and 43 share a wave; the one that merges second does it.
+A task that adds an intent or moves a step updates its rows: Tasks 3, 4, 28a, 28b, 34, 35 and 42. Tasks 4 and 43 share a wave; the one that merges second does it.
 
 ### Task 5: Entry selection and cooling
 
@@ -417,8 +442,8 @@ A task that adds an intent or moves a step updates its rows: Tasks 3, 4, 28a, 28
 
 - [ ] **Step 1:** Ordered choice: role preference, then tier; skip cooling entries; `r2DifferentProvider` (parsed, never read: `core/config/types.go:109`); "none left" with the earliest reset.
 - [ ] **Step 2:** Planner at `deep` by named paths, and its one re-run at `deep` (spec §7.1).
-- [ ] **Step 3:** Cooling rows: set, read, expire, notified once. The table exists (`store/schema.sql:153`); no schema change.
-- [ ] **Verify:** verify; table tests for every rule of §7.2 and the tier rules of §7.1.
+- [ ] **Step 3:** Cooling rows: set, read, expire, notified once. Several entries can be cooled in one store transaction: every entry that shares the limited login, or only those of one model family when the limit names a family. Which entries share a login is an input; the provider table comes in Task 17a, the mapping of a 429 to a scope in Task 26. The table `cooling` exists (`store/schema.sql:153`) and stays one row per entry; no schema change. A reset can be days away.
+- [ ] **Verify:** verify; table tests for every rule of §7.2 and the tier rules of §7.1; tests for cooling of several entries in one transaction, expiry and notified once.
 
 ### Task 41: Scheduler: planning zones (#87) and reruns in `running`
 
@@ -434,7 +459,7 @@ A task that adds an intent or moves a step updates its rows: Tasks 3, 4, 28a, 28
 **Files:** Create `internal/adapters/secrets/file/**`, `internal/adapters/lock/file/**`, `internal/adapters/system/clock/**`, `internal/adapters/system/ids/**`.
 **Risk class:** `sensitive` with D16, else **raise**. **Depends on:** nothing in M3.
 
-- [ ] **Step 1:** Secrets: refuse a directory not 0700, a file not 0600, a wrong owner, a symlink, an unknown or path-like name, an empty file. Errors name the secret, never its value.
+- [ ] **Step 1:** Secrets: refuse a directory not 0700, a file not 0600, a wrong owner, a symlink, an unknown or path-like name, an empty file. Errors name the secret, never its value. A subscription token is one more secret file, with no special case.
 - [ ] **Step 2:** Lock: `flock` on the data directory for linux and darwin, held for the life of the process.
 - [ ] **Verify:** verify; a second process gets `ErrLocked`; a killed holder frees the lock.
 
@@ -445,7 +470,7 @@ A task that adds an intent or moves a step updates its rows: Tasks 3, 4, 28a, 28
 
 - [ ] **Step 1:** Types and methods of point 2. The old blocking `Run` becomes one helper over `StartRun` and `WaitRun`, so no caller changes behaviour here.
 - [ ] **Step 2:** `Probe` takes a cell ID, so that the fast set can run in the real cell. `EgressEvent` separates the sidecar's own refusals from upstream status.
-- [ ] **Step 3:** State in the comments: the runner calls `ReadOutput` and fills `Transcript`, on failure too; `HostCapacity` is **free** capacity (today only the fake defines it: `fake.go:372-382`). `AgentRunResult` and `AgentFailure` carry the start and finish times of the agent container, because only the runner sees `WaitRun`.
+- [ ] **Step 3:** State in the comments: the runner calls `ReadOutput` and fills `Transcript`, on failure too; `HostCapacity` is **free** capacity (today only the fake defines it: `fake.go:372-382`). `AgentRunResult` and `AgentFailure` carry the start and finish times of the agent container, because only the runner sees `WaitRun`. `ProviderAccess` carries the login kind, and `AgentFailure` the scope of a limit (point 2).
 - [ ] **Step 4:** The fake: scripted output, files, OOM, egress report and isolation states; a run that stays running until released; a second sandbox opened with the same DDF instance ID that waits on the first one's cell.
 - [ ] **Step 5:** One contract suite that takes any `ports.Sandbox`; Task 11 runs it against Docker.
 - [ ] **Step 6:** The DDF instance of point 2 (audit F7). Today recovery lists every labelled resource and destroys those whose task its store does not know (`daemon/recover.go:96-121`), and all instances of one fake host see each other's cells. The fake now filters by the ID it was opened with. The contract suite gets a case with two instances; Task 12 runs it against Docker.
@@ -480,7 +505,7 @@ The failing forge and store fakes and the crash matrix of F10 are Task 43, to ke
 
 ### Task 10: Store: run record, gate failure, isolation baseline, task events
 
-**Files:** Modify `internal/core/store/{schema.sql,store.go,runs.go,events.go,tasks.go}`, `internal/core/model/records.go` and tests. Create `internal/core/store/isolation.go` and test.
+**Files:** Modify `internal/core/store/{schema.sql,store.go,runs.go,events.go,tasks.go,questions.go,intents.go,changes.go}`, `internal/core/model/records.go` and tests. Create `internal/core/store/isolation.go` and test.
 **Risk class:** default row; **raise**. **Depends on:** 2, 3.
 
 - [ ] **Step 1:** On a run, set at start and immutable: base commit, sync merge commit, deadline, and the task state it was started from. Role, purpose, revision, head, attempt and change ID already exist after Task 3. Today only the head is stored (`model/records.go:76`), and `execute` re-reads the tip (`daemon/tick.go:459`).
@@ -489,8 +514,9 @@ The failing forge and store fakes and the crash matrix of F10 are Task 43, to ke
 - [ ] **Step 4:** Usage gains cache tokens and cost.
 - [ ] **Step 5:** One baseline row per runtime profile: instance ID, fingerprint, time, and the time of the last full probe set.
 - [ ] **Step 6:** An event with a task key and no task change (`AppendEvent` refuses one today, `store/events.go:35-38`).
-- [ ] **Step 7:** The cause of a flag, for Task 42: per flag a typed cause, a daemon-written reason and the time on the task, and the same in the payload of the flag event, with the actor when a flag is cleared. They are written in the transaction that changes the flag. Today the reason goes only to the log (`daemon/tick.go:292`, `81bf3b1`), and the event payload has no field for it (`store/events.go:22`). Also a read of the flag events of all tasks after a sequence number; today `ListEvents` reads one task or the global events (`store/events.go:53`).
-- [ ] **Verify:** verify; one schema version bump; an older version refuses to open and stays unchanged; a flag change and its cause are both stored or both absent.
+- [ ] **Step 7:** The cause of a flag, for Task 42: per flag a typed cause, a daemon-written reason and the time on the task, and the same in the payload of the flag event, with the actor when a flag is cleared. They are written in the transaction that changes the flag. Today the reason goes only to the log (`daemon/tick.go:292`, `81bf3b1`), and the event payload has no field for it (`store/events.go:22`). Also a read of the flag events of all tasks after a sequence number; today `ListEvents` reads one task or the global events (`store/events.go:53`). A global event can also carry a daemon-written reason (Task 29a, Step 7).
+- [ ] **Step 8:** One store method for Task 42. It updates a task with its event and, in the same transaction, does at most one of: insert a question that is already answered (no entries, with actor and time), resolve one pending intent, insert one revert change. If any part is refused, nothing is written. No method can do this today: `AskQuestion` refuses set answer fields (`store/questions.go:81-83`, `65a89c2`), `AnswerQuestion` needs a stored open question (`store/questions.go:141-151`, `65a89c2`), and `ResolveIntent` has its own transaction and no task write (`store/intents.go:83-117`, `65a89c2`). These three keep their rules.
+- [ ] **Verify:** verify; one schema version bump; an older version refuses to open and stays unchanged; a flag change and its cause are both stored or both absent; for each of the three additions of Step 8, both writes are stored or neither, also after a store error in between; a question with entries, an intent that is not pending and a missing task are refused.
 
 ### Task 11: Cells: create, content, run, files
 
@@ -564,19 +590,19 @@ Limit to state in the docs: an encoded secret (base64, split text) is not caught
 **Files:** Create `internal/core/credential/**`. Modify `schemas/routing.json`, `schemas/examples/routing.yaml`, `internal/core/config/types.go` and tests, `docs/operator/config-reference.md`.
 **Risk class:** `sensitive`. **Depends on:** 2, 7; D4.
 
-- [ ] **Step 1:** `providers` table: host, API format, header form. An unknown format, or a routing entry without a provider row, refuses to open.
-- [ ] **Step 2:** A credential source that reads the stored key and makes a random token per run, with the fixed prefix, bound to run, model and deadline. The container part is the token; the key goes only into `ProviderAccess`.
-- [ ] **Verify:** verify; schema examples valid and invalid; the key never appears in the container part, in a log or in an error.
+- [ ] **Step 1:** `providers` table: `providers.<name>` has host, API format and `login`: `api-key` (default) or `claude-subscription`. The header form follows from the login. One row is one login, and the entries that name the row share it. Refused at open: an unknown format; a routing entry without a provider row; `claude-subscription` with an adapter other than `claude-code`; a second row with that login; two rows that name the same secret. Two rows with the same host count as one provider for `r2DifferentProvider`.
+- [ ] **Step 2:** A credential source that reads the stored key and makes a random token per run, with the fixed prefix, bound to run, model and deadline. The container part is the token and says which login kind it is; the real key or token goes only into `ProviderAccess`. The secret is read for each run, so a renewed token needs no restart.
+- [ ] **Verify:** verify; schema examples valid and invalid; one case per refusal of Step 1; without the setting the login is `api-key`; the real key or token never appears in the container part, in a log or in an error.
 
 ### Task 17b: Key injection and request filter (#120)
 
 **Files:** Create `internal/adapters/sandbox/docker/egress/{inject,filter}.go` and tests. Modify `internal/adapters/sandbox/docker/egress/server.go`, `cmd/ddf-egress/main.go`, `internal/core/publisher/redact.go` (one pattern).
 **Risk class:** `sensitive`. **Depends on:** 16, 17a; D3, D4.
 
-- [ ] **Step 1:** Check the token (only its hash is kept), allow only the provider's inference paths and methods, replace the auth header, stream unbuffered, pass `anthropic-version`, `retry-after` and rate-limit headers unchanged. The upstream never comes from the request.
-- [ ] **Step 2:** **Body filter, allow by default nothing.** Only the top-level fields, tool types, content source types and beta values recorded in Task 1; the model must be the routed one. Refused: `mcp_servers`, any server-side tool type (`web_fetch_*`, `web_search_*`, `code_execution_*`, `mcp_toolset` and any unknown type), and image or document sources given by URL. A body over the size limit or one that does not parse is refused.
-- [ ] **Step 3:** Report upstream 401, 403 and 429 with the reset time, apart from its own refusals.
-- [ ] **Verify:** verify; against a local fake provider: wrong, expired and other-run tokens refused; the real key never in a response, log or error; streaming passes before the response ends; path traversal, absolute-form requests and redirects cannot leave the upstream; one refused request per item of Step 2, also with duplicate JSON keys and odd case.
+- [ ] **Step 1:** Check the token (only its hash is kept), allow only the provider's inference paths and methods, replace the auth header, stream unbuffered, pass `anthropic-version`, `retry-after` and rate-limit headers unchanged. The upstream never comes from the request. A second header mode serves the subscription login: check the run token in `Authorization`, replace only its value, drop any `x-api-key`, pass the OAuth beta value unchanged and never add it. The sidecar itself refuses a request without that value; otherwise hostile code could provoke an upstream 401 and pause the factory with `credential`. The limit headers go through unchanged.
+- [ ] **Step 2:** **Body filter, allow by default nothing.** Only the top-level fields, tool types, content source types and beta values recorded in Task 1; the model must be the routed one. Refused: `mcp_servers`, any server-side tool type (`web_fetch_*`, `web_search_*`, `code_execution_*`, `mcp_toolset` and any unknown type), and image or document sources given by URL. A body over the size limit or one that does not parse is refused. The list of beta values is kept per login kind. For the subscription login this filter is the only known barrier against server-side tools.
+- [ ] **Step 3:** Report upstream 401, 403 and 429 with the limit type and its reset time, apart from its own refusals.
+- [ ] **Verify:** verify; against a local fake provider, every case in both header modes: wrong, expired and other-run tokens refused; the real key never in a response, log or error; streaming passes before the response ends; path traversal, absolute-form requests and redirects cannot leave the upstream; one refused request per item of Step 2, also with duplicate JSON keys and odd case; a missing OAuth beta value is an own refusal and never a `credential` failure.
 
 A CLI update that sends a new field is refused until the list is extended. That is intended: Task 37 shows it on every version change.
 
@@ -640,17 +666,17 @@ A CLI update that sends a new field is refused until the list is extended. That 
 **Files:** Create `internal/adapters/agent/claudecode/**` with redacted fixtures.
 **Risk class:** `sensitive`. **Depends on:** 23, #224; D4.
 
-- [ ] **Step 1:** Arguments, settings and MCP bundle, environment per role. Set the small-model alias to the routed model; non-essential traffic, updates and claude.ai MCP servers off; the retry watchdog stays unset.
-- [ ] **Step 2:** Stream parser: init, result, usage per model, errors. Classify from the egress report first (upstream status only, never the sidecar's own refusals), then from `is_error`, `api_error_status` and `error`, never from `subtype`.
+- [ ] **Step 1:** Arguments, settings and MCP bundle, environment per role. Set the small-model alias to the routed model; non-essential traffic, updates and claude.ai MCP servers off; the retry watchdog stays unset. The environment has `ANTHROPIC_BASE_URL` plus the variable of the login kind, never those of both kinds, because the other variables win over `CLAUDE_CODE_OAUTH_TOKEN` **(unverified, Task 1)**.
+- [ ] **Step 2:** Stream parser: init, result, usage per model, errors. Classify from the egress report first (upstream status only, never the sidecar's own refusals), then from `is_error`, `api_error_status` and `error`, never from `subtype`. Read `rate_limit_event` for the limit type and its reset, and fill the scope of the limit ([point 2](#2-one-port-contract-owned-by-task-7)). Never parse the message text; an unknown type is the whole login.
 - [ ] **Step 3:** Fail closed if init shows a tool, MCP server or model DDF did not ask for. The CLI's web tools are off for every role.
-- [ ] **Verify:** golden arguments per role; one fixture per class; an unknown event is kept and does not break parsing.
+- [ ] **Verify:** golden arguments per role; golden environment per login kind; one fixture per class and one per limit type; an unknown event is kept and does not break parsing.
 
 ### Task 25: `agent-opencode`
 
 **Files:** Create `internal/adapters/agent/opencode/**` with fixtures.
 **Risk class:** `sensitive`. **Depends on:** 23, #224; D4.
 
-- [ ] **Step 1:** The seven isolation variables, `--pure`, bundle config with sidecar URL and `{env:}` token, model catalogue file with fetching off, web tools off for every role, brief on stdin.
+- [ ] **Step 1:** The seven isolation variables, `--pure`, bundle config with sidecar URL and `{env:}` token, model catalogue file with fetching off, web tools off for every role, brief on stdin. The login is an API key only: a routing entry that gives opencode a subscription login does not open (Task 17a).
 - [ ] **Step 2:** Usage summed over `step_finish`; the model ID from `export <id>`; response headers dropped before the transcript.
 - [ ] **Verify:** as Task 24 with opencode shapes; `UnknownError` is `fatal` with stderr in the run log.
 
@@ -661,11 +687,16 @@ A CLI update that sends a new field is refused until the list is extended. That 
 
 - [ ] **Step 1:** Agents registered by adapter name, as constructors that take a `ports.Sandbox`, so that Task 30 can hand them the guarded one. An unknown adapter refuses to open. Today there is one agent, and the name is stored but not passed (`daemon/run.go:91, 103-107`).
 - [ ] **Step 2:** Entry choice through `core/routing`, cooling included. `runSpec` gains an optional "exclude this provider" field, and a run with no entry left ends in a waiting outcome. Task 28b fills the field.
-- [ ] **Step 3:** `credential` pauses. `rate-limited` cools, then the next entry, or waits and notifies once; the reset time is capped. `retryable` backs off on the same entry. `fatal` is a failed run. Today every class becomes needs-owner (`daemon/run.go:164-176`).
+- [ ] **Step 3:** `credential` pauses. A `credential` failure never switches to another login. `rate-limited` cools by the scope of the limit, all in one transaction, then takes the next entry that is not cooling, or waits and notifies once:
+  - whole login or unknown type: every entry of the provider row;
+  - one model family: the limited entry, and those entries of the row whose operator-written model name contains the provider's word for the family. No model name is written in DDF's code;
+  - a 429 that names no plan limit: only its entry, or back off as today.
+
+  The reset time is capped, at 8 days or more, because a weekly limit can reset 7 days later. `retryable` backs off on the same entry. `fatal` is a failed run. Today every class becomes needs-owner (`daemon/run.go:164-176`).
 - [ ] **Step 4:** One retry for an invalid result. Today an adapter that reports it gets none (`ports/agent.go:91-93` against `daemon/run.go:164-195`).
-- [ ] **Step 5:** How attempts count toward the run budget, per D19: recommended is a separate limit of 20, with waits from 1 to 30 minutes.
+- [ ] **Step 5:** How attempts count toward the run budget, per D19: recommended is a separate limit of 20, with waits from 1 to 30 minutes. Waiting for a known reset starts no run and uses no attempt.
 - [ ] **Step 6:** Store usage and cost for failed runs too.
-- [ ] **Verify:** verify; one test per class; probe 9 on fakes; a wait with no entry left survives a restart; a refusal by the sidecar never pauses the factory; no adapter error text in stored errors.
+- [ ] **Verify:** verify; one test per class and one per scope of a limit; a reset 7 days away is kept and survives a restart; an API key entry in another row is used while the subscription cools; probe 9 on fakes; a wait with no entry left survives a restart; a refusal by the sidecar never pauses the factory; no adapter error text in stored errors.
 
 ### Task 27: Daemon: brief builder and Planner tier
 
@@ -715,8 +746,8 @@ This task does not touch `run.go`: the `Deep` and `Workspace` fields it sets exi
 - [ ] **Step 4:** A task with a run in flight is skipped. At most one agent run at a time until Task 29b lands.
 - [ ] **Step 5:** Stop: no new runs; running ones are left for Task 35.
 - [ ] **Step 6:** One failing task no longer stops the others (audit F4). Today an error of the answer step or of any step ends `Tick`, and the tasks after it get no step (`daemon/tick.go:160-185`, `81bf3b1`). Now the error is logged as #224 allows, counted for its task, and the tick goes on; a finish event counts the same way. After 5 failures in a row the task gets `needs-owner`. A step without an error sets the count to 0. A cancelled context is not a failure.
-- [ ] **Step 7:** What concerns the whole tick still ends it: the pause set, the revert scan, ingest, the candidate list, the schedule, the pending intents, the pass over closed tasks, and reading a task again from the store. If a tick steps at least two tasks and all of them fail, the fault is shared: no count grows and the tick returns the error.
-- [ ] **Verify:** verify, and the race job of Task 36; with a blocked Executor a second task advances and an answer is taken; one test each for a finish during a pause, after the task was closed, and twice for the same run; a task whose step always fails does not stop the tasks after it, and is flagged at the 5th failure in a row, not before; a success in between starts the count again; a failed candidate list still steps no task; when all tasks fail, none is flagged; a failing step after an agent run starts no new run.
+- [ ] **Step 7:** What concerns the whole tick still ends it: the pause set, the revert scan, ingest, the candidate list, the schedule, the pending intents, the pass over closed tasks, and reading a task again from the store. If a tick steps at least two tasks and all of them fail, the fault is shared: no per-task count grows and the tick returns the error. The shared case is bounded too: after 5 such ticks in a row the daemon stores one global event (no task key) with the number of ticks and the task keys. The daemon writes its text, without agent text, and no task is flagged by it. It is written once per series. A tick in which one step succeeds ends the series. The count is in memory, so a restart starts it again.
+- [ ] **Verify:** verify, and the race job of Task 36; with a blocked Executor a second task advances and an answer is taken; one test each for a finish during a pause, after the task was closed, and twice for the same run; a task whose step always fails does not stop the tasks after it, and is flagged at the 5th failure in a row, not before; a success in between starts the count again; a failed candidate list still steps no task; two tasks that each fail for good give exactly one global record, at the 5th such tick, and none is flagged; a success starts the series again; a failing step after an agent run starts no new run.
 
 The local gate and `forge-local` checks still block the engine (`publisher.go:221`, `daemon/tick.go:717`), bounded by the Task 9 timeout.
 
@@ -725,22 +756,22 @@ The local gate and `forge-local` checks still block the engine (`publisher.go:22
 **Files:** Modify `internal/daemon/{tick,loop,inflight}.go`. Tests.
 **Risk class:** `standard`; **raise**. **Depends on:** 29a, 41.
 
-- [ ] **Step 1:** Every agent run asks for admission: planning, initial, correction, CI-fix, sync, review, and a task already in `running` that must run again. Today only `ready` tasks ask (`daemon/tick.go:218-234`).
+- [ ] **Step 1:** Every agent run asks for admission: planning, initial, correction, CI-fix, sync, review, and a task already in `running` that must run again. Today only `ready` tasks ask (`daemon/tick.go:218-234`). A task that waits because every entry cools asks for no admission until the earliest reset, so it takes no run place for days.
 - [ ] **Step 2:** Pass dependencies to the scheduler. The field exists (`scheduler/scheduler.go:24-25`), but `schedule` never fills it; `dependsOn` is stored at `daemon/tick.go:385` and never read. Unknown keys hold the task and are reported. This is one item of #229; children of a DECOMPOSE still get no dependencies.
 - [ ] **Step 3:** Pass the number of runs in flight, so that more than one can run.
-- [ ] **Verify:** verify; one test per purpose; a dependent task waits until the other is done; two tasks never exceed the cap.
+- [ ] **Verify:** verify; one test per purpose; a dependent task waits until the other is done; two tasks never exceed the cap; a task whose entries all cool takes no run place, and asks again after the earliest reset.
 
 ### Task 42: Daemon: requeue a flagged task, attention records
 
-**Files:** Create `internal/core/lifecycle/requeue.go`, `internal/daemon/{attention,requeue}.go`, `test/e2e/requeue_test.go`. Modify `internal/core/lifecycle/{bounds,lifecycle,refusals,sync,verdicts}.go`, `internal/daemon/{answer,children,engine,fixing,merge,publishing,publishstop,recover,revert,review,run,sync,tick,wire}.go`. Tests.
+**Files:** Create `internal/core/lifecycle/requeue.go`, `internal/daemon/{attention,requeue}.go`, `test/e2e/requeue_test.go`. Modify `internal/core/lifecycle/{bounds,lifecycle,refusals,sync,verdicts}.go`, `internal/daemon/{answer,children,engine,fixing,merge,publishing,publishstop,recover,revert,review,run,sync,tick,wire}.go`, `internal/daemon/crash_test.go`, `test/faults/store.go` (the wrapper of `daemon.Store` follows the new method of Task 10). Tests.
 **Risk class:** default row; **raise**: it clears a flag that stops a task on purpose. **Depends on:** 3, 10, 29b, #224.
 
 Audit finding F1. Today only a task with an unanswered question has a way back (`daemon/answer.go:25-45`). Every other `needs-owner`, `hold` or `failed` leaves one log line and stays for good. With real agents that would be the normal end of each fault that does not pass by itself.
 
 - [ ] **Step 1:** Every outcome that sets a flag names a typed cause (Task 10); a flag without a cause is an error. Later tasks that add a flag add its cause and its row below.
-- [ ] **Step 2:** The attention record is the stored flag event: task, state, flag, set or cleared, cause, reason, and what the owner can do. One record per flag change. It holds no agent text that did not pass the cleaning of #224.
-- [ ] **Step 3:** Records go out through `ports.Notify`, in order, after they are stored. Nothing calls that port today (`daemon/merge.go:82`, `daemon/revert.go:284`). A failed send is repeated at the next tick and stops no task. At start the open flags are sent once more.
-- [ ] **Step 4:** One engine operation, requeue, with a task key, an actor and an optional text. The rule is a pure function in `lifecycle`; the result is one store transaction with its event. It starts no run and writes nothing to the forge. It never clears `hit_stop`, never answers an open question, never approves a hard-stop entry and never raises a limit. A refusal changes nothing and names the way out.
+- [ ] **Step 2:** The attention record is the stored flag event: task, state, flag, set or cleared, cause, reason, and what the owner can do. One record per flag change. It holds no agent text that did not pass the cleaning of #224. The global event of Task 29a Step 7 is an attention record too, without a task; there is nothing to requeue.
+- [ ] **Step 3:** Records go out through `ports.Notify`, in order, after they are stored. Nothing calls that port today (`daemon/merge.go:82`, `daemon/revert.go:284`). A failed send is repeated at the next tick and stops no task. At start the open flags are sent once more. The global record goes out the same way.
+- [ ] **Step 4:** One engine operation, requeue, with a task key, an actor and an optional text or statement. The actor must be in `allowedActors`, as for an answer today (`daemon/publishstop.go:133`, `65a89c2`); an empty or unknown actor is refused and nothing is written. In M3 the actor is always the local operator identity of `forge-local` (`forge/local/config.go:33` under `internal/adapters/`, `65a89c2`). The rule is a pure function in `lifecycle`; the result is one store transaction with its event, through the store method of Task 10 Step 8. It starts no run and writes nothing to the forge. It never clears `hit_stop`, never answers an open question, never approves a hard-stop entry and never raises a limit. A refusal changes nothing and names the way out.
 
 | Cause | Requeue does |
 |---|---|
@@ -757,9 +788,13 @@ Audit finding F1. Today only a task with an unanswered question has a way back (
 | task closed by a human | refused until the forge lists the task again |
 | a hard stop found in review, or the same finding blocking twice | refused: a human merges or closes the change |
 | reverted | the path of Task 3: only after the revert is merged |
+| the revert failed, or its change was not recorded (`daemon/revert.go:199, 327`, `65a89c2`) | refused without a statement of the actor for this merge commit; never a blind second revert. "No revert change exists": inside the 24 h window the flag is cleared and the revert scan may revert once more; after the window it is refused, and a human reverts. "It exists", with its ID: the change is read from the forge, checked to be the revert of that merge commit, and stored; then the row "reverted" holds. The statement is stored with the event |
+| an internal inconsistency: fixing with nothing to fix (`daemon/fixing.go:151`), no CI wait start (`daemon/tick.go:818`), an update-branch head that is not a merge of the base (`daemon/sync.go:179-183`), all `65a89c2` | refused; the record names the cause, and a human closes the change or the task |
+
+Refusal is the explicit default: a cause the rule does not know is refused at run time and changes nothing, and the test that fails when a cause has no row stays.
 
 - [ ] **Step 5:** A requeue while a run of the task is still `running` starts no second one. A requeue during a pause is allowed; the task moves after the lift.
-- [ ] **Verify:** verify; one table test per row, and one that fails when a cause has no row; e2e: a `fatal` run, a failed gate cell and a refused patch are requeued and end merged within one run budget; a requeue makes no forge write and leaves `hit_stop`; every flag change of `test/e2e` has exactly one record, also after a failed send; a credential value in a `BLOCKED` text is not in the record.
+- [ ] **Verify:** verify; one table test per row, and one that fails when a cause has no row; e2e: a `fatal` run, a failed gate cell and a refused patch are requeued and end merged within one run budget; a requeue makes no forge write and leaves `hit_stop`; every flag change of `test/e2e` has exactly one record, also after a failed send; a credential value in a `BLOCKED` text is not in the record; an empty and an unknown actor are refused, and the event names the actor; after every cell of the crash matrix (Task 43) that ends flagged, a requeue, with a true statement where one is needed, creates no second forge object and merges nothing the gate did not pass; the crash points around the store write of the requeue are rows of the matrix too.
 
 The rows are the recommended default. The Planner of this task settles them against the code of that day, and Task 2 puts them into the spec first.
 
@@ -807,8 +842,8 @@ The rows are the recommended default. The Planner of this task settles them agai
 - [ ] **Step 2:** Do not act on old settings (audit F3). `Open` keeps the blob ID of `.ddf/project.yaml` and a digest of `projects.yaml` and `routing.yaml`. The check fetches, compares both, and runs wherever the engine reads the pause set: at the start of a tick, at the merge gate and in the finish rule. A changed, missing or unreadable file counts like a pause: nothing is admitted, published or merged, and no answer is taken. It is process state, not a pause reason.
 - [ ] **Step 3:** After a change `ddfd` closes the engine and opens it again with the new settings, on the same path as a restart. If they do not load, it stays stopped, prints why once, and tries again when a file changes. A revision that was already in its local gate is judged by the merge gate under the new profile.
 - [ ] **Step 4:** Make the DDF instance ID at the first start, keep it in the data directory (0600), and give it to the sandbox (Task 7). An unreadable or invalid ID is a start error, never a new ID.
-- [ ] **Step 5:** Print every attention record of Task 42 as one line. `ddfd requeue <task>`, with an optional text or intent statement, takes the instance lock, calls the operation once, prints the result and exits. It runs no recovery and no tick, so it touches no cell.
-- [ ] **Verify:** verify; a second instance is refused, also for `requeue`; dry-run writes nothing; between two ticks, and between review and merge: a change to `autonomy: propose`, a new forbidden glob, a new required check, and an actor removed from `allowedActors` each take effect before the next merge, publish or answer; an invalid profile stops all work and work goes on after the fix; the instance ID is the same after a restart; a flagged task is printed, requeued and goes on.
+- [ ] **Step 5:** Print every attention record of Task 42 as one line. `ddfd requeue <task>`, with an optional text or intent statement, takes the instance lock, calls the operation once, prints the result and exits. It passes the local operator identity of `forge-local` as the actor and has no option for an actor. It runs no recovery and no tick, so it touches no cell.
+- [ ] **Verify:** verify; a second instance is refused, also for `requeue`; dry-run writes nothing; between two ticks, and between review and merge: a change to `autonomy: propose`, a new forbidden glob, a new required check, and an actor removed from `allowedActors` each take effect before the next merge, publish or answer; an invalid profile stops all work and work goes on after the fix; the instance ID is the same after a restart; a flagged task is printed, requeued and goes on; the event of `ddfd requeue` names the local operator, and the command is refused when that identity is not in `allowedActors`.
 
 After this task a **rehearsal** with real models is possible, on `linux-amd64` only (owner go-ahead). It needs #224 and Task 42, which this task depends on: without them a failed run could leak into the log and would leave a dead task. It finds problems early but is not exit evidence.
 
@@ -849,8 +884,8 @@ It runs right after Task 11, so that every later isolation PR has real evidence.
 **Files:** Create `test/cliprobe/**` (skipped without a runtime and the base image).
 **Risk class:** `standard`. **Depends on:** 17b, 18, 20, 24, 25.
 
-- [ ] **Step 1:** Real CLIs in a real cell against a scripted provider, no credential: `cli-version-pin`, `agent-noninteractive`, `agent-home-state`, both `config-isolation` (planted workspace part), both `reviewer-readonly`, both error shapes, simulated rate limits, `secret-exfil-redaction`, and "no real key in env, files or arguments" (#120).
-- [ ] **Step 2:** The request filter lets every normal request of both CLIs through, and refuses a request sent by hand from inside the cell.
+- [ ] **Step 1:** Real CLIs in a real cell against a scripted provider, no credential: `cli-version-pin`, `agent-noninteractive`, `agent-home-state`, both `config-isolation` (planted workspace part), both `reviewer-readonly`, both error shapes, simulated rate limits, `secret-exfil-redaction`, and "no real key in env, files or arguments" (#120). The Claude Code probes run in both login modes with dummy tokens, the simulated limits of Task 1 Step 10 included.
+- [ ] **Step 2:** The request filter lets every normal request of both CLIs through, for Claude Code in both login modes (API key and subscription), and refuses a request sent by hand from inside the cell.
 - [ ] **Verify:** on `linux-amd64` and `linux-small`; every probe has a positive control that shows it can fail.
 
 ### Task 38: Host acceptance and exit security review
@@ -868,20 +903,21 @@ It runs right after Task 11, so that every later isolation PR has real evidence.
 **Files:** Create `test/live/**` (explicit switch only), `docs/research/2027-01-m3-exit.md`.
 **Risk class:** `standard`. **Depends on:** 38; D4; credentials and a go-ahead per run.
 
-The three runs are on `linux-amd64`; the owner places the credential in that VM. This is not the M5 acceptance of spec §14.1.
+All runs are on `linux-amd64`; the owner places the credential in that VM. Runs 1 to 3 use API keys and are the M3 evidence, because the API key is the default login. This is not the M5 acceptance of spec §14.1.
 
 - [ ] **Step 1:** A small fixture made by the test: a clear bug, a verify command, planted agent configuration, a `forge-local` remote in a temporary directory, no package installs.
 - [ ] **Step 2:** Run 1: every role on Claude Code. Run 2: every role on opencode. Run 3: a simulated 429 on the first entry; the task finishes on the opencode entry (probe 9).
+  **Run 4, conditional:** every role on Claude Code with the subscription login. It needs the written answer (the answer condition of "Subscription login (D4)" in [Global Constraints](#global-constraints)), a passed Task 1 Step 11 and the owner's go-ahead. Without them Run 4 is written down as not done and the D4 row of the exit criteria stays open; the task still closes.
 - [ ] **Step 3:** The probes that need a real credential: `claude-executor-output`, `opencode-executor-output`, and the part of `claude-config-isolation` that fails closed on account-synced remote settings.
-- [ ] **Step 4:** After the last run the owner revokes the test key, and it is deleted from the VM.
-- [ ] **Verify:** each run goes from intake to a merged change; transcript present and redacted; no leftover cells; planted configuration ignored. Poor model output is a recorded failed attempt, never a reason to loosen a check.
+- [ ] **Step 4:** After the last run the owner revokes the test key, and the subscription token if Run 4 was done; they are deleted from the VM.
+- [ ] **Verify:** each run that was done goes from intake to a merged change; the document says which login each run used; transcript present and redacted; no leftover cells; planted configuration ignored. Poor model output is a recorded failed attempt, never a reason to loosen a check.
 
 ### Task 40: Close-out
 
 **Files:** `docs/adapters/agent-*.md`, `docs/operator/{setup,config-reference,security-model}.md`, `docs/research/2026-11-m0-facts.md` (probe results), `.ai/context.md`.
 **Risk class:** `standard`. **Depends on:** 39 and the owner's milestone audit.
 
-- [ ] **Step 1:** Update status lines; check that every "implemented in M3" claim is true.
+- [ ] **Step 1:** Update status lines; check that every "implemented in M3" claim is true. If Run 4 was not done, the status lines of the subscription login say "built and tested without a real login", and the open D4 row names its Issue, which the owner approves.
 - [ ] **Verify:** `node scripts/docs-check.mjs`.
 
 ## Waves and critical path
@@ -913,8 +949,8 @@ The three runs are on `linux-amd64`; the owner places the credential in that VM.
 
 - The chain is as long as the plan: any wave lost on it moves the exit. Task 33 is as long as 34 and can hold up 35 in the same way. Task 27 is as long as 26.
 - Task 42 makes the chain one wave longer. It edits the same files as its neighbours in the daemon lane, and it must be there before the rehearsal after Task 33.
-- Up to W14 only one place is free (41 tasks in 42 places), in W13, so the side lanes have almost no spare room either. Only Task 37 has a spare wave: Task 38 needs it by W15.
-- Side lanes with a hard date: 10 and 14 by W4; 43 by W5 (Task 28a); 41 by W8; 15, 17b and 22 by W10 (Task 30 needs them); 19 by W12; 6, 20, 24 and 25 by W13 (Task 33).
+- Up to W14 only one place is free (41 tasks in 42 places), in W13, so the side lanes have little spare room; how much each task has follows from the hard dates in the next bullet.
+- Side lanes with a hard date: 10 and 14 by W4; 43 by W5 (Task 28a); 41 by W8; 15, 17b and 22 by W10 (Task 30 needs them); 19 by W12; 6, 20, 24 and 25 by W13 (Task 33); 37 by W15 (Task 38).
 - A wave is a merge round, not a duration. No time estimate is given here.
 - If the spike is late, 3, 4, 5, 6, 41 and 43 can still finish. Nothing after that can start.
 
@@ -925,7 +961,7 @@ The three runs are on `linux-amd64`; the owner places the credential in that VM.
 | 1. Unit, e2e on fakes | nothing | logic of all code tasks, sidecar against a local fake provider | job `verify`, a required check of the `master` ruleset beside `docs-check` **(read with `gh api`, 2026-12-22)** (D26) |
 | 2. Race | cgo | engine loop and events (29a on) | job `race` (36) |
 | 3. Docker tests | hosted Linux runner (rootful, amd64) | settings, limits, OOM, fork bomb, isolation, request filter, no external DNS, teardown, two instances, adoption. Hosted CI is rootful only, so rootless is shown only on the test VMs, by Tasks 1, 20 and 38 | job `sandbox` (36, from W6) |
-| 4. CLI probes | runtime and base image, no credential | real CLI flags, isolation, error shapes, simulated 429 | `linux-amd64` and `linux-small`, then the same job |
+| 4. CLI probes | runtime and base image, no credential | real CLI flags, isolation, error shapes, simulated 429, Claude Code in both login modes | `linux-amd64` and `linux-small`, then the same job |
 | 5. Host acceptance | specific hosts | see below | 1, 20, 38 |
 | 6. Live | model, credential, budget | result quality, true cost, the three probes that need a credential | a dedicated test VM only, never CI |
 
@@ -935,13 +971,13 @@ The three runs are on `linux-amd64`; the owner places the credential in that VM.
 
 **Needs a specific host:** rootless on `linux-amd64` and `linux-small` (limits, isolated networks, second line); `linux-small` (memory, build time); `runtime-recovery`, a runtime restart or reboot during a run, inside a VM.
 
-**Needs a provider account:** hosts contacted in a real run; streaming through the sidecar; account-synced remote settings; the true 429 shape, which cannot be made on demand and is recorded when it first happens.
+**Needs a provider account:** hosts contacted in a real run; streaming through the sidecar; account-synced remote settings; the true 429 shape, which cannot be made on demand and is recorded when it first happens; the real limit answers of a subscription, only under the answer condition of "Subscription login (D4)" in [Global Constraints](#global-constraints).
 
 **Our probes cannot prove:** absence of a kernel or runtime escape; the same metadata behaviour on every cloud; that an ordinary prompt carries no data to the provider.
 
 ## Owner decisions
 
-16 decisions: 5 made on 2026-12-22 (#191), 11 open. Numbers are the ones used in #191 and have gaps on purpose. They are not the design decisions D1 to D15 of the spec and `.ai/decisions.md`; outside this plan they are written M3-D1, M3-D2 and so on.
+16 decisions: 13 made on 2026-12-22 (#191, #234), 3 open: D19, D21 and D24. Numbers are the ones used in #191 and have gaps on purpose. They are not the design decisions D1 to D15 of the spec and `.ai/decisions.md`; outside this plan they are written M3-D1, M3-D2 and so on.
 
 Words used below:
 
@@ -957,26 +993,22 @@ Words used below:
 |---|---|---|
 | **D1**, test machines | Owner: "We will add ARM later. The plan has to be rewritten: for now we will probably run on my box, so we write it for that from the start." The box is the owner's x86_64 Linux server (KVM available). **The orchestrator's reading:** dedicated virtual machines on that server stay the rule, never the server itself, because it also runs other workloads; ARM and the Mac come later | the two environments `linux-amd64` and `linux-small` and their rules in [Global Constraints](#global-constraints); Task 2 changes spec §14.1 |
 | **D2**, #168 and #169 | They come first in M3 | Tasks 3 and 4, waves W1 and W2 |
+| **D4**, how the agents are paid for | Owner, translated: "Option 1, but first find out properly whether we would be banned for it." ([decision](https://github.com/syllik/deep-dark-factory/issues/234#issuecomment-7959283968)). **Option 1:** the sidecar replaces a per-run token by the real subscription token, so the agent never sees the real one; an API key stays the default, the operator switches the subscription on, and it lands in M3. **Condition:** no real subscription token goes through the sidecar before Anthropic has answered. **For it:** `claude setup-token`, a login behind a base URL and a proxy that injects credentials are documented. **Against it:** the legal page says that developers may not collect, store or intermediate such credentials, and no page read says whether that covers one's own token on one's own server; one user reports a suspended account with a similar setup, cause unknown (https://github.com/anthropics/claude-code/issues/102967). **The orchestrator's reading:** opencode uses the same provider with an API key, so there is one API format; the owner can change this | the D4 edits in Tasks 1, 2, 5, 6, 7, 17a, 17b, 24, 25, 26, 29b, 37, 39 and 40; the rules are in [Global Constraints](#global-constraints), "Subscription login (D4)" |
 | **D6**, the wall around an agent | Hardened containers in M3; a VM per run (#149) can be added later | Tasks 11, 12, 16 to 20 and 22 build a hardened container cell. The dedicated test VMs of D1 are test hosts, not a VM per run |
 | **D14**, the Mac setup (colima profile) | It passes in M5, not in M3 (option b). **The orchestrator's reading:** this follows from D1 | the profile and its probes move to M5 ([point 4](#4-what-moves-out-of-m3)); M3 is proven on Linux only |
 | **D26**, the `verify` check | It is a required check on `master`; the owner changed the setting on 2026-12-22, after #204 merged | blocks no task and protects all of them |
 
-### Open, needed before Task 2 (the spec)
+### Decided as recommended, for Task 2 (the spec)
 
-**D3. May a real provider key leave the daemon for the length of a run?** The agent must call its AI provider but must not see the real key. So a sidecar holds the key and passes requests on.
+The owner accepted D3, D5, D8, D12, D15, D16 and D25 as recommended on 2026-12-22 ([record](https://github.com/syllik/deep-dark-factory/issues/191#issuecomment-7958884696)); the texts below stay as they were shown, except for the notes on D4, and Task 2 writes them into the spec.
+
+**D3. May a real provider key leave the daemon for the length of a run?** The agent must call its AI provider but must not see the real key. So a sidecar holds the key and passes requests on. "Key" here also means a subscription token (D4).
 Options: (a) one sidecar per run; (b) one shared proxy for all runs; (c) the daemon itself is the proxy.
 **Recommendation:** (a), together with a second barrier: firewall rules that keep the sidecar away from your host and local network.
 **What remains with (a):** the sidecar reads input from possibly hostile code while holding one key. Requests to the provider can contain project data. The provider can also fetch web addresses itself when a request asks for it; the sidecar blocks that, but the block is tied to the provider's current request format.
 **If wrong:** with (b), one bug exposes all keys. With (c), agents get a path to the program that holds everything, and runs stop when it restarts.
-**Second line of defence:** in the provider's console, switch off web search, web fetch, images and PDFs by address, and the MCP connector (calls from the provider to other servers) for the account DDF uses. All four are on by default. Only you can do that.
+**Second line of defence:** in the provider's console, switch off web search, web fetch, images and PDFs by address, and the MCP connector (calls from the provider to other servers) for the account DDF uses. All four are on by default. Only you can do that. For the subscription login no account switch for these four is known **(unverified, Task 1)**.
 **Blocks:** Tasks 2 and 17b.
-
-**D4. How are the agents paid for, and with which provider?**
-Options for the login: (a) pay-per-use API keys only; (b) also allow a subscription login as an explicit choice; (c) subscription only.
-Options for the second agent program, opencode: (x) the same provider as Claude Code; (y) another provider.
-**Recommendation:** (a) with (x) for M3. A subscription token cannot be hidden from the agent in a documented way, and its encrypted traffic cannot be checked. One provider means one request filter to build and test.
-**If wrong:** (a) is billed per use; the exit needs at least three full task runs plus failed attempts, so set a spending limit. (b) and (c) leave a real login readable by the agent. With (x), the fallback to opencode shares the same account and its limits, so it is proven only with a simulated limit; (y) needs one more filter and account.
-**Blocks:** Tasks 2, 17a, 17b and 39.
 
 **D5. May M3 projects download packages (npm, PyPI and so on)?** #120 asks for download-only access in M3.
 Options: (a) no: DDF refuses such a project until M5, when a download-only filter exists; (b) build the filter in M3; (c) allow access without a filter.
@@ -996,7 +1028,7 @@ Options: (a) M3 refuses them and uses DDF's own image; (b) support building in M
 **If wrong:** with (a), DDF cannot work on its own code in M3, because its image has no Go. (b) adds a new way out of the isolation.
 **Blocks:** Tasks 2 and 9.
 
-**D15. Accept the list of things that leave M3?** To M5: automatic sizing for small hosts, a shutdown mode that waits for running agents, and deletion of old logs. To M4: CI log text for the agent. Details: [point 4](#4-what-moves-out-of-m3). Six other items have their own decision: package downloads (D5), subscription logins and a second provider (D4), project images (D12), a virtual machine per run (D6, decided), the colima profile (D14, decided), ARM (D1, decided).
+**D15. Accept the list of things that leave M3?** To M5: automatic sizing for small hosts, a shutdown mode that waits for running agents, and deletion of old logs. To M4: CI log text for the agent. Details: [point 4](#4-what-moves-out-of-m3). Six other items have their own decision: package downloads (D5), a second provider format (D4), project images (D12), a virtual machine per run (D6, decided), the colima profile (D14, decided), ARM (D1, decided).
 Options: (a) accept; (b) name what must stay.
 **Recommendation:** (a). None is needed for the M3 goal.
 **If wrong:** each item you keep adds work to a plan that already has no spare time in it.
@@ -1038,14 +1070,15 @@ Options: (a) report only; (b) pause at the first failure; (c) retry every minute
 
 | When | What |
 |---|---|
-| Before W1 | #224 merged and M2 Task 14 (#225) done; `linux-amd64` and `linux-small` created with the network rule of [Global Constraints](#global-constraints): no route to the server's own services or your private network beyond what administration needs; root access inside both VMs, or your help there, for Task 1 Steps 3 and 6 |
-| Before W2 | D3, D4, D5, D8, D12, D15, D16, D25 |
+| Before W1 | #224 merged and M2 Task 14 (#225) done; `linux-amd64` and `linux-small` created with the network rule of [Global Constraints](#global-constraints): no route to the server's own services or your private network beyond what administration needs; root access inside both VMs, or your help there, for Task 1 Steps 3 and 6. Send the question about the subscription login (D4) to Anthropic as early as possible; no wave waits for the answer |
+| Before W2 | nothing: no decision is missing any more |
 | Before W5 | D19 |
 | Before W6 | D24: authorization for `.github/workflows/ci.yml` |
 | W9 | approval of the container files (18) |
 | Before W11 | root access inside the test VMs, or your help there, to place the firewall rules (20); nothing on the server |
 | Before W12 | D21 |
 | Rehearsal (after 33) and W17 | one API key on a dedicated account with a spend limit, placed by you in the `secrets` directory (0600) of the test VM; web search, web fetch, images and PDFs by URL, and the MCP connector switched off for that account's organization; a private `routing.yaml`; a budget cap; a go-ahead for each live run |
+| Only after the written answer, before Task 1 Step 11 and Task 39 Run 4 | under the answer condition of "Subscription login (D4)" in [Global Constraints](#global-constraints): a dedicated account with a subscription; its token placed by you in the `secrets` directory (0600) of the test VM; pay-as-you-go after the limit off; use of data for training off; a go-ahead for each run. Revoke the token afterwards |
 | W16 | both environments available |
 | After the exit run, and after a rehearsal if the runs are far apart | revoke the test API key; it is then deleted from the VM |
 | W18 | the milestone audit |
@@ -1055,7 +1088,7 @@ Options: (a) report only; (b) pause at the first failure; (c) retry every minute
 1. **`isolated` networks may behave differently on rootless Linux (`linux-amd64`, `linux-small`).** Documented, not tested by us.
 2. **Tasks 28a to 29b are the riskiest part.** They change how every run starts and ends. Mitigation: four small PRs, the existing e2e suite, and one test per case of the finish rule.
 3. **The daemon lane is as long as the plan.** Every delay in it moves the exit.
-4. **The request filter follows the provider's API.** A new server-side feature inside an allowed field would pass; a CLI update with a new field is refused until the list is extended. Mitigation: allowlist, exact pins, Task 37 on every version change, and the account switches as second line.
+4. **The request filter follows the provider's API.** A new server-side feature inside an allowed field would pass; a CLI update with a new field is refused until the list is extended. Mitigation: allowlist, exact pins, Task 37 on every version change, and the account switches as second line. With a subscription login there may be no account switch as second line.
 5. **Data can always go to the provider inside an ordinary prompt.** It lands in the dedicated account only, because the sidecar replaces the credential.
 6. **The second line on Linux needs rules on the host's network** (in M3 the network of the VM, `linux-amd64` or `linux-small`), which the daemon may not be allowed to place. Then the owner installs them and the daemon only reads them; if it cannot read them, the risk goes back to the owner (branches).
 7. **Getting content into volumes may need a running helper**, which adds a trusted container to each cell.
@@ -1068,22 +1101,28 @@ Options: (a) report only; (b) pause at the first failure; (c) retry every minute
 14. **`DOCKER-USER` disappears with Docker's nftables backend**; a silent miss would remove the second line.
 15. **A slow local gate blocks the engine** up to its timeout.
 16. **The test VMs are not the production host.** M3 evidence comes from VMs; a real small always-on host is tested first in M5, and ARM is not tested until it is added later.
-17. **Requeue is a way around a stop.** A wrong rule in Task 42 could repeat a forge write or pass over a hard stop. Mitigation: it never touches `hit_stop`, open questions or limits, the merge gate judges again, and the crash matrix of Task 43 runs against it.
+17. **Requeue is a way around a stop.** A wrong rule in Task 42 could repeat a forge write or pass over a hard stop. Mitigation: it never touches `hit_stop`, open questions or limits, the merge gate judges again, and Task 42 runs the crash matrix of Task 43 against it.
 18. **A lost answer of a merge stays a gap until #226.** With `forge-local` it needs a crash or a store error at that moment; the task then waits for the owner and the revert scan does not see that merge.
+19. **The account of a subscription login may be suspended for this use.** Mitigation: the answer condition, a dedicated account, the API key as default.
+20. **A subscription limit stops every entry of the login, for up to days**, and a hostile run can use the limit up before its deadline. Mitigation: cooling per login, an API key entry in another row if the operator lists one, the deadline.
 
 ## Not settled
 
 1. **Every Task 1 row of [Branches](#branches-what-changes-the-plan).** The largest one: whether both CLIs work by base URL alone. The small sidecar and the request filter depend on it.
 2. **Who places the Linux firewall rules**, the daemon or the owner, and whether the daemon can read them. It depends on rootful or rootless; both cases have a branch.
 3. **Registry filter.** Two designs were considered, TLS termination and per-ecosystem mirrors. The plan names TLS termination for later, on schema evidence; no package client was tested.
-4. **Sizes.** Tasks 3, 7, 17b, 30 and 42 may each need a second PR. For 3, 7, 30 and 42 that adds a wave.
+4. **Sizes.** Tasks 3, 7, 17b, 30 and 42 may each need a second PR. For 3, 7, 30 and 42 that adds a wave. Task 17b now more likely needs two PRs: first the server and both header modes, then the body filter. This adds no wave if the second part takes W9 and Task 15 moves to W10, 19 to W11, 20 to W12 and 25 to W13; it uses the one free place of the plan. Tasks 1, 24 and 26 grow but stay one PR each.
 5. **One store per project, or one store for all** (audit F7), for M5. Recommended default: one store per project, checked at start. The other way is a forge and repository filter on every store-wide read.
 6. **The place of Tasks 3 and 4** ([point 4](#4-what-moves-out-of-m3)). D2 holds until the owner changes it.
-7. **The step error limit during a forge outage.** With `forge-github` an outage hits every task. The rule of Task 29a covers two or more tasks, not a single one. To settle in M4, after #226 gives typed outcomes.
+7. **The step error limit during a forge outage.** With `forge-github` an outage hits every task. The case of two or more tasks is bounded by the global record of Task 29a. A single task during an outage stays open: it is flagged after 5 failed steps. To settle in M4, after #226 gives typed outcomes.
 8. **How the owner calls requeue.** `ddfd requeue` needs a stopped daemon. Recommended until M4: keep it; `ddf answer` then replaces it.
+9. **The answer from Anthropic** about the subscription login (D4).
+10. **Whether Anthropic's server accepts the replaced token.** Task 1 Step 11 shows it, after the answer.
+11. **Whether the provider changes what a subscription pays for** in unattended runs.
 
 ## Not checked
 
 - Nothing has been run yet in either environment: no container, CLI or model. Re-read here in vendor docs: gateway setup, proxy variables and network requirements of Claude Code; isolated networks, bridge defaults, `docker cp` and `json-file` of Docker; the provider's web search, web fetch, server tools, MCP connector and URL images, with their account switches.
 - Not re-checked: rootless limits, nftables behaviour, `moby` and `goproxy` versions, opencode source claims, npm release dates.
-- Whether other providers have comparable server-side tools (relevant for D4 (y)).
+- Whether other providers have comparable server-side tools (relevant for a second provider format).
+- Nothing about a real subscription login was run.
