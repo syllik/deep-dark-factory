@@ -613,7 +613,7 @@ schemas/         role results, project.yaml, routing.yaml, projects.yaml
 templates/project/  .ddf/project.yaml, issue forms (task, request, bug), AGENTS.md skeleton
 ```
 
-- **manual-mode**: the procedure for an interactive LLM session without the daemon — same lifecycle, roles, bounds and policy; executor subagents with exact briefs; reviews in separate sessions; ≤3 correction batches. In manual mode a human always merges. DDF itself is built this way until M5.
+- **manual-mode**: the procedure for an interactive LLM session without the daemon — same lifecycle, roles, bounds and policy; one owner approval per task; executor subagents with exact briefs; reviews by fresh-context, read-only subagents started from a clean integration-branch checkout, or in separate sessions; ≤3 correction batches. In manual mode a human always merges. DDF itself is built this way until M5.
 - **supervisor-mode**: an interactive session that operates the factory through `ddf` (requests, answers, unblocking); it does not write code.
 - **handoff**: replaces dated local handoff files; state lives in the forge and `ddf status`; a handoff is one templated comment on a tracking task.
 - Docs are in English. Roles documentation links to `prompts/` instead of duplicating it.
@@ -787,3 +787,4 @@ Answers, evidence and probe definitions: `docs/research/2026-11-m0-facts.md`; de
 - 2026-11-29 Issue #174: §4.5 — `intents` gains operation `rerun-checks`: the one automatic CI rerun of a change head (§5.2) is a forge write with an intent, so a restart neither reruns twice nor skips it
 - 2026-11-29 Issue #175: §4.5 — `tasks` payload gains the children plan of a DECOMPOSE, so child creation through create-task intents survives a restart without duplicates (see .ai/decisions.md)
 - 2026-12-02 Issue #180: §6.4, §6.5 — a publish-time hard stop or path-policy refusal records an owner question; the answer reruns the Executor with it in the brief (`running`, or `fixing` with a stored change) and the Publisher publishes the rerun revision when all its hard-stop entries are approved (the refused patch is never stored, #146); forbidden paths are never authorized; `hit_stop` stays (see .ai/decisions.md)
+- 2026-12-22 Issue #206: §11 — manual mode: one owner approval per task; reviews may run as fresh-context, read-only subagents of the orchestrator as well as in separate sessions (see .ai/decisions.md)
