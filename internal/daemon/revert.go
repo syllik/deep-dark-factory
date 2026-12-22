@@ -29,11 +29,19 @@ const (
 	mergeCommitRoute
 	// mergeCommitOrphan checks for a forge revert that was never recorded.
 	mergeCommitOrphan
+	// mergeCommitRevert routes the checks of the merge of a revert change.
+	mergeCommitRevert
 )
 
+// eventRevertMergeRed is the global event of a merge commit of a revert change
+// that was red after its rerun; its Commits name that commit. It is stored
+// after the revert-red pause and keeps a resumed daemon from pausing again.
+const eventRevertMergeRed = "revert-merge-red"
+
 // mergeCommit is one DDF merge commit the revert scan visits: a merged
-// change of kind change of a task in done, with what the scan does with it.
-// revertID is the paired stored revert change of a resume.
+// change of kind change of a task in done, or a merged revert change
+// (mergeCommitRevert), with what the scan does with it. revertID is the paired
+// stored revert change of a resume.
 type mergeCommit struct {
 	task     model.Task
 	change   model.Change
@@ -42,8 +50,8 @@ type mergeCommit struct {
 }
 
 // revertScan applies the revert rule (spec §5.2 Revert,
-// lifecycle.md#revert) to the DDF merge commits of tasks in done, once per
-// live tick. It visits three sets:
+// lifecycle.md#revert) to the DDF merge commits of tasks in done and of revert
+// changes, once per live tick. It visits four sets:
 //   - resume: the task's latest merged change of kind change has a stored
 //     revert change created at or after its merge. The scan resumes at the
 //     reopen step whatever the merge age, with no check read and no routing,
@@ -57,6 +65,10 @@ type mergeCommit struct {
 //     merge. The forge revert change was opened but never recorded, so the
 //     task is flagged for the owner and stays in done; no forge write and no
 //     check read happen.
+//   - revert merge: a stored revert change merged within the window by DDF
+//     itself (daemonMerged), whatever the state and flags of its task. A red
+//     result is rerun once and then only pauses the daemon, once per commit:
+//     nothing is written to the task and a revert is never reverted.
 //
 // paused is the tick's pause read: while paused no check run starts, but an
 // in-flight revert still converges. Commits DDF did not merge are never read,
@@ -81,12 +93,30 @@ func (e *Engine) revertScan(ctx context.Context, paused bool) error {
 	}
 	var commits []mergeCommit
 	for _, t := range tasks {
-		if t.State != model.TaskStateDone || slices.Contains(t.Flags, model.TaskFlagNeedsOwner) || held[t.Key] {
-			continue
-		}
 		tc, err := e.storedChanges(ctx, t.Key)
 		if err != nil {
 			return fmt.Errorf("revert scan: %w", err)
+		}
+		for _, r := range tc.reverts {
+			if r.MergeSHA == "" {
+				continue
+			}
+			if r.MergedAt == nil {
+				return fmt.Errorf("revert scan: revert change %s has a merge sha without a merge time", r.ID)
+			}
+			if now.Sub(*r.MergedAt) > lifecycle.RevertRedWindow {
+				continue
+			}
+			own, err := e.daemonMerged(ctx, r)
+			if err != nil {
+				return fmt.Errorf("revert scan: %w", err)
+			}
+			if own {
+				commits = append(commits, mergeCommit{task: t, change: r, action: mergeCommitRevert})
+			}
+		}
+		if t.State != model.TaskStateDone || slices.Contains(t.Flags, model.TaskFlagNeedsOwner) || held[t.Key] {
+			continue
 		}
 		for i, c := range tc.merged {
 			rv, paired := revertOf(tc.reverts, c)
@@ -115,7 +145,7 @@ func (e *Engine) revertScan(ctx context.Context, paused bool) error {
 			if err := e.resumeReverted(ctx, mc.task, mc.change.MergeSHA, mc.revertID); err != nil {
 				return fmt.Errorf("revert scan: %w", err)
 			}
-		case mergeCommitRoute:
+		case mergeCommitRoute, mergeCommitRevert:
 			if !paused && !ranChecks && e.deps.Checks != nil {
 				ranChecks = true
 				if err := e.deps.Checks.RunChecks(ctx); err != nil {
@@ -199,6 +229,18 @@ func (e *Engine) flagOrphanRevert(ctx context.Context, mc mergeCommit) (bool, er
 	return false, nil
 }
 
+// daemonMerged reports whether DDF itself merged change c: a succeeded live
+// merge intent of its task has the merge SHA of c.
+func (e *Engine) daemonMerged(ctx context.Context, c model.Change) (bool, error) {
+	intents, err := e.deps.Store.ListIntents(ctx, c.Key)
+	if err != nil {
+		return false, err
+	}
+	return slices.ContainsFunc(intents, func(in model.Intent) bool {
+		return in.Operation == model.IntentOperationMerge && in.Status == model.IntentStatusSucceeded && !in.DryRun && in.NewSHA == c.MergeSHA
+	}), nil
+}
+
 // revertOf returns the stored revert change of the task created at or after
 // the merge of c.
 func revertOf(reverts []model.Change, c model.Change) (model.Change, bool) {
@@ -213,7 +255,8 @@ func revertOf(reverts []model.Change, c model.Change) (model.Change, bool) {
 // routeMergeCommit reads the required checks of one DDF merge commit and
 // applies lifecycle.RouteMergeCI to a red result: the one rerun, or the
 // revert (with the revert-red pause first when it is the second
-// DDF-attributed red within 24 h). Green or pending takes no action.
+// DDF-attributed red within 24 h). Red after the rerun on the merge of a
+// revert change only pauses, once per commit. Green or pending takes no action.
 func (e *Engine) routeMergeCommit(ctx context.Context, mc mergeCommit, now time.Time) error {
 	forge := e.deps.Forge
 	sha := mc.change.MergeSHA
@@ -229,9 +272,14 @@ func (e *Engine) routeMergeCommit(ctx context.Context, mc mergeCommit, now time.
 	if err != nil {
 		return err
 	}
-	rerun := slices.ContainsFunc(events, func(ev model.Event) bool {
-		return ev.Type == eventMergeCIRerun && slices.Equal(ev.Commits, []string{sha})
-	})
+	has := func(typ string) bool {
+		return slices.ContainsFunc(events, func(ev model.Event) bool {
+			return ev.Type == typ && slices.Equal(ev.Commits, []string{sha})
+		})
+	}
+	if mc.action == mergeCommitRevert && has(eventRevertMergeRed) {
+		return nil
+	}
 	target, err := e.deps.Store.FindChangeByMergeSHA(ctx, sha)
 	if err != nil {
 		return err
@@ -240,7 +288,7 @@ func (e *Engine) routeMergeCommit(ctx context.Context, mc mergeCommit, now time.
 	if err != nil {
 		return err
 	}
-	d, err := lifecycle.RouteMergeCI(lifecycle.MergeCI{SHA: sha, Red: true, Rerun: rerun}, append([]model.Change{target}, recent...), now)
+	d, err := lifecycle.RouteMergeCI(lifecycle.MergeCI{SHA: sha, Red: true, Rerun: has(eventMergeCIRerun)}, append([]model.Change{target}, recent...), now)
 	if err != nil {
 		return fmt.Errorf("route merge ci: %w", err)
 	}
@@ -255,8 +303,18 @@ func (e *Engine) routeMergeCommit(ctx context.Context, mc mergeCommit, now time.
 	// The revert-red pause is stored before the revert is opened, so any
 	// later failure leaves the daemon paused (fail closed).
 	if slices.Contains(d.Actions, lifecycle.ActionPause) {
-		if err := e.pauseRevertRed(ctx, sha, now); err != nil {
+		detail := "second DDF-attributed red within 24 h: merge commit " + sha
+		if mc.action == mergeCommitRevert {
+			detail = "red after one rerun on the merge commit " + sha + " of DDF revert change " + mc.change.ID
+		}
+		if err := e.pauseRevertRed(ctx, sha, detail, now); err != nil {
 			return err
+		}
+		if mc.action == mergeCommitRevert {
+			// After the pause: a crash in between only sets the same pause again.
+			if err := e.deps.Store.AppendEvent(ctx, model.Event{Type: eventRevertMergeRed, Commits: []string{sha}, At: now}); err != nil {
+				return err
+			}
 		}
 	}
 	for _, a := range d.Actions {
@@ -275,6 +333,9 @@ func (e *Engine) routeMergeCommit(ctx context.Context, mc mergeCommit, now time.
 			// No notify port is wired into the engine yet.
 			log.Warn("owner notification: global pause revert-red", "changeId", d.ChangeID)
 		case lifecycle.ActionOpenRevert:
+			if mc.action == mergeCommitRevert {
+				return fmt.Errorf("route merge ci: a revert of revert change %s", mc.change.ID)
+			}
 			done, err := e.openRevert(ctx, mc.task, sha, now)
 			if err != nil || !done {
 				return err
@@ -291,10 +352,9 @@ func (e *Engine) routeMergeCommit(ctx context.Context, mc mergeCommit, now time.
 	return nil
 }
 
-// pauseRevertRed stores reason revert-red for the red merge commit sha and
-// appends a global pause-revert-red event when the reason was not set.
-func (e *Engine) pauseRevertRed(ctx context.Context, sha string, now time.Time) error {
-	detail := "second DDF-attributed red within 24 h: merge commit " + sha
+// pauseRevertRed stores reason revert-red with detail for the red merge commit
+// sha and appends a global pause-revert-red event when the reason was not set.
+func (e *Engine) pauseRevertRed(ctx context.Context, sha, detail string, now time.Time) error {
 	set, err := e.deps.Store.SetPauseReason(ctx, model.PauseReasonRevertRed, detail, now)
 	if err != nil {
 		return err

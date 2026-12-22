@@ -352,8 +352,11 @@ func (e *Engine) reconcileIntent(ctx context.Context, t model.Task, in model.Int
 		if found && info.Open && in.HeadSHA != "" && info.HeadSHA == in.HeadSHA {
 			return notApplied, nil
 		}
-		// ChangeInfo cannot tell merged from closed.
-		return holdForOwner, nil
+		if found && info.Open {
+			return holdForOwner, nil
+		}
+		// ChangeInfo cannot tell merged from closed; for a revert git can.
+		return e.reconcileRevertMerge(ctx, t, in)
 	case model.IntentOperationRerunChecks:
 		// A head whose checks are not completed red reran, or its red was
 		// overtaken: either way the one rerun counts as spent.
@@ -383,6 +386,40 @@ func (e *Engine) reconcileIntent(ctx context.Context, t model.Task, in model.Int
 		return holdForOwner, nil
 	}
 	return holdForOwner, nil
+}
+
+// reconcileRevertMerge resolves a merge intent of the paired revert change of
+// t, which the forge no longer reports open, as succeeded with the merge SHA
+// stored on the change or found on the integration branch (revertCommit).
+// Without that proof, and for every other change, the intent is held. It
+// writes nothing: the answer step stores the merge.
+func (e *Engine) reconcileRevertMerge(ctx context.Context, t model.Task, in model.Intent) (verdict, error) {
+	var a mergeArgs
+	if err := json.Unmarshal(in.Args, &a); err != nil || a.ChangeID == "" {
+		return holdForOwner, nil
+	}
+	tc, err := e.storedChanges(ctx, t.Key)
+	if err != nil {
+		return verdict{}, err
+	}
+	merged, revert, found := tc.pendingRevert()
+	if !found || revert.ID != a.ChangeID || in.HeadSHA == "" || revert.HeadSHA != in.HeadSHA {
+		return holdForOwner, nil
+	}
+	if revert.MergeSHA != "" {
+		return succeeded(revert.ID, revert.MergeSHA), nil
+	}
+	sha, found, err := e.revertCommit(ctx, merged, revert)
+	switch {
+	case errors.Is(err, errUnreadableCommit):
+		e.deps.Logger.Warn("the merge of the revert change cannot be searched", "key", string(t.Key), "revertChangeId", revert.ID, "err", err)
+		return holdForOwner, nil
+	case err != nil:
+		return verdict{}, err
+	case !found:
+		return holdForOwner, nil
+	}
+	return succeeded(revert.ID, sha), nil
 }
 
 // reconcilePush compares the clean-clone branch of a push intent with its

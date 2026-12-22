@@ -19,9 +19,12 @@ import (
 	"github.com/syllik/deep-dark-factory/test/fakes"
 )
 
-// ciForge overrides the checks of chosen commits ("red" or "pending"),
-// counts check reads and reruns per commit, can fail Revert and ReopenTask
-// and records the change IDs Revert returns.
+// ciForge overrides the checks of chosen commits ("red", "running" or
+// "pending", which is no check at all), counts check reads and reruns per
+// commit, can fail Revert and ReopenTask and records the change IDs Revert
+// returns. The head of a new revert change is "pending" until a test sets
+// another state, so DDF does not review or merge it on its own. afterRerun,
+// when set, is the state of a commit once its rerun reached the forge.
 type ciForge struct {
 	ports.Forge
 	mu        sync.Mutex
@@ -31,6 +34,8 @@ type ciForge struct {
 	revertErr error
 	reopenErr error
 	revertIDs []string
+
+	afterRerun string
 }
 
 func newCIForge(inner ports.Forge) *ciForge {
@@ -63,6 +68,8 @@ func (f *ciForge) ReadChecks(ctx context.Context, head string) ([]ports.Check, e
 	switch state {
 	case "red":
 		return []ports.Check{{Name: "verify", HeadSHA: head, Completed: true}}, nil
+	case "running":
+		return []ports.Check{{Name: "verify", HeadSHA: head}}, nil
 	case "pending":
 		return []ports.Check{}, nil
 	}
@@ -72,6 +79,9 @@ func (f *ciForge) ReadChecks(ctx context.Context, head string) ([]ports.Check, e
 func (f *ciForge) RerunChecks(ctx context.Context, mode ports.WriteMode, head string) error {
 	f.mu.Lock()
 	f.reruns[head]++
+	if f.afterRerun != "" {
+		f.ci[head] = f.afterRerun
+	}
 	f.mu.Unlock()
 	return f.Forge.RerunChecks(ctx, mode, head)
 }
@@ -87,6 +97,9 @@ func (f *ciForge) Revert(ctx context.Context, mode ports.WriteMode, key model.Ta
 	if err == nil {
 		f.mu.Lock()
 		f.revertIDs = append(f.revertIDs, info.ID)
+		if f.ci[info.HeadSHA] == "" {
+			f.ci[info.HeadSHA] = "pending"
+		}
 		f.mu.Unlock()
 	}
 	return info, err
@@ -318,7 +331,7 @@ func TestTick_RevertOnRedAfterRerun(t *testing.T) {
 		t.Errorf("reruns of %s = %d, want 1", sha, n)
 	}
 
-	// Later ticks never merge the revert change.
+	// Later ticks do not merge the revert change without checks.
 	for range 2 {
 		mustTick(t, e.engine)
 	}
@@ -853,5 +866,81 @@ func TestTick_MergeCommitPastWindowNoAction(t *testing.T) {
 	}
 	if n := cf.readCount(sha); n != reads {
 		t.Errorf("check reads of %s = %d, want %d", sha, n, reads)
+	}
+}
+
+// A red merge commit of a revert that DDF merged is rerun once and then only
+// pauses the daemon, once; a revert is never reverted.
+func TestTick_RevertMergeCommitRed(t *testing.T) {
+	s := newRevertStepEnv(t, nil)
+	s.reviewed(t)
+	s.next(t)
+	s.wantMerged(t)
+	sha := s.stored(t).MergeSHA
+	s.ci.set(sha, "red")
+	task, events := getTask(t, s.engEnv, s.key), eventCount(t, s.engEnv, s.key)
+
+	s.next(t)
+	if n := s.ci.rerunCount(sha); n != 1 {
+		t.Errorf("reruns = %d, want 1", n)
+	}
+	if p := pauseSet(t, s.engEnv); len(p) != 0 {
+		t.Errorf("pause set after the rerun = %v, want empty", p)
+	}
+	s.next(t)
+	if p := pauseSet(t, s.engEnv); !slices.Equal(p, []model.PauseReason{model.PauseReasonRevertRed}) {
+		t.Errorf("pause set = %v, want [revert-red]", p)
+	}
+	rows, err := s.store.ListPauseReasons(t.Context())
+	if err != nil || len(rows) != 1 || !strings.Contains(rows[0].Detail, sha) || !strings.Contains(rows[0].Detail, s.rv.ID) {
+		t.Errorf("pause reasons = %+v, %v; want one naming %s and %s", rows, err, sha, s.rv.ID)
+	}
+	if !strings.Contains(s.logs.String(), "owner notification: global pause revert-red") {
+		t.Error("the owner is not notified")
+	}
+	s.next(t)
+	if _, err := s.engine.Resume(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		s.next(t)
+	}
+	if p := pauseSet(t, s.engEnv); len(p) != 0 {
+		t.Errorf("pause set after resume = %v, want empty", p)
+	}
+	for _, typ := range []string{"pause-revert-red", "revert-merge-red", "merge-ci-rerun"} {
+		n := 0
+		for _, ev := range globalEvents(t, s.engEnv, typ) {
+			if slices.Equal(ev.Commits, []string{sha}) {
+				n++
+			}
+		}
+		if n != 1 {
+			t.Errorf("%s events for %s = %d, want 1", typ, sha, n)
+		}
+	}
+	s.wantMerged(t)
+	if got := getTask(t, s.engEnv, s.key); !got.UpdatedAt.Equal(task.UpdatedAt) || eventCount(t, s.engEnv, s.key) != events {
+		t.Errorf("task = %+v, want no write", got)
+	}
+}
+
+func TestTick_RevertMergedByHumanRedNoAction(t *testing.T) {
+	s := newRevertStepEnv(t, nil)
+	// Another time than the head commit, else both commits are the same.
+	if err := s.clock.Advance(time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	sha := s.mergeRevert(t, s.rv)
+	s.ci.set(sha, "red")
+	for range 4 {
+		s.next(t)
+	}
+	s.wantMerged(t)
+	if n := s.ci.rerunCount(sha); n != 0 || s.ci.readCount(sha) != 0 {
+		t.Errorf("reruns = %d, check reads = %d; want none", n, s.ci.readCount(sha))
+	}
+	if p := pauseSet(t, s.engEnv); len(p) != 0 {
+		t.Errorf("pause set = %v, want empty", p)
 	}
 }

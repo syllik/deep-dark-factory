@@ -26,13 +26,15 @@ import (
 // which also moves the task back to running or fixing. A reverted question (no
 // head, category reverted) on a task in ready is answered like a merge-refusal
 // question, but its answers are read only once the revert change is merged
-// (revertMerged): the task then runs again on its next change. Any other
+// (revertMerged): the task then runs again on its next change. held means that
+// the task has a pending intent: then a reverted question stays open, so the
+// task keeps its visible flag until recovery reconciles the intent. Any other
 // headless question, or one on a task in another state, is left alone with no
 // store write (fail closed). hold, failed and hit_stop stay.
 //
 // Without an unanswered question the step only asks the reverted question of
 // a task that waits for its revert (askReverted).
-func (e *Engine) answer(ctx context.Context, t model.Task) error {
+func (e *Engine) answer(ctx context.Context, t model.Task, held bool) error {
 	qs, err := e.deps.Store.ListQuestions(ctx, t.Key)
 	if err != nil {
 		return fmt.Errorf("answer: %w", err)
@@ -52,6 +54,10 @@ func (e *Engine) answer(ctx context.Context, t model.Task) error {
 			}
 			if merged, err := e.revertMerged(ctx, t, q, log); err != nil || !merged {
 				return err
+			}
+			if held {
+				log.Info("reverted question waits for a pending intent")
+				return nil
 			}
 		case !isPublishStop(q):
 			log.Warn("headless question of an unknown category left alone", "category", q.Category)
@@ -139,7 +145,8 @@ func (e *Engine) askReverted(ctx context.Context, t model.Task, qs []model.Quest
 // open on the forge is not merged. The forge port cannot tell a merged change
 // from a closed one (#226), so for any other the integration branch is the
 // proof (revertCommit), and a merge found there is stored on the revert
-// change. Without that proof the task stays flagged.
+// change. Without that proof, or while a commit is unreadable, the task stays
+// flagged.
 func (e *Engine) revertMerged(ctx context.Context, t model.Task, q model.Question, log *slog.Logger) (bool, error) {
 	tc, err := e.storedChanges(ctx, t.Key)
 	if err != nil {
@@ -162,7 +169,11 @@ func (e *Engine) revertMerged(ctx context.Context, t model.Task, q model.Questio
 		log.Info("reverted task waits for the merge of its revert change")
 		return false, nil
 	}
-	sha, found, err := e.revertCommit(ctx, merged.MergeSHA, revert.PatchID)
+	sha, found, err := e.revertCommit(ctx, merged, revert)
+	if errors.Is(err, errUnreadableCommit) {
+		log.Warn("the merge of the revert change cannot be searched; the task stays with the owner", "err", err)
+		return false, nil
+	}
 	if err != nil {
 		return false, fmt.Errorf("revert merged: %w", err)
 	}
@@ -179,11 +190,28 @@ func (e *Engine) revertMerged(ctx context.Context, t model.Task, q model.Questio
 	return true, nil
 }
 
+// errUnreadableCommit is wrapped when git cannot read a commit that a decision
+// about one revert needs. Its caller leaves only that task as it is.
+var errUnreadableCommit = errors.New("commit unreadable")
+
+// unreadable wraps the git error err on what as errUnreadableCommit. A
+// canceled ctx is returned as such, so it still ends the tick.
+func unreadable(ctx context.Context, what string, err error) error {
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return fmt.Errorf("%s: %w", what, ctxErr)
+	}
+	return fmt.Errorf("%s: %w: %w", what, errUnreadableCommit, err)
+}
+
 // revertCommit returns the oldest commit on the first-parent history of the
-// fetched integration branch after mergeSHA that has patch-id patchID against
-// its first parent. The merge commit of a stored change and a commit without
-// a change of its own are skipped.
-func (e *Engine) revertCommit(ctx context.Context, mergeSHA, patchID string) (sha string, found bool, err error) {
+// fetched integration branch after the base of the stored head of revert that
+// has the patch-id of revert against its first parent. The merge commit of a
+// stored change and a commit without a change of its own are skipped, and so
+// is every commit an earlier search of this engine checked without a match
+// (Engine.revertSearched). A history that no longer contains the reverted
+// merge proves nothing. A git error on the range or on one commit wraps
+// errUnreadableCommit.
+func (e *Engine) revertCommit(ctx context.Context, merged, revert model.Change) (sha string, found bool, err error) {
 	clone := e.settings.CloneDir
 	if err := e.deps.Git.Fetch(ctx, clone); err != nil {
 		return "", false, err
@@ -192,36 +220,70 @@ func (e *Engine) revertCommit(ctx context.Context, mergeSHA, patchID string) (sh
 	if err != nil {
 		return "", false, err
 	}
-	// A rewritten branch without the merge proves nothing about its revert.
-	if contains, err := e.isAncestor(ctx, mergeSHA, tip); err != nil || !contains {
-		return "", false, err
+	if contains, err := e.isAncestor(ctx, merged.MergeSHA, tip); err != nil {
+		return "", false, unreadable(ctx, "reverted merge", err)
+	} else if !contains {
+		return "", false, nil
 	}
-	out, err := e.deps.Git.Run(ctx, clone, nil, "rev-list", "--first-parent", "--reverse", mergeSHA+".."+tip)
+	// The first parent of a base merge is the earlier revert head.
+	from, err := e.firstParent(ctx, revert.HeadSHA)
 	if err != nil {
-		return "", false, fmt.Errorf("commits after merge %s: %w", mergeSHA, err)
+		return "", false, unreadable(ctx, "revert head", err)
+	}
+	if last, ok := e.revertSearched[revert.ID]; ok {
+		// A rewritten branch, even one whose old commits git has dropped, costs
+		// a full search.
+		if contains, err := e.isAncestor(ctx, last, tip); err == nil && contains {
+			from = last
+		}
+	}
+	out, err := e.deps.Git.Run(ctx, clone, nil, "rev-list", "--first-parent", "--reverse", from+".."+tip)
+	if err != nil {
+		return "", false, unreadable(ctx, "commits after "+from, err)
 	}
 	for _, c := range strings.Fields(string(out)) {
-		_, err := e.deps.Store.FindChangeByMergeSHA(ctx, c)
-		if err == nil {
-			continue
-		}
-		if !errors.Is(err, store.ErrNotFound) {
-			return "", false, err
-		}
-		parent, err := e.deps.Git.Run(ctx, clone, nil, "rev-parse", "--verify", c+"^1")
-		if err != nil {
-			return "", false, fmt.Errorf("parent of %s: %w", c, err)
-		}
-		pid, err := e.deps.Git.PatchID(ctx, clone, strings.TrimSpace(string(parent)), c)
-		if errors.Is(err, git.ErrEmptyChange) {
-			continue
-		}
+		match, err := e.revertsAs(ctx, c, revert.PatchID)
 		if err != nil {
 			return "", false, err
 		}
-		if pid == patchID {
+		if match {
+			delete(e.revertSearched, revert.ID)
 			return c, true, nil
 		}
+		e.revertSearched[revert.ID] = c
 	}
 	return "", false, nil
+}
+
+// revertsAs reports whether commit c, which is not the merge commit of a
+// stored change, has patch-id patchID against its first parent.
+func (e *Engine) revertsAs(ctx context.Context, c, patchID string) (bool, error) {
+	_, err := e.deps.Store.FindChangeByMergeSHA(ctx, c)
+	if err == nil {
+		return false, nil
+	}
+	if !errors.Is(err, store.ErrNotFound) {
+		return false, err
+	}
+	parent, err := e.firstParent(ctx, c)
+	if err != nil {
+		return false, unreadable(ctx, "integration commit "+c, err)
+	}
+	pid, err := e.deps.Git.PatchID(ctx, e.settings.CloneDir, parent, c)
+	if errors.Is(err, git.ErrEmptyChange) {
+		return false, nil
+	}
+	if err != nil {
+		return false, unreadable(ctx, "integration commit "+c, err)
+	}
+	return pid == patchID, nil
+}
+
+// firstParent returns the first parent of commit c in the clean clone.
+func (e *Engine) firstParent(ctx context.Context, c string) (string, error) {
+	out, err := e.deps.Git.Run(ctx, e.settings.CloneDir, nil, "rev-parse", "--verify", c+"^1")
+	if err != nil {
+		return "", fmt.Errorf("first parent of %s: %w", c, err)
+	}
+	return strings.TrimSpace(string(out)), nil
 }

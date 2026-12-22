@@ -49,7 +49,9 @@
 // Each live tick first runs the revert scan over the DDF merge commits of
 // the last 24 h: a red commit is rerun once, a red after the rerun opens a
 // revert change, reopens the task to ready with needs-owner, and a second
-// DDF-attributed red within 24 h also sets the revert-red pause. The global
+// DDF-attributed red within 24 h also sets the revert-red pause. The merge
+// commit of a revert that DDF itself merged is watched too: a red after its
+// rerun only sets that pause, once, and is never reverted. The global
 // pause set is persisted in the store: while it is non-empty a tick takes no
 // other step, and the merge gate reads it again at gate time. Only Resume
 // clears it.
@@ -57,10 +59,22 @@
 // A reverted task runs again on a second change (spec §5.2). The answer step
 // stores one question of category reverted for it and reads the answers only
 // once the revert change is merged, which git proves (the forge port cannot
-// tell a merged change from a closed one). An allowed answer clears
+// tell a merged change from a closed one): the search checks each commit after
+// the base of the revert once, and a commit git cannot read holds only that
+// task. An allowed answer clears
 // needs-owner; the scheduler then admits the task as usual, without a new
 // Planner run. change.go decides which stored change is the current one: the
 // unmerged change of kind change. A merged change is never worked on again,
 // the next change has its own branch, and the batch bounds count per change
 // number while the run budget counts per task.
+//
+// The open revert change of such a task is driven by revertchange.go, right
+// before the answer step and never while paused: checks with one rerun, one R1
+// review with the hard-stop checklist, a clean base sync when the base moved,
+// and the unchanged merge gate, judged on the position of the revert change
+// while the task itself stays in ready with needs-owner. Its position is read
+// from the store on every tick, so a restart continues or stops and repeats no
+// write. Any doubt leaves the change to the owner with one
+// revert-left-to-owner event, after which DDF never acts on it again. No
+// Executor works on a revert.
 package daemon

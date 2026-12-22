@@ -99,116 +99,136 @@ func (e *Engine) applySync(ctx context.Context, t model.Task, r lifecycle.SyncRe
 }
 
 // syncWithBase syncs the stored change of t, a task in merge whose gate
-// asked for a sync, with the integration tip (lifecycle.md#sync-with-base).
-// In the clean clone, in order: a head that contains the tip is up to date;
-// a tip that changed a workflow path since the merge base is needs-owner
-// with no forge call; a conflicting merge goes to fixing for a sync batch; a
-// clean merge runs the update-branch intent and records the forge's merge
-// commit as a base merge before the task goes to ci.
+// asked for a sync, with the integration tip (syncChange) and applies the
+// result to t: up to date stays, a clean merge goes to ci, a conflict to
+// fixing for a sync batch, and an owner reason is needs-owner.
 func (e *Engine) syncWithBase(ctx context.Context, t model.Task, change model.Change) error {
-	log := e.deps.Logger.With("key", string(t.Key))
+	s, err := e.syncChange(ctx, t.Key, change)
+	switch {
+	case err != nil:
+		return err
+	case s.owner != "":
+		_, err := e.apply(ctx, t, *ownerOutcome(statusOf(t), s.owner), nil)
+		return err
+	case s.result == "":
+		e.deps.Logger.Info("dry-run update-branch; task stays in merge", "key", string(t.Key), "head", change.HeadSHA)
+		return nil
+	}
+	return e.applySync(ctx, t, s.result)
+}
+
+// baseSync is how a sync of a change with its base ended: a result, or the
+// daemon-written reason why the owner must look. Both are empty when the
+// forge returned no head, as in dry-run.
+type baseSync struct {
+	result lifecycle.SyncResult
+	owner  string
+}
+
+// syncChange syncs change of the task of key with the integration tip
+// (lifecycle.md#sync-with-base) and writes nothing to the task. In the clean
+// clone, in order: a head that contains the tip is up to date; a tip that
+// changed a workflow path since the merge base ends with no forge call; so
+// does a conflicting merge; a clean merge runs the update-branch intent and
+// records the forge's merge commit as a base merge.
+func (e *Engine) syncChange(ctx context.Context, key model.TaskKey, change model.Change) (baseSync, error) {
+	log := e.deps.Logger.With("key", string(key))
 	clone := e.settings.CloneDir
 	if err := e.deps.Git.Fetch(ctx, clone); err != nil {
-		return err
+		return baseSync{}, err
 	}
 	tip, err := e.integrationTip(ctx)
 	if err != nil {
-		return err
+		return baseSync{}, err
 	}
 	head := change.HeadSHA
 	switch contains, err := e.isAncestor(ctx, tip, head); {
 	case err != nil:
-		return err
+		return baseSync{}, err
 	case contains:
-		return e.applySync(ctx, t, lifecycle.SyncResultUpToDate)
+		return baseSync{result: lifecycle.SyncResultUpToDate}, nil
 	}
 	changed, err := e.deps.Git.WorkflowFilesChanged(ctx, clone, tip, head, e.settings.WorkflowPaths)
 	if err != nil {
-		return err
+		return baseSync{}, err
 	}
 	if len(changed) > 0 {
 		log.Warn("base changed workflow files", "paths", changed)
-		return e.applySync(ctx, t, lifecycle.SyncResultWorkflowChanged)
+		return baseSync{result: lifecycle.SyncResultWorkflowChanged}, nil
 	}
 	if _, conflicts, err := e.mergeTree(ctx, head, tip); err != nil {
-		return err
+		return baseSync{}, err
 	} else if len(conflicts) > 0 {
 		log.Info("merging the base conflicts", "paths", conflicts)
-		return e.applySync(ctx, t, lifecycle.SyncResultConflict)
+		return baseSync{result: lifecycle.SyncResultConflict}, nil
 	}
 
-	newHead, intentID, err := e.intents.Forge(e.deps.Forge).UpdateBranchFromBase(ctx, t.Key, change.ID, change.Branch, head)
+	newHead, intentID, err := e.intents.Forge(e.deps.Forge).UpdateBranchFromBase(ctx, key, change.ID, change.Branch, head)
 	var conflict *local.SyncConflictError
 	switch {
 	case errors.Is(err, local.ErrWorkflowChanged):
-		return e.applySync(ctx, t, lifecycle.SyncResultForgeRefusedWorkflows)
+		return baseSync{result: lifecycle.SyncResultForgeRefusedWorkflows}, nil
 	case errors.As(err, &conflict):
 		log.Info("forge reports a conflict with the base", "paths", conflict.Paths)
-		return e.applySync(ctx, t, lifecycle.SyncResultConflict)
+		return baseSync{result: lifecycle.SyncResultConflict}, nil
 	case errors.Is(err, ports.ErrHeadMoved):
-		_, err := e.apply(ctx, t, *ownerOutcome(statusOf(t), reasonHeadMoved), nil)
-		return err
+		return baseSync{owner: reasonHeadMoved}, nil
 	case err != nil:
-		return err
+		return baseSync{}, err
 	}
-	if newHead == "" {
-		log.Info("dry-run update-branch; task stays in merge", "head", head)
-		return nil
+	switch newHead {
+	case "":
+		return baseSync{}, nil
+	case head:
+		return baseSync{result: lifecycle.SyncResultUpToDate}, nil
 	}
-	if newHead == head {
-		return e.applySync(ctx, t, lifecycle.SyncResultUpToDate)
-	}
-	return e.recordBaseMerge(ctx, t, change, newHead, intentID)
+	return e.recordBaseMerge(ctx, key, change, newHead, intentID)
 }
 
 // recordBaseMerge records the new head n of change, made by the
-// update-branch intent intentID, as a daemon base merge and moves t to ci.
-// n must be a two-parent commit whose first parent is the old head and whose
-// second parent is contained in the integration tip; anything else is
-// needs-owner with no record.
-func (e *Engine) recordBaseMerge(ctx context.Context, t model.Task, change model.Change, n, intentID string) error {
+// update-branch intent intentID, as a daemon base merge and as the stored
+// head of change. n must be a two-parent commit whose first parent is the old
+// head and whose second parent is contained in the integration tip; anything
+// else is an owner reason with no record.
+func (e *Engine) recordBaseMerge(ctx context.Context, key model.TaskKey, change model.Change, n, intentID string) (baseSync, error) {
 	clone := e.settings.CloneDir
 	if err := e.deps.Git.Fetch(ctx, clone); err != nil {
-		return err
+		return baseSync{}, err
 	}
 	tip, err := e.integrationTip(ctx)
 	if err != nil {
-		return err
+		return baseSync{}, err
 	}
 	out, err := e.deps.Git.Run(ctx, clone, nil, "rev-list", "--parents", "-n", "1", n)
 	if err != nil {
-		return fmt.Errorf("parents of base merge %s: %w", n, err)
+		return baseSync{}, fmt.Errorf("parents of base merge %s: %w", n, err)
 	}
 	fields := strings.Fields(string(out))
-	notMerge := func() error {
-		_, err := e.apply(ctx, t, *ownerOutcome(statusOf(t),
-			fmt.Sprintf("update-branch head %s is not a merge of the base into %s", n, change.HeadSHA)), nil)
-		return err
-	}
+	notMerge := baseSync{owner: fmt.Sprintf("update-branch head %s is not a merge of the base into %s", n, change.HeadSHA)}
 	if len(fields) != 3 || fields[0] != n || fields[1] != change.HeadSHA {
-		return notMerge()
+		return notMerge, nil
 	}
 	b := fields[2]
 	if ok, err := e.isAncestor(ctx, b, tip); err != nil {
-		return err
+		return baseSync{}, err
 	} else if !ok {
-		return notMerge()
+		return notMerge, nil
 	}
 	now := e.deps.Clock.Now()
-	if err := e.deps.Store.CreateBaseMerge(ctx, store.BaseMerge{Key: t.Key, ChangeID: change.ID, MergeSHA: n, BaseSHA: b,
+	if err := e.deps.Store.CreateBaseMerge(ctx, store.BaseMerge{Key: key, ChangeID: change.ID, MergeSHA: n, BaseSHA: b,
 		ParentHeadSHA: change.HeadSHA, IntentID: intentID, CreatedAt: now}); err != nil {
-		return fmt.Errorf("record base merge: %w", err)
+		return baseSync{}, fmt.Errorf("record base merge: %w", err)
 	}
 	pid, err := e.deps.Git.PatchID(ctx, clone, tip, n)
 	if err != nil {
-		return fmt.Errorf("record base merge: %w", err)
+		return baseSync{}, fmt.Errorf("record base merge: %w", err)
 	}
-	e.deps.Logger.Info("change synced with the base", "key", string(t.Key), "oldHead", change.HeadSHA, "head", n, "baseSha", b)
+	e.deps.Logger.Info("change synced with the base", "key", string(key), "oldHead", change.HeadSHA, "head", n, "baseSha", b)
 	change.HeadSHA, change.PatchID, change.CISince, change.UpdatedAt = n, pid, &now, now
 	if err := e.deps.Store.UpdateChange(ctx, change); err != nil {
-		return fmt.Errorf("record base merge: %w", err)
+		return baseSync{}, fmt.Errorf("record base merge: %w", err)
 	}
-	return e.applySync(ctx, t, lifecycle.SyncResultMerged)
+	return baseSync{result: lifecycle.SyncResultMerged}, nil
 }
 
 // syncBrief is the brief of a sync batch: the task brief plus the purpose,

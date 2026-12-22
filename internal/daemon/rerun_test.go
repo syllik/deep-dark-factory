@@ -3,6 +3,7 @@ package daemon_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -29,18 +30,25 @@ const (
 	crashAsk        = "before ask"
 	crashAnswer     = "before answer"
 	crashDone       = "before done"
+	crashReview     = "before create review"
+	crashChange     = "before update change"
 )
 
 // crashPanic is the panic of an armed crash point: nothing after it runs, as
 // in a killed daemon.
 type crashPanic struct{}
 
-// crashStore wraps the engine store and panics once at the armed point.
+// crashStore wraps the engine store and panics once at the armed point. It
+// can fail every resolve of one operation, which leaves the intent pending,
+// and records the commits looked up by FindChangeByMergeSHA.
 type crashStore struct {
 	daemon.Store
 	mu  sync.Mutex
 	at  string
 	ops map[string]model.IntentOperation
+
+	failResolve model.IntentOperation
+	lookups     []string
 }
 
 func (s *crashStore) arm(point string) {
@@ -75,10 +83,43 @@ func (s *crashStore) CreateIntent(ctx context.Context, in model.Intent) error {
 
 func (s *crashStore) ResolveIntent(ctx context.Context, id string, status model.IntentStatus, out store.IntentOutcome, at time.Time) error {
 	s.mu.Lock()
-	op := s.ops[id]
+	op, fail := s.ops[id], s.failResolve
 	s.mu.Unlock()
 	s.reach("before resolve " + string(op))
-	return s.Store.ResolveIntent(ctx, id, status, out, at)
+	if op != "" && op == fail {
+		return errors.New("injected resolve fault")
+	}
+	if err := s.Store.ResolveIntent(ctx, id, status, out, at); err != nil {
+		return err
+	}
+	s.reach("after resolve " + string(op))
+	return nil
+}
+
+func (s *crashStore) CreateReview(ctx context.Context, r model.Review, findings []model.Finding) error {
+	s.reach(crashReview)
+	return s.Store.CreateReview(ctx, r, findings)
+}
+
+func (s *crashStore) UpdateChange(ctx context.Context, c model.Change) error {
+	s.reach(crashChange)
+	return s.Store.UpdateChange(ctx, c)
+}
+
+func (s *crashStore) FindChangeByMergeSHA(ctx context.Context, sha string) (model.Change, error) {
+	s.mu.Lock()
+	s.lookups = append(s.lookups, sha)
+	s.mu.Unlock()
+	return s.Store.FindChangeByMergeSHA(ctx, sha)
+}
+
+// looked returns the commits looked up since the last call.
+func (s *crashStore) looked() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := s.lookups
+	s.lookups = nil
+	return out
 }
 
 func (s *crashStore) AskQuestion(ctx context.Context, t model.Task, q model.Question, ev model.Event) error {

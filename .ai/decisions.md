@@ -866,6 +866,30 @@ Source: planner result of #168 (https://github.com/syllik/deep-dark-factory/issu
 - 2026-12-23 AGENT-DEFAULT: Does the Executor see the answer that restarted the task? → Yes, in `ownerAnswers` with the daemon-written question that names the reverted merge commit. It approves no hard-stop entry and no path. Task: #168.
 - 2026-12-23 AGENT-DEFAULT: Is a reverted task planned again? → No. It keeps its spec and acceptance and starts with an initial Executor run, as decided in #138. Task: #168.
 
+## 2026-12-23 Review and merge of a revert change (Issues #169, #243)
+
+Source: planner result of #169 (https://github.com/syllik/deep-dark-factory/issues/169#issuecomment-7964842496).
+
+- 2026-12-23 AGENT-DEFAULT: Which component drives the revert change, and when? → A new step in the tick, right before the answer step of the reverted task in ready with needs-owner. Not the revert scan, because the scan also runs while paused. Task: #169.
+- 2026-12-23 AGENT-DEFAULT: Where is it stored that DDF gave up on a revert change? → In a task event revert-left-to-owner that names the revert head, written with the task row unchanged. It needs no schema change and survives a restart. Everything else is derived from stored intents, runs, reviews and base merges. Task: #169.
+- 2026-12-23 AGENT-DEFAULT: How does the gate judge condition 2 when the task is in ready with needs-owner? → On the position of the revert change: the caller passes a copy of the task in state merge, without flags, with class revert and the real hit_stop, only after it checked that the stored task is in ready with exactly needs-owner. The gate code stays unchanged. Task: #169.
+- 2026-12-23 AGENT-DEFAULT: Does the revert-red pause stop the merge of the revert that repairs the branch? → Yes. The gate condition and the refusal table have no exception, and only resume lifts the pause. Task: #169.
+- 2026-12-23 AGENT-DEFAULT: Does DDF check that a revert is exact before it uses the class revert? → Yes, by comparing its patch-id with the reverse of the merge commit. A clean but not identical revert goes to a human. Task: #169.
+- 2026-12-23 AGENT-DEFAULT: What happens when R1 raises the risk of a revert? → A human merges it. That is stricter than adding R2, and the store has no risk class per change. Task: #169.
+- 2026-12-23 AGENT-DEFAULT: How often may R1 run on one revert? → Once, plus one rerun for an unassessed checklist item. A finished run without a stored review counts as used, so a crash in between goes to the owner. A run discarded by a restart may run again within the run budget. Task: #169.
+- 2026-12-23 AGENT-DEFAULT: Is a failed merge or base sync of a revert repeated? → No, unless recovery proved that it was not applied. The failed intent of that head is the evidence, and the change is left to the owner. Task: #169.
+- 2026-12-23 AGENT-DEFAULT: What happens when the base moved while the revert was open? → A clean daemon base merge, at most two per revert, with the first review kept by gate rule 4. A conflict, workflow files or a changed patch-id go to the owner. Task: #169.
+- 2026-12-23 AGENT-DEFAULT: Does a hard stop on the revert set hit_stop on the task? → Yes. hit_stop is stored per task, so the next change of the task also stays at propose. This is the stricter reading. Task: #169.
+- 2026-12-23 AGENT-DEFAULT: Do owner approvals of hard-stop entries count for the revert? → No. The gate gets an empty approval list for a revert change. Task: #169.
+- 2026-12-23 AGENT-DEFAULT: What does the reviewer of a revert get as its task? → Daemon-written text that names the merge commit and the reverted change. The reverted task's own text is left out, because the revert undoes its acceptance on purpose and the text is untrusted. Task: #169.
+- 2026-12-23 AGENT-DEFAULT: Which change number does the reviewer run of a revert carry? → The one runAgent sets today, the number of the next change. No bound counts review runs per change, and the run is identified by its head. Task: #169.
+- 2026-12-23 AGENT-DEFAULT: What happens when the merge commit of a daemon-merged revert is red? → One rerun, then the pause revert-red, once per commit, as the second DDF-attributed red. DDF never reverts a revert. A revert merged by a human is not watched. Task: #169.
+- 2026-12-23 AGENT-DEFAULT: How does recovery treat a merge of a revert whose answer was lost? → It uses the same git proof as #168 and resolves the intent as succeeded. Merges of normal changes keep the gap of #226. Task: #169.
+- 2026-12-23 AGENT-DEFAULT: May a reverted question be answered while the task has a pending intent? → No. The answer would clear the only visible flag of a task that cannot move. Task: #169.
+- 2026-12-23 AGENT-DEFAULT: What about a revert merged on forge-local with plain Git? → DDF leaves it to the owner and never merges it again. The task keeps waiting until the change record is no longer open. The known limit now names #226. Task: #169.
+- 2026-12-23 AGENT-DEFAULT: Where is the last searched commit kept? → In memory on the engine, per revert change, advanced commit by commit. A restart costs one full search. Task: #243.
+- 2026-12-23 AGENT-DEFAULT: What if the revert head is no longer in the clean clone? → Nothing is proven and the task stays flagged. The older, wider range is not used as a fallback, because it is the fault that #243 describes. Task: #243.
+
 ## 2026-12-22 M2 close-out docs (Issue #225)
 
 - 2026-11-30 Owner decision (#191, decisions 3 and 4): After every milestone a frontier-tier session at high effort audits the whole project, read only, for architecture, security and stability problems; its findings become Issues only on the owner's OK. The rule is in `docs/orchestrator/manual-mode.md` and spec §14. Task: #225.

@@ -110,8 +110,8 @@ A forge-local task source ([spec §4.5](../specs/2026-11-03-ddf-v1-design.md#45-
 - The result is pushed to a new branch named by the profile's `change.branch` pattern with `{type}` = `revert` and slug `revert-<first 12 hex of the merge SHA>` ([project-yaml-reference.md](../project/project-yaml-reference.md#change)).
 - It is recorded as a change of kind `revert` with the same task-key marker and `revertOf`, then checked, reviewed (class `revert`, R1) and gated like any change.
 - A revert that does not apply cleanly pushes nothing and returns an error; the daemon routes it to `needs-owner`.
-- The port reports a change only as open or not open, so the daemon recognises a merged revert by Git: the change is not open, and a first-parent commit of the integration branch after the reverted merge has the revert's patch-id ([lifecycle.md](../concepts/lifecycle.md#revert)).
-- Known limit until #169: a revert merged with plain Git, not through the adapter's merge, leaves its change record `open`, so the reverted task keeps waiting.
+- The port reports a change only as open or not open, so the daemon recognises a merged revert by Git: the change is not open, and a first-parent commit of the integration branch after the first parent of the stored revert head has the revert's patch-id ([lifecycle.md](../concepts/lifecycle.md#revert)).
+- Known limit until #226: a revert merged with plain Git, not through the adapter's merge, leaves its change record `open`. DDF leaves such a revert to the owner and never merges it again, and the reverted task keeps waiting.
 - Reopening the task is the lifecycle's separate reopen task call.
 
 ## Other writes
