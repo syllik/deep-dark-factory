@@ -214,6 +214,7 @@ Source: Issue #59 (follow-up of #57 reviews), owner request in the session chat.
 Source: Issue #63, plan `docs/plans/2026-11-05-m2-offline-core.md` OD-2 (Reuse table). Versions live only in `go.mod`. `Reaches:` is the union over linux/arm64, linux/amd64, darwin/arm64 and darwin/amd64 with `CGO_ENABLED=0` of `go list -deps <pkg>` filtered to `net`, `os/exec` and `crypto/tls`.
 
 - 2026-11-12 Owner decision: plan OD-1..OD-14 recommendations accepted; toolchain go1.27.4 (plan: go1.27.3); modernc.org/sqlite v1.62.0 (plan: v1.61.1, minor, owner-approved); CI verify fails when go env GOVERSION differs from the go.mod toolchain line (#39 r1-2). Task: #63. (OD-14 superseded 2026-11-14 by #43 decision 7)
+- 2026-12-22 Toolchain go1.27.5 (was go1.27.4): the hosted runner image moved to go1.27.5; the `go 1.27` line stays. Task: #204.
 - `modernc.org/sqlite` (BSD-3-Clause): persistence through `database/sql`, cgo-free, so the static cross-build carries SQLite inside. Reaches: net, os/exec. Task: #63.
 - `github.com/santhosh-tekuri/jsonschema/v6` (Apache-2.0): JSON Schema draft 2020-12 validation of role results and config, so `schemas/*.json` stay the single normative source; hand-written validators drift. Reaches: none of net, os/exec, crypto/tls. Task: #63.
 - `go.yaml.in/yaml/v3` (Apache-2.0): YAML for `.ddf/project.yaml`, `routing.yaml` and `projects.yaml`; the standard library has no YAML parser and the config formats are fixed by the spec. Reaches: none of net, os/exec, crypto/tls. Task: #63.
@@ -228,6 +229,8 @@ Source: Issue #63, plan `docs/plans/2026-11-05-m2-offline-core.md` OD-2 (Reuse t
 - 2026-11-12 AGENT-DEFAULT: Is plan verify item 7 one CI step or four? → One step that builds `./...` for the four GOOS/GOARCH targets in turn and fails on the first error, matching the plan's 'one step per verify item'. Task: #63.
 - 2026-11-12 AGENT-DEFAULT: Workflow name and extra keys (concurrency, timeout-minutes)? → Workflow `name: ci`. No concurrency, timeout or other keys beyond the plan's Hosted CI shape. Task: #63.
 - 2026-11-12 AGENT-DEFAULT: What if a dependency forces a `go` line above `go 1.27`, or `tidy` rewrites the go or toolchain lines? → Stop and return BLOCKED rather than accept a different `go` or `toolchain` line. Task: #63.
+- 2026-12-22 AGENT-DEFAULT: How do the two setup-go steps get the exact version of the `toolchain` line? → Step-level `env: GOTOOLCHAIN: auto` on both setup-go steps, as the Issue proposes. Under the job-level `local` the pinned setup-go reads only the `go` line; with `auto` it reads the `toolchain` line and then exports `GOTOOLCHAIN=local` itself. The job-level `local` and the equality step stay. A `go-version` input was rejected: it would be a second copy of the version. Task: #204.
+- 2026-12-22 AGENT-DEFAULT: Does the plan's OD-1 outcome sentence change with this patch bump? → No. It records what Task 1 accepted. The current version is in `go.mod`, in the plan's Tech Stack line and in the newest toolchain line of the decision log Dependencies section. Task: #204.
 
 ## 2026-11-12 M2 plan review follow-ups (Issue #39)
 
