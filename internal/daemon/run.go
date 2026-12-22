@@ -34,6 +34,32 @@ func (c credentialSource) Credential(ctx context.Context) (ports.Secret, error) 
 	return s, nil
 }
 
+// agentCredentialName is the secrets-port name of the agent credential of
+// provider: the value loaded into every run routed to provider.
+func agentCredentialName(provider string) string {
+	return "agent/" + provider
+}
+
+// loadedSecrets reads again the values loaded into an agent run of provider,
+// so the Publisher and every text derived from that run can redact and
+// refuse them (spec §8.4). An empty provider, a read error and an empty
+// value are errors: the caller fails closed. Error texts name only the
+// credential name, never the value.
+func (e *Engine) loadedSecrets(ctx context.Context, provider string) ([]ports.Secret, error) {
+	if provider == "" {
+		return nil, errors.New("run without a provider")
+	}
+	name := agentCredentialName(provider)
+	s, err := e.deps.Secrets.Read(ctx, name)
+	if err != nil {
+		return nil, fmt.Errorf("read credential %s: %w", name, err)
+	}
+	if s.IsEmpty() {
+		return nil, fmt.Errorf("credential %s is empty", name)
+	}
+	return []ports.Secret{s}, nil
+}
+
 // runSpec is what one agent run works on. Planner and executor runs leave
 // Revision nil and HeadSHA empty; Deep routes a reviewer to the deep tier
 // when its role has no preferred entry. KeepOpen leaves the succeeded final
@@ -77,7 +103,7 @@ func (e *Engine) runAgent(ctx context.Context, t model.Task, status lifecycle.St
 	if err != nil {
 		return ports.AgentRunResult{}, model.Run{}, nil, err
 	}
-	creds := credentialSource{secrets: e.deps.Secrets, name: "agent/" + entry.Provider}
+	creds := credentialSource{secrets: e.deps.Secrets, name: agentCredentialName(entry.Provider)}
 	l := e.settings.Limits
 	for attempt := 1; attempt <= maxAttempts; attempt++ {
 		runs, err := e.deps.Store.ListRuns(ctx, t.Key)
