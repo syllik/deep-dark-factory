@@ -421,22 +421,11 @@ func (e *Engine) cloneRef(ctx context.Context, ref string) (sha string, found bo
 	return "", false, nil
 }
 
-// storedChange returns the stored change of kind change of key.
-func (e *Engine) storedChange(ctx context.Context, key model.TaskKey) (model.Change, bool, error) {
-	changes, err := e.deps.Store.ListChanges(ctx, key)
-	if err != nil {
-		return model.Change{}, false, err
-	}
-	for _, c := range changes {
-		if c.Kind == model.ChangeKindChange {
-			return c, true, nil
-		}
-	}
-	return model.Change{}, false, nil
-}
-
 // reconcileOpenChange resolves an open-change intent whose change is open
-// at its head, adopting the change into the store when it has none.
+// at its head, adopting the change into the store when the task has no
+// current change. The forge returns the open change of the key, else the most
+// recent one, so a change that is not open and is on another branch than the
+// intent's is an earlier one and proves that the intent was not applied.
 func (e *Engine) reconcileOpenChange(ctx context.Context, t model.Task, in model.Intent) (verdict, error) {
 	info, found, err := e.deps.Forge.FindChangeByTaskKey(ctx, t.Key)
 	if err != nil {
@@ -445,10 +434,13 @@ func (e *Engine) reconcileOpenChange(ctx context.Context, t model.Task, in model
 	if !found {
 		return notApplied, nil
 	}
+	if !info.Open && in.TargetRef != "" && branchRef(info.Branch) != in.TargetRef {
+		return notApplied, nil
+	}
 	if !info.Open || in.HeadSHA == "" || info.HeadSHA != in.HeadSHA {
 		return holdForOwner, nil
 	}
-	_, stored, err := e.storedChange(ctx, t.Key)
+	_, stored, err := e.currentChange(ctx, t.Key)
 	if err != nil {
 		return verdict{}, err
 	}
@@ -478,7 +470,7 @@ func (e *Engine) reconcileUpdateHead(ctx context.Context, t model.Task, in model
 	if info.Open && info.HeadSHA == in.HeadSHA {
 		return succeeded(info.ID, ""), nil
 	}
-	c, stored, err := e.storedChange(ctx, t.Key)
+	c, stored, err := e.currentChange(ctx, t.Key)
 	if err != nil {
 		return verdict{}, err
 	}

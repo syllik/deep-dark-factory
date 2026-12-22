@@ -31,7 +31,7 @@ func TestRouteSyncMerge(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			before := append([]model.Run(nil), c.runs...)
-			got, err := RouteSync(s, c.r, c.runs, l)
+			got, err := RouteSync(s, c.r, c.runs, 1, l)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -51,11 +51,32 @@ func TestRouteSyncWorkflowConsumesNoBatch(t *testing.T) {
 	l := DefaultLimits()
 	s := Status{State: model.TaskStateMerge}
 	prior := boundsRuns(1, model.RunPurposeSync)
-	if o, _ := RouteSync(s, SyncResultWorkflowChanged, prior, l); o.Action != ActionNone || o.Reason != ReasonWorkflowFiles {
+	if o, _ := RouteSync(s, SyncResultWorkflowChanged, prior, 1, l); o.Action != ActionNone || o.Reason != ReasonWorkflowFiles {
 		t.Fatalf("workflow-changed = %+v", o)
 	}
-	if o, err := RouteSync(s, SyncResultConflict, prior, l); err != nil || o.Action != ActionSyncBatch {
+	if o, err := RouteSync(s, SyncResultConflict, prior, 1, l); err != nil || o.Action != ActionSyncBatch {
 		t.Errorf("conflict after workflow refusal = %+v, %v, want ActionSyncBatch", o, err)
+	}
+}
+
+// TestRouteSyncPerChange shows the sync batches of change 1 leave the budget
+// of change 2 untouched.
+func TestRouteSyncPerChange(t *testing.T) {
+	l := DefaultLimits()
+	s := Status{State: model.TaskStateMerge}
+	first := boundsRuns(l.SyncBatches, model.RunPurposeSync)
+	if o, err := RouteSync(s, SyncResultConflict, first, 1, l); err != nil || !isNeedsOwner(o) {
+		t.Errorf("conflict on change 1 = %+v, %v, want needs-owner", o, err)
+	}
+	if o, err := RouteSync(s, SyncResultConflict, first, 2, l); err != nil || o.Action != ActionSyncBatch {
+		t.Errorf("conflict on change 2 = %+v, %v, want ActionSyncBatch", o, err)
+	}
+	second := boundsOn(2, boundsRuns(l.SyncBatches, model.RunPurposeSync))
+	if o, err := RouteSync(s, SyncResultConflict, second, 2, l); err != nil || !isNeedsOwner(o) {
+		t.Errorf("conflict on change 2 over its bound = %+v, %v, want needs-owner", o, err)
+	}
+	if _, err := RouteSync(s, SyncResultConflict, nil, -1, l); !errors.Is(err, ErrInvalidInput) {
+		t.Errorf("change -1 err = %v, want ErrInvalidInput", err)
 	}
 }
 
@@ -64,13 +85,13 @@ func TestRouteSyncPublishing(t *testing.T) {
 	s := Status{State: model.TaskStatePublishing}
 	want := Outcome{State: model.TaskStatePublishing, Flag: model.TaskFlagNeedsOwner, Action: ActionDiscardSyncRun, Reason: ReasonWorkflowFiles}
 	for _, r := range []SyncResult{SyncResultWorkflowChanged, SyncResultForgeRefusedWorkflows} {
-		got, err := RouteSync(s, r, nil, l)
+		got, err := RouteSync(s, r, nil, 1, l)
 		if err != nil || !reflect.DeepEqual(got, want) {
 			t.Errorf("%s: got %+v, %v, want %+v", r, got, err, want)
 		}
 	}
 	for _, r := range []SyncResult{SyncResultUpToDate, SyncResultMerged, SyncResultConflict, "bogus"} {
-		if _, err := RouteSync(s, r, nil, l); !errors.Is(err, ErrInvalidInput) {
+		if _, err := RouteSync(s, r, nil, 1, l); !errors.Is(err, ErrInvalidInput) {
 			t.Errorf("%s: err = %v, want ErrInvalidInput", r, err)
 		}
 	}
@@ -81,7 +102,7 @@ func TestRouteSyncPublishing(t *testing.T) {
 // counted batch left, a later conflict still gets it.
 func TestRouteSyncDiscardedSyncRunConsumesNoBatch(t *testing.T) {
 	discarded := boundsRun(model.RunPurposeSync, 1, model.RunStatusDiscarded)
-	c, err := CountRuns([]model.Run{discarded})
+	c, err := CountRuns([]model.Run{discarded}, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -91,7 +112,7 @@ func TestRouteSyncDiscardedSyncRunConsumesNoBatch(t *testing.T) {
 	l := DefaultLimits()
 	l.SyncBatches = 2
 	runs := append(boundsRuns(1, model.RunPurposeSync), discarded)
-	o, err := RouteSync(Status{State: model.TaskStateMerge}, SyncResultConflict, runs, l)
+	o, err := RouteSync(Status{State: model.TaskStateMerge}, SyncResultConflict, runs, 1, l)
 	if err != nil || o.Action != ActionSyncBatch {
 		t.Errorf("conflict after discarded sync run = %+v, %v, want ActionSyncBatch", o, err)
 	}
@@ -99,14 +120,14 @@ func TestRouteSyncDiscardedSyncRunConsumesNoBatch(t *testing.T) {
 
 func TestRouteSyncInvalid(t *testing.T) {
 	l := DefaultLimits()
-	if _, err := RouteSync(Status{State: model.TaskStateMerge}, "bogus", nil, l); !errors.Is(err, ErrInvalidInput) {
+	if _, err := RouteSync(Status{State: model.TaskStateMerge}, "bogus", nil, 1, l); !errors.Is(err, ErrInvalidInput) {
 		t.Errorf("unknown result err = %v, want ErrInvalidInput", err)
 	}
-	if _, err := RouteSync(Status{State: model.TaskStateReview}, SyncResultMerged, nil, l); !errors.Is(err, ErrInvalidTransition) {
+	if _, err := RouteSync(Status{State: model.TaskStateReview}, SyncResultMerged, nil, 1, l); !errors.Is(err, ErrInvalidTransition) {
 		t.Errorf("review state err = %v, want ErrInvalidTransition", err)
 	}
 	flagged := Status{State: model.TaskStateMerge, Flags: []model.TaskFlag{model.TaskFlagHold}}
-	if _, err := RouteSync(flagged, SyncResultMerged, nil, l); !errors.Is(err, ErrFlagged) {
+	if _, err := RouteSync(flagged, SyncResultMerged, nil, 1, l); !errors.Is(err, ErrFlagged) {
 		t.Errorf("flagged err = %v, want ErrFlagged", err)
 	}
 }

@@ -43,20 +43,6 @@ type reviewCheck struct {
 	Passed    bool   `json:"passed"`
 }
 
-// taskChange returns the last stored change of kind change of key.
-func (e *Engine) taskChange(ctx context.Context, key model.TaskKey) (model.Change, bool, error) {
-	changes, err := e.deps.Store.ListChanges(ctx, key)
-	if err != nil {
-		return model.Change{}, false, fmt.Errorf("task change: %w", err)
-	}
-	for i := len(changes) - 1; i >= 0; i-- {
-		if changes[i].Kind == model.ChangeKindChange {
-			return changes[i], true, nil
-		}
-	}
-	return model.Change{}, false, nil
-}
-
 // mergeBase returns the single merge base of a and b in the clean clone.
 func (e *Engine) mergeBase(ctx context.Context, a, b string) (string, error) {
 	out, err := e.deps.Git.Run(ctx, e.settings.CloneDir, nil, "merge-base", a, b)
@@ -77,7 +63,7 @@ func (e *Engine) review(ctx context.Context, it tickTask) error {
 	t := it.task
 	forge := e.deps.Forge
 	log := e.deps.Logger.With("key", string(t.Key))
-	change, found, err := e.taskChange(ctx, t.Key)
+	change, found, err := e.currentChange(ctx, t.Key)
 	if err != nil {
 		return err
 	}
@@ -85,7 +71,7 @@ func (e *Engine) review(ctx context.Context, it tickTask) error {
 		log.Info("task in review has no stored change")
 		return nil
 	}
-	info, found, err := forge.FindChangeByTaskKey(ctx, t.Key)
+	info, found, err := e.forgeChange(ctx, t.Key, change)
 	if err != nil {
 		return err
 	}

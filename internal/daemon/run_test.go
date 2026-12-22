@@ -125,6 +125,9 @@ func TestTick_RunsPersisted(t *testing.T) {
 	byRole := map[model.Role]model.Run{}
 	for _, r := range runs {
 		byRole[r.Role] = r
+		if r.ChangeNumber != 1 {
+			t.Errorf("run %s change number = %d, want 1", r.Role, r.ChangeNumber)
+		}
 		if r.Attempt != 1 || r.Status != model.RunStatusSucceeded || r.Provider != "fakeprov" || r.FinishedAt == nil {
 			t.Errorf("run %s = attempt %d %s provider %q finished %v, want attempt 1 succeeded fakeprov finished",
 				r.Role, r.Attempt, r.Status, r.Provider, r.FinishedAt)

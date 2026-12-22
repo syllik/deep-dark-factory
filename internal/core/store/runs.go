@@ -22,10 +22,11 @@ const (
 // ErrRunFinished reports a finish of a run that is no longer running.
 var ErrRunFinished = errors.New("store: run already finished")
 
-// runPayload is the ddf.run/v1 payload: the routing entry, the usage, the
-// result and patch digests and the redacted error.
+// runPayload is the ddf.run/v1 payload: the change number, the routing
+// entry, the usage, the result and patch digests and the redacted error.
 type runPayload struct {
 	Schema       model.SchemaID     `json:"schema"`
+	ChangeNumber int                `json:"changeNumber,omitempty"`
 	Routing      model.RoutingEntry `json:"routing"`
 	Usage        *model.Usage       `json:"usage,omitempty"`
 	ResultDigest string             `json:"resultDigest,omitempty"`
@@ -77,8 +78,8 @@ func (s *Store) CreateRun(ctx context.Context, r model.Run) error {
 // in one transaction, writing status, failure class, finished time and
 // payload. A missing run is ErrNotFound; a run that is not running is
 // ErrRunFinished. The identity fields (key, role, purpose, revision,
-// attempt, head SHA, provider, start time and routing) must equal the
-// stored ones; on any difference nothing changes.
+// change number, attempt, head SHA, provider, start time and routing) must
+// equal the stored ones; on any difference nothing changes.
 func (s *Store) FinishRun(ctx context.Context, r model.Run) error {
 	if err := r.Validate(); err != nil {
 		return fmt.Errorf("finish run %s: %w", r.ID, err)
@@ -177,6 +178,8 @@ func runIdentityDiff(stored, r model.Run) string {
 		return "purpose"
 	case !equalIntPtr(stored.Revision, r.Revision):
 		return "revision"
+	case stored.ChangeNumber != r.ChangeNumber:
+		return "change_number"
 	case stored.Attempt != r.Attempt:
 		return "attempt"
 	case stored.HeadSHA != r.HeadSHA:
@@ -209,6 +212,7 @@ func nullIntPtr(v *int) any {
 func encodeRunPayload(r model.Run) (string, error) {
 	return encodePayload(tableRuns, runPayload{
 		Schema:       model.SchemaIDRun,
+		ChangeNumber: r.ChangeNumber,
 		Routing:      r.Routing,
 		Usage:        r.Usage,
 		ResultDigest: r.ResultDigest,
@@ -265,6 +269,7 @@ func scanRun(row scanner) (model.Run, error) {
 		return model.Run{}, decodeErr(tableRuns, "payload",
 			fmt.Errorf("routing provider %q differs from provider %q", p.Routing.Provider, r.Provider))
 	}
+	r.ChangeNumber = p.ChangeNumber
 	r.Routing, r.Usage, r.ResultDigest, r.PatchDigest, r.Error = p.Routing, p.Usage, p.ResultDigest, p.PatchDigest, p.Error
 	if err := validRecord(tableRuns, r.Validate()); err != nil {
 		return model.Run{}, err

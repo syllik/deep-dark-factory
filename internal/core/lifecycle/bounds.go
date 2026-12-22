@@ -42,27 +42,38 @@ func DefaultLimits() Limits {
 	}
 }
 
-// Counters are the §5.3 counters of one task, derived from its runs.
+// Counters are the §5.3 counters of one task and one of its changes, derived
+// from the task's runs.
 type Counters struct {
-	Runs              int // every run, any role, status or attempt
-	CorrectionBatches int
-	SyncBatches       int
-	ciFix             map[int]int // CI-fix attempts by Run.Revision
+	Runs              int         // every run of the task, any change, role, status or attempt
+	CorrectionBatches int         // of the change
+	SyncBatches       int         // of the change
+	ciFix             map[int]int // CI-fix attempts of the change by Run.Revision
 }
 
 // CIFixAttempts returns the CI-fix attempts counted on revision.
 func (c Counters) CIFixAttempts(revision int) int { return c.ciFix[revision] }
 
-// CountRuns derives the counters from the runs of one task. Every run counts
-// toward Runs. A correction batch, sync batch or CI-fix attempt is a run of
-// that purpose with Attempt 1 whose status is not discarded: an Attempt 2
-// retry and the rerun of a discarded run belong to the same batch. V1 has one
-// change of kind change per task, so per-change counters span the task's runs.
-func CountRuns(runs []model.Run) (Counters, error) {
+// CountRuns derives the counters of change number change from the runs of one
+// task. Every run counts toward Runs, whatever its change. A correction
+// batch, sync batch or CI-fix attempt is a run of that purpose with Attempt 1
+// whose status is not discarded: an Attempt 2 retry and the rerun of a
+// discarded run belong to the same batch. These count only runs of that
+// change, because a task run again after a revert starts its bounds and
+// revision numbers anew. Change number 0 means 1, here and on a run.
+func CountRuns(runs []model.Run, change int) (Counters, error) {
+	change, err := changeNumber(change)
+	if err != nil {
+		return Counters{}, err
+	}
 	c := Counters{ciFix: map[int]int{}}
 	for _, r := range runs {
 		if r.Attempt < 1 {
 			return Counters{}, fmt.Errorf("%w: run %q attempt %d", ErrInvalidInput, r.ID, r.Attempt)
+		}
+		number, err := changeNumber(r.ChangeNumber)
+		if err != nil {
+			return Counters{}, fmt.Errorf("run %q: %w", r.ID, err)
 		}
 		c.Runs++
 		counted, err := countsAsBatch(r)
@@ -72,20 +83,32 @@ func CountRuns(runs []model.Run) (Counters, error) {
 		if !counted {
 			continue
 		}
+		if r.Purpose == model.RunPurposeCIFix && r.Revision == nil {
+			return Counters{}, fmt.Errorf("%w: ci-fix run %q has no revision", ErrInvalidInput, r.ID)
+		}
+		if number != change {
+			continue
+		}
 		switch r.Purpose {
 		case model.RunPurposeCorrection:
 			c.CorrectionBatches++
 		case model.RunPurposeSync:
 			c.SyncBatches++
 		case model.RunPurposeCIFix:
-			if r.Revision == nil {
-				return Counters{}, fmt.Errorf("%w: ci-fix run %q has no revision", ErrInvalidInput, r.ID)
-			}
 			c.ciFix[*r.Revision]++
 		case model.RunPurposePlanning, model.RunPurposeInitial, model.RunPurposeReview:
 		}
 	}
 	return c, nil
+}
+
+// changeNumber returns the change number n stands for: 0 means 1, the number
+// of a run stored before runs had one.
+func changeNumber(n int) (int, error) {
+	if n < 0 {
+		return 0, fmt.Errorf("%w: change number %d", ErrInvalidInput, n)
+	}
+	return max(n, 1), nil
 }
 
 // countsAsBatch reports whether r opens a batch: a first attempt that was not
@@ -113,15 +136,15 @@ func boundOutcome(s Status, bound string, limit any) Outcome {
 }
 
 // CheckStart checks the bounds before starting next, a run not yet in runs
-// (the caller fills Purpose, Attempt and, for a CI-fix, Revision). It returns
-// needs-owner naming the bound when the run would exceed MaxRunsPerTask or,
-// for Attempt 1 of a correction, sync or CI-fix run, the batch bound of its
-// purpose; otherwise stay.
+// (the caller fills Purpose, Attempt, ChangeNumber and, for a CI-fix,
+// Revision). It returns needs-owner naming the bound when the run would exceed
+// MaxRunsPerTask or, for Attempt 1 of a correction, sync or CI-fix run, the
+// batch bound of its purpose on next's change; otherwise stay.
 func CheckStart(s Status, runs []model.Run, next model.Run, l Limits) (Outcome, error) {
 	if err := validate(s); err != nil {
 		return Outcome{}, err
 	}
-	c, err := CountRuns(runs)
+	c, err := CountRuns(runs, next.ChangeNumber)
 	if err != nil {
 		return Outcome{}, err
 	}

@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/syllik/deep-dark-factory/internal/adapters/forge/local"
 	"github.com/syllik/deep-dark-factory/internal/core/model"
@@ -43,6 +44,32 @@ func (e *env) commitOnMain(t *testing.T, name, content string) string {
 }
 
 func revertBranch(merge string) string { return "revert/issue-1-revert-" + merge[:12] }
+
+// mergeRevert opens the revert of merge and merges it.
+func (fx revertFixture) mergeRevert(t *testing.T, merge string) {
+	t.Helper()
+	info, err := fx.f.Revert(ctx, ports.WriteModeLive, fx.key, merge)
+	if err != nil {
+		t.Fatalf("revert %s: %v", merge, err)
+	}
+	if _, err := fx.f.Merge(ctx, ports.WriteModeLive, info.ID, info.HeadSHA); err != nil {
+		t.Fatalf("merge revert %s: %v", info.ID, err)
+	}
+}
+
+// publishSecond publishes a second change of the key on feat/a-2, branched
+// from the current integration tip. The clock moves first: the forge orders
+// changes by creation time.
+func (fx revertFixture) publishSecond(t *testing.T) ports.ChangeInfo {
+	t.Helper()
+	if err := fx.e.clock.Advance(time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	fx.e.fetchWork(t)
+	gitOut(t, fx.e.git, fx.e.work, "checkout", "-q", "-B", "feat/a-2", "refs/remotes/origin/"+integrationBranch)
+	head := fx.e.commitOn(t, "feat/a-2", "a.txt", "a again\n")
+	return publish(t, fx.f, publishReq(fx.key, "feat/a-2", head))
+}
 
 func TestRevert_Clean(t *testing.T) {
 	fx := newRevertFixture(t)
@@ -98,6 +125,35 @@ func TestRevert_Clean(t *testing.T) {
 	sameSnapshot(t, snap, snapshot(t, e.root()))
 	if got := e.remoteRefs(t); got != refs {
 		t.Errorf("second revert changed remote refs")
+	}
+}
+
+// The merge of a second change of the key is reverted on its own branch,
+// next to the merged revert of the first.
+func TestRevert_SecondMerge(t *testing.T) {
+	fx := newRevertFixture(t)
+	e := fx.e
+	fx.mergeRevert(t, fx.merge)
+	second := fx.publishSecond(t)
+	merge, err := fx.f.Merge(ctx, ports.WriteModeLive, second.ID, second.HeadSHA)
+	if err != nil {
+		t.Fatalf("merge second change: %v", err)
+	}
+	info, err := fx.f.Revert(ctx, ports.WriteModeLive, fx.key, merge)
+	if err != nil {
+		t.Fatalf("revert of the second merge: %v", err)
+	}
+	if info.Branch != revertBranch(merge) || !info.Open {
+		t.Fatalf("revert info = %+v, want open on %s", info, revertBranch(merge))
+	}
+	if got := e.parents(t, info.HeadSHA); !slices.Equal(got, []string{merge}) {
+		t.Errorf("revert parents = %v, want [%s]", got, merge)
+	}
+	if got := gitOut(t, e.git, e.remote, "ls-tree", "-r", "--name-only", info.HeadSHA); got != "README" {
+		t.Errorf("revert tree files = %q, want README", got)
+	}
+	if rec := e.readChange(t, info.ID); rec["kind"] != "revert" || rec["revertOf"] != merge {
+		t.Errorf("revert record = %v, want a revert of %s", rec, merge)
 	}
 }
 

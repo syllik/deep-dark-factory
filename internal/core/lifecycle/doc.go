@@ -23,8 +23,9 @@
 //     prior finding to needs-owner, and the route of every finding to
 //     fixing, the change's follow-up task or the minors task (RouteFindings);
 //   - bounds (lifecycle.md#bounds): Limits with DefaultLimits, counters
-//     derived from a task's runs, and checks that send a task over any bound
-//     to needs-owner;
+//     derived from a task's runs (batches per change number, the run budget
+//     over all changes), and checks that send a task over any bound to
+//     needs-owner;
 //   - sync with base (lifecycle.md#sync-with-base): routing of a SyncResult,
 //     where a conflict starts an Executor sync batch in fixing and changed
 //     workflow files send the task to needs-owner;

@@ -29,13 +29,13 @@ const ActionDiscardSyncRun Action = "discard-sync-run"
 
 // RouteSync routes a sync result. For a task in merge: up-to-date stays (the
 // gate is re-evaluated); merged goes to ci for the new head; conflict checks
-// the sync bound against runs and goes to fixing with ActionSyncBatch; a
-// workflow result is needs-owner with ReasonWorkflowFiles and consumes no
-// batch. For a task in publishing (push of an Executor sync batch) only the
+// the sync bound of change number change against runs and goes to fixing with
+// ActionSyncBatch; a workflow result is needs-owner with ReasonWorkflowFiles
+// and consumes no batch. For a task in publishing (push of an Executor sync batch) only the
 // workflow results are accepted: they are needs-owner with ReasonWorkflowFiles
 // and ActionDiscardSyncRun, so the existing sync run is finished as discarded
 // and consumes no batch.
-func RouteSync(s Status, r SyncResult, runs []model.Run, l Limits) (Outcome, error) {
+func RouteSync(s Status, r SyncResult, runs []model.Run, change int, l Limits) (Outcome, error) {
 	if err := validate(s); err != nil {
 		return Outcome{}, err
 	}
@@ -47,7 +47,7 @@ func RouteSync(s Status, r SyncResult, runs []model.Run, l Limits) (Outcome, err
 		case SyncResultMerged:
 			return Outcome{State: model.TaskStateCI, Reason: string(r)}, nil
 		case SyncResultConflict:
-			o, err := CheckStart(s, runs, model.Run{Role: model.RoleExecutor, Purpose: model.RunPurposeSync, Attempt: 1}, l)
+			o, err := CheckStart(s, runs, model.Run{Role: model.RoleExecutor, Purpose: model.RunPurposeSync, Attempt: 1, ChangeNumber: change}, l)
 			if err != nil || o.Flag != "" {
 				return o, err
 			}

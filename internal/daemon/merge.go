@@ -39,14 +39,15 @@ const (
 
 // merge evaluates the merge gate for a task in merge and, when the refusal
 // routing allows it, merges the change pinned to the gate's head, records
-// the merge and closes the task. A stored merge SHA resumes at the close.
+// the merge and closes the task. A stored merge SHA of the latest change
+// resumes at the close.
 // A hard stop or path policy on a head not asked about yet stores one
 // question for that head together with needs-owner and hit_stop.
 func (e *Engine) merge(ctx context.Context, it tickTask) error {
 	t := it.task
 	forge := e.deps.Forge
 	log := e.deps.Logger.With("key", string(t.Key))
-	change, found, err := e.taskChange(ctx, t.Key)
+	change, found, err := e.latestChange(ctx, t.Key)
 	if err != nil {
 		return err
 	}
@@ -149,25 +150,23 @@ func (e *Engine) closeTask(ctx context.Context, t model.Task, mergeSHA string, w
 }
 
 // closeDone runs the close-task intent again, with the same comment, for a
-// task in done whose stored change has a merge SHA. Tick steps only tasks
-// that Forge.ListCandidateTasks lists, which is the read that proves the
-// forge task is still open. A done task with a stored revert change is the
-// revert scan's: its forge task may have been reopened already. Any other
-// done task is left alone.
+// task in done whose latest stored change has a merge SHA. Tick steps only
+// tasks that Forge.ListCandidateTasks lists, which is the read that proves
+// the forge task is still open. A done task whose latest change has a paired
+// revert change is the revert scan's: its forge task may have been reopened
+// already; the revert of an earlier change does not count. Any other done
+// task is left alone.
 func (e *Engine) closeDone(ctx context.Context, t model.Task) error {
-	changes, err := e.deps.Store.ListChanges(ctx, t.Key)
+	tc, err := e.storedChanges(ctx, t.Key)
 	if err != nil {
 		return fmt.Errorf("close done: %w", err)
 	}
-	if slices.ContainsFunc(changes, func(c model.Change) bool { return c.Kind == model.ChangeKindRevert }) {
-		e.deps.Logger.Info("done task has a revert; left to the revert scan", "key", string(t.Key))
+	change, found := tc.latest()
+	if !found || change.MergeSHA == "" {
 		return nil
 	}
-	change, found, err := e.taskChange(ctx, t.Key)
-	if err != nil {
-		return err
-	}
-	if !found || change.MergeSHA == "" {
+	if _, paired := revertOf(tc.reverts, change); paired {
+		e.deps.Logger.Info("done task has a revert; left to the revert scan", "key", string(t.Key))
 		return nil
 	}
 	e.deps.Logger.Info("done task still open on the forge; closing it again", "key", string(t.Key), "mergeSha", change.MergeSHA)
@@ -295,7 +294,7 @@ func (e *Engine) gateInput(ctx context.Context, t model.Task, change model.Chang
 	// The forge's head, open and draft state win; on a failed read the
 	// stored values stay, and the failed read refuses anyway.
 	head, open, draft := change.HeadSHA, change.Open, change.Draft
-	switch info, found, err := forge.FindChangeByTaskKey(ctx, t.Key); {
+	switch info, found, err := e.forgeChange(ctx, t.Key, change); {
 	case err != nil:
 		failed(readChange, err)
 	case !found:

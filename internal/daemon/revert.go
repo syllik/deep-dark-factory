@@ -84,23 +84,14 @@ func (e *Engine) revertScan(ctx context.Context, paused bool) error {
 		if t.State != model.TaskStateDone || slices.Contains(t.Flags, model.TaskFlagNeedsOwner) || held[t.Key] {
 			continue
 		}
-		changes, err := e.deps.Store.ListChanges(ctx, t.Key)
+		tc, err := e.storedChanges(ctx, t.Key)
 		if err != nil {
 			return fmt.Errorf("revert scan: %w", err)
 		}
-		var reverts, merged []model.Change
-		for _, c := range changes {
+		for i, c := range tc.merged {
+			rv, paired := revertOf(tc.reverts, c)
 			switch {
-			case c.Kind == model.ChangeKindRevert:
-				reverts = append(reverts, c)
-			case c.Kind == model.ChangeKindChange && c.MergeSHA != "" && c.MergedAt != nil:
-				merged = append(merged, c)
-			}
-		}
-		for i, c := range merged {
-			rv, paired := revertOf(reverts, c)
-			switch {
-			case paired && i == len(merged)-1:
+			case paired && i == len(tc.merged)-1:
 				commits = append(commits, mergeCommit{task: t, change: c, action: mergeCommitResume, revertID: rv.ID})
 			case paired:
 				// Only the latest merge resumes: an older merge and its revert
@@ -368,7 +359,7 @@ func (e *Engine) resumeReverted(ctx context.Context, t model.Task, sha, revertID
 	branch := e.settings.Project.IntegrationBranch
 	src := model.TaskSource{Forge: t.Forge, Repository: t.Repository, SourceKind: t.SourceKind, SourceID: t.SourceID}
 	comment := fmt.Sprintf("Reverted by DDF: merge commit %s is red on %s after one rerun. "+
-		"Revert change %s waits for a human merge; this task needs the owner.", sha, branch, revertID)
+		"Revert change %s waits to be merged; after that, an owner answer on this task runs it again.", sha, branch, revertID)
 	if err := e.intents.Forge(e.deps.Forge).ReopenTask(ctx, t.Key, src, comment); err != nil {
 		return err
 	}

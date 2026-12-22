@@ -125,7 +125,7 @@ func syncBatches(t *testing.T, e *engEnv) int {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c, err := lifecycle.CountRuns(runs)
+	c, err := lifecycle.CountRuns(runs, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -403,5 +403,32 @@ func TestTick_SyncBatchWorkflowChangedDiscardsRun(t *testing.T) {
 	}
 	if tip := engGit(t, e.git, e.bare, "rev-parse", "refs/heads/"+old.Branch); tip != old.HeadSHA {
 		t.Errorf("remote branch = %s, want unchanged %s", tip, old.HeadSHA)
+	}
+}
+
+// A sync batch of change 1 does not count for change 2.
+func TestTick_SyncBatchBoundPerChange(t *testing.T) {
+	r := newRerunEnv(t, func(s *daemon.Settings, _ *daemon.Deps) { s.Limits.SyncBatches = 1 })
+	r.answered(t)
+	now := r.clock.Now()
+	run := model.Run{Key: r.key, ID: "sync-of-change-1", Role: model.RoleExecutor, Purpose: model.RunPurposeSync, ChangeNumber: 1,
+		Attempt: 1, Status: model.RunStatusRunning, Provider: engProvider,
+		Routing: model.RoutingEntry{Adapter: "fake", Provider: engProvider, Model: "fake-model"}, StartedAt: now}
+	if err := r.store.CreateRun(t.Context(), run); err != nil {
+		t.Fatal(err)
+	}
+	run.Status, run.FinishedAt = model.RunStatusSucceeded, &now
+	if err := r.store.FinishRun(t.Context(), run); err != nil {
+		t.Fatal(err)
+	}
+	r.scriptRun("hello again\n")
+	r.until(t, model.TaskStateMerge)
+	pushBase(t, r.engEnv, map[string]string{"hello.txt": "base hello\n"})
+	r.scriptRun("hello merged\n")
+	r.until(t, model.TaskStateFixing)
+	r.until(t, model.TaskStateDone)
+	runs := executorRuns(t, r.engEnv, r.key, model.RunPurposeSync)
+	if len(runs) != 2 || runs[1].ChangeNumber != 2 {
+		t.Errorf("sync runs = %+v, want a second one for change 2", runs)
 	}
 }

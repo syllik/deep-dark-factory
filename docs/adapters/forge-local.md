@@ -84,6 +84,7 @@ A forge-local task source ([spec §4.5](../specs/2026-11-03-ddf-v1-design.md#45-
 
 - Task records DDF creates and every change record carry `ddf:task-key=<key>` ([spec §4.5](../specs/2026-11-03-ddf-v1-design.md#45-store-and-intents)).
 - Find change by task key reads change records only: the open one, else the most recent. It never reads branch names, commit messages or refs. Nothing marker-related is written into Git.
+- One key can have several change records over time: the task's change, its revert, and the next change when the task runs again ([lifecycle.md](../concepts/lifecycle.md#revert)). At most one of them is open.
 - Create task and publish change are idempotent per key: intent reconciliation adopts an existing record instead of creating a second ([lifecycle.md](../concepts/lifecycle.md#store-and-intents)).
 
 ## Checks
@@ -109,12 +110,14 @@ A forge-local task source ([spec §4.5](../specs/2026-11-03-ddf-v1-design.md#45-
 - The result is pushed to a new branch named by the profile's `change.branch` pattern with `{type}` = `revert` and slug `revert-<first 12 hex of the merge SHA>` ([project-yaml-reference.md](../project/project-yaml-reference.md#change)).
 - It is recorded as a change of kind `revert` with the same task-key marker and `revertOf`, then checked, reviewed (class `revert`, R1) and gated like any change.
 - A revert that does not apply cleanly pushes nothing and returns an error; the daemon routes it to `needs-owner`.
+- The port reports a change only as open or not open, so the daemon recognises a merged revert by Git: the change is not open, and a first-parent commit of the integration branch after the reverted merge has the revert's patch-id ([lifecycle.md](../concepts/lifecycle.md#revert)).
+- Known limit until #169: a revert merged with plain Git, not through the adapter's merge, leaves its change record `open`, so the reverted task keeps waiting.
 - Reopening the task is the lifecycle's separate reopen task call.
 
 ## Other writes
 
 - **Create task:** allocates the next number and writes a task record with the marker; idempotent per key ([Task-key marker](#task-key-marker)).
-- **Publish change:** creates or updates the change record for the key with the pushed head, and starts a check attempt.
+- **Publish change:** updates the open change record of the key with the pushed head, or creates a new record when none is open, and starts a check attempt.
 - **Update change body:** rewrites the body in the change record.
 - **Update branch from base:** a daemon merge commit of the base in the clean clone, pushed with a lease on the old head; returns the new head and starts a check attempt. The sync rules stay in the lifecycle ([lifecycle.md](../concepts/lifecycle.md#sync-with-base)).
 - **Post review:** writes the review projection file; the signed review stays in the DDF store.

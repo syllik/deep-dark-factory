@@ -3,6 +3,7 @@ package local_test
 import (
 	"encoding/json"
 	"os"
+	"reflect"
 	"testing"
 
 	"github.com/syllik/deep-dark-factory/internal/adapters/forge/local"
@@ -236,6 +237,32 @@ func TestPublishChange_NewChangeAfterClosed(t *testing.T) {
 	}
 	if got := e.changeFiles(t); len(got) != 2 {
 		t.Errorf("changes/ = %v", got)
+	}
+}
+
+// A task run again after a merged revert publishes a second change of the
+// same key on its own branch.
+func TestPublishChange_NewChangeAfterMergedRevert(t *testing.T) {
+	fx := newRevertFixture(t)
+	fx.mergeRevert(t, fx.merge)
+	e := fx.e
+	first := e.readChange(t, fx.change.ID)
+	second := fx.publishSecond(t)
+	if second.ID == fx.change.ID || !second.Open || second.Branch != "feat/a-2" {
+		t.Fatalf("second change = %+v, want a new open change on feat/a-2", second)
+	}
+	if got := e.changeFiles(t); len(got) != 3 {
+		t.Errorf("changes/ = %v, want two changes and one revert", got)
+	}
+	if got := e.readChange(t, fx.change.ID); !reflect.DeepEqual(got, first) {
+		t.Errorf("first change = %v, want unchanged %v", got, first)
+	}
+	if rec := e.readChange(t, second.ID); rec["kind"] != "change" || rec["marker"] != first["marker"] {
+		t.Errorf("second record = %v", rec)
+	}
+	got, found, err := fx.f.FindChangeByTaskKey(ctx, fx.key)
+	if err != nil || !found || got != second {
+		t.Errorf("find = %+v, %v, %v; want %+v", got, found, err, second)
 	}
 }
 

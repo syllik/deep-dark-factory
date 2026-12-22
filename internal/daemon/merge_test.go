@@ -409,3 +409,22 @@ func TestTick_MergeRefusalAsksOncePerHead(t *testing.T) {
 		})
 	}
 }
+
+// The stored revert of change 1 does not keep a failed close after the merge
+// of change 2 from being repeated.
+func TestTick_SecondMergeResumesCloseAfterError(t *testing.T) {
+	r := newRerunEnv(t, nil)
+	r.answered(t)
+	r.scriptRun("hello again\n")
+	r.until(t, model.TaskStateMerge)
+	r.fault.closeFails = 1
+	if err := r.engine.Tick(t.Context()); err == nil || !strings.Contains(err.Error(), "close task unavailable") {
+		t.Fatalf("merge tick err = %v, want the close-task error", err)
+	}
+	if task := getTask(t, r.engEnv, r.key); task.State != model.TaskStateDone {
+		t.Fatalf("task = %s, want done", task.State)
+	}
+	r.next(t)
+	r.wantSecondDone(t)
+	r.wantCloseComments(t, 2, r.lastMerge(t))
+}

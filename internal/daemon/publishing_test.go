@@ -110,6 +110,21 @@ func (p *pubEnv) change(t *testing.T) {
 	}
 }
 
+// mergeChange stores the merge of the task's change and its revert.
+func (p *pubEnv) mergeChange(t *testing.T) {
+	t.Helper()
+	c := storedChange(t, p.engEnv, p.task.Key)
+	now := p.clock.Now()
+	c.Open, c.MergeSHA, c.MergedAt, c.UpdatedAt = false, strings.Repeat("d", 40), &now, now
+	if err := p.store.UpdateChange(t.Context(), c); err != nil {
+		t.Fatalf("UpdateChange: %v", err)
+	}
+	c.ID, c.Kind, c.Branch, c.MergeSHA, c.CreatedAt = "revert-1", model.ChangeKindRevert, "revert/1", strings.Repeat("e", 40), now
+	if err := p.store.CreateChange(t.Context(), c); err != nil {
+		t.Fatalf("CreateChange: %v", err)
+	}
+}
+
 // wantRerun ticks once and checks that the task moved to state without a
 // flag, with an Info log and no intent or forge write.
 func (p *pubEnv) wantRerun(t *testing.T, state model.TaskState) {
@@ -176,6 +191,16 @@ func TestTick_PublishingWithChangeMovesToFixing(t *testing.T) {
 	p.executorRun(t, model.RunPurposeCorrection)
 	p.intent(t, "push-2", model.IntentOperationPush, false, model.IntentStatusFailed, "not-applied")
 	p.wantRerun(t, model.TaskStateFixing)
+}
+
+func TestTick_PublishingAfterMergedChangeReruns(t *testing.T) {
+	p := newPubEnv(t, false)
+	p.change(t)
+	p.mergeChange(t)
+	p.advance(t)
+	p.executorRun(t, model.RunPurposeInitial)
+	p.intent(t, "push-2", model.IntentOperationPush, false, model.IntentStatusFailed, "not-applied")
+	p.wantRerun(t, model.TaskStateRunning)
 }
 
 func TestTick_PublishingSucceededIntentNeedsOwner(t *testing.T) {

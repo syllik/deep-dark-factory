@@ -483,3 +483,16 @@ func (e *env) reopenForge(t *testing.T) *local.Forge {
 	}
 	return f
 }
+
+// mergeOnForge merges stored change c on the forge as a human does: the
+// daemon stops, forge-local merges c and the daemon starts again. It returns
+// the merge commit.
+func (e *env) mergeOnForge(t *testing.T, c model.Change) string {
+	t.Helper()
+	sha, err := e.reopenForge(t).Merge(t.Context(), ports.WriteModeLive, c.ID, c.HeadSHA)
+	if err != nil {
+		t.Fatalf("merge change %s: %v", c.ID, err)
+	}
+	e.reopen(t)
+	return sha
+}

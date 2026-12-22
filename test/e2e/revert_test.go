@@ -238,3 +238,89 @@ func TestE2E_SecondRedWithin24hPausesRevertRed(t *testing.T) {
 		t.Errorf("logs do not show a paused tick:\n%s", e.logs.String())
 	}
 }
+
+// TestE2E_RevertedTaskRunsAgain (#168): change 1 is merged, stays red after
+// its rerun and is reverted. After the revert is merged, an owner answer runs
+// the task again: across a daemon restart it publishes a second change on its
+// own branch, which is merged and closes the task.
+func TestE2E_RevertedTaskRunsAgain(t *testing.T) {
+	const body = "Greet the world instead."
+	e := newEnv(t, "merge-integration", "merge-integration")
+	advance := func() {
+		t.Helper()
+		if err := e.clock.Advance(time.Minute); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e.addInbox(t)
+	e.script()
+	e.scriptExits(0, 0, 1, 1) // local gate, change CI, merge-commit CI, rerun
+	e.tickUntil(t, model.TaskStateDone)
+	advance()
+	e.tickUntilNeedsOwner(t)
+	first, reverts := e.revertChanges(t, e.key)
+	if len(reverts) != 1 {
+		t.Fatalf("revert changes = %+v, want one", reverts)
+	}
+	qs := e.refusalQuestions(t)
+	if len(qs) != 1 || qs[0].Category != "reverted" || qs[0].AnsweredAt != nil || !qs[0].AskedAt.Equal(reverts[0].CreatedAt) {
+		t.Fatalf("questions = %+v, want one open reverted question", qs)
+	}
+
+	// The answer comes before the merge of the revert and waits for it.
+	advance()
+	e.writeAnswer(t, 1, "owner-answer-1", body, e.clock.Now())
+	refusalWant(t, e.refusalStep(t), model.TaskStateReady, model.TaskFlagNeedsOwner)
+	revertSHA := e.mergeOnForge(t, reverts[0])
+	e.scriptExits(0) // CI of the merged revert
+	advance()
+	refusalWant(t, e.refusalStep(t), model.TaskStateReady)
+	if qs := e.refusalQuestions(t); len(qs) != 1 || qs[0].Answer != body {
+		t.Fatalf("questions = %+v, want the one question answered", qs)
+	}
+
+	// The daemon restarts between the answer and the second publish.
+	e.reopen(t)
+	advance()
+	e.agent.Script(model.RoleExecutor, executorWrite("Added hello.txt.", "hello world\n"))
+	e.agent.Script(model.RoleR1, fakes.AgentStep{Result: []byte(reviewerApproveR1)})
+	task := e.tickUntil(t, model.TaskStateDone)
+	if len(task.Flags) != 0 {
+		t.Errorf("task flags = %v, want none", task.Flags)
+	}
+
+	changes, err := e.obs.ListChanges(t.Context(), e.key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var own []model.Change
+	for _, c := range changes {
+		if c.Kind == model.ChangeKindChange {
+			own = append(own, c)
+		} else if c.MergeSHA != revertSHA || c.Open {
+			t.Errorf("stored revert = %+v, want merged as %s", c, revertSHA)
+		}
+	}
+	name := "ddf/task-" + string(e.key)[:12]
+	if len(own) != 2 || own[0].ID != first.ID || own[0].Branch != name || own[1].Branch != name+"-2" ||
+		own[0].MergeSHA != first.MergeSHA || own[1].MergeSHA == "" || own[1].MergeSHA == own[0].MergeSHA {
+		t.Fatalf("stored changes = %+v, want two merged on %s and %s-2", own, name, name)
+	}
+	tip := e.integrationTip(t)
+	if tip != own[1].MergeSHA {
+		t.Errorf("integration tip = %s, want the second merge %s", tip, own[1].MergeSHA)
+	}
+	if got := runGit(t, e.git, e.bare, "show", tip+":hello.txt"); got != "hello world" {
+		t.Errorf("hello.txt on the integration tip = %q, want the second run's", got)
+	}
+	calls := e.callsOf(model.RoleExecutor)
+	var br ownerAnswerBrief
+	decodeBrief(t, calls[len(calls)-1].Brief, &br)
+	if len(calls) != 2 || len(br.OwnerAnswers) != 1 || br.OwnerAnswers[0].Question != qs[0].Text || br.OwnerAnswers[0].Answer != body {
+		t.Errorf("executor calls = %d, last ownerAnswers = %+v; want 2 and the answered question", len(calls), br.OwnerAnswers)
+	}
+	if ft, found := e.forgeTaskFile(t, 1); !found || ft.State != "closed" {
+		t.Errorf("forge task 1 = %+v found %v, want closed", ft, found)
+	}
+	e.recoveryNoPendingIntents(t)
+}

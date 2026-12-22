@@ -694,3 +694,37 @@ func TestRecover_DryRunIntentNotApplied(t *testing.T) {
 		t.Errorf("task flags = %v, %v; want none", got.Flags, err)
 	}
 }
+
+// An open-change intent is proven not applied when the forge has only a
+// closed change on another branch; on the intent's own branch it is held.
+func TestRecover_OpenChangeAgainstClosedChange(t *testing.T) {
+	for _, tc := range []struct {
+		name, suffix string
+		applied      bool
+	}{
+		{"another branch", "-2", false},
+		{"the same branch", "", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRecEnv(t, ports.WriteModeLive)
+			r.addInbox(t)
+			r.scriptHappyPath()
+			task := r.tickUntil(t, 10, model.TaskStateReview)
+			c := storedChange(t, r.engEnv, task.Key)
+			editChangeRecord(t, r.engEnv, c.ID, "state", "closed")
+			in := r.pendingIntent(t, model.Intent{Key: task.Key, ID: "open-2", Operation: model.IntentOperationOpenChange,
+				TargetRef: "refs/heads/" + c.Branch + tc.suffix, HeadSHA: strings.Repeat("d", 40)})
+			recoverOK(t, r.restart(t, "ddfd-2", nil))
+			if tc.applied {
+				wantOwner(t, getTask(t, r.engEnv, task.Key), task.State)
+				if p := r.pending(t); len(p) != 1 || p[0].ID != in.ID {
+					t.Errorf("pending intents = %+v, want %s held", p, in.ID)
+				}
+				return
+			}
+			if st, out := r.rs.outcome(in.ID); st != model.IntentStatusFailed || out.ErrorClass != "not-applied" {
+				t.Errorf("open-change outcome = %s %+v, want failed not-applied", st, out)
+			}
+		})
+	}
+}

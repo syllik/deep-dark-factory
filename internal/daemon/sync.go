@@ -58,13 +58,17 @@ func (e *Engine) mergeTree(ctx context.Context, head, base string) (tree string,
 }
 
 // routeSync applies lifecycle.RouteSync of r to t over its stored runs and
-// returns the outcome.
+// the number of its current change and returns the outcome.
 func (e *Engine) routeSync(ctx context.Context, t model.Task, r lifecycle.SyncResult) (lifecycle.Outcome, error) {
 	runs, err := e.deps.Store.ListRuns(ctx, t.Key)
 	if err != nil {
 		return lifecycle.Outcome{}, err
 	}
-	o, err := lifecycle.RouteSync(statusOf(t), r, runs, e.settings.Limits)
+	tc, err := e.storedChanges(ctx, t.Key)
+	if err != nil {
+		return lifecycle.Outcome{}, err
+	}
+	o, err := lifecycle.RouteSync(statusOf(t), r, runs, tc.number(), e.settings.Limits)
 	if err != nil {
 		return lifecycle.Outcome{}, fmt.Errorf("route sync %s: %w", r, err)
 	}
@@ -209,8 +213,8 @@ func (e *Engine) recordBaseMerge(ctx context.Context, t model.Task, change model
 
 // syncBrief is the brief of a sync batch: the task brief plus the purpose,
 // the change head, the integration tip merged into it, the conflicting
-// paths, whose conflict markers are in the run copy, and the owner answers
-// to publish-time questions (omitted when none).
+// paths, whose conflict markers are in the run copy, and the answered owner
+// questions of ownerAnswersOf (omitted when none).
 func syncBrief(it tickTask, head, base string, conflicts []string, answers []ownerAnswer) ([]byte, error) {
 	b, err := json.Marshal(struct {
 		Title        string           `json:"title"`

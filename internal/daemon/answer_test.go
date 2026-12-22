@@ -362,3 +362,59 @@ func TestTick_ApprovedEntriesCarryToLaterHeads(t *testing.T) {
 		t.Errorf("merge intents = %d, want 0", n)
 	}
 }
+
+// A flagged reverted task without a stored question gets exactly one, asked
+// as of the revert; only an allowed answer strictly after that time counts.
+func TestTick_RevertedQuestionAskedOnce(t *testing.T) {
+	r := newRerunEnv(t, nil)
+	doneWithMerge(t, r.engEnv)
+	r.red(t)
+	r.crash(t, crashAsk)
+	r.restart(t, nil)
+	wantReadyOwner(t, getTask(t, r.engEnv, r.key))
+	if qs := questionsOf(t, r.engEnv, r.key); len(qs) != 0 {
+		t.Fatalf("questions = %+v, want none before the tick", qs)
+	}
+	for range 2 {
+		wantReadyOwner(t, r.next(t))
+	}
+	r.restart(t, nil)
+	wantReadyOwner(t, r.next(t))
+
+	rv := r.changesOf(t, model.ChangeKindRevert)[0]
+	qs := questionsOf(t, r.engEnv, r.key)
+	if len(qs) != 1 || qs[0].Category != "reverted" || !qs[0].AskedAt.Equal(rv.CreatedAt) || qs[0].HeadSHA != "" ||
+		len(qs[0].Entries) != 0 || len(qs[0].Paths) != 0 || qs[0].AnsweredAt != nil {
+		t.Fatalf("questions = %+v, want one open reverted question asked at %s", qs, rv.CreatedAt)
+	}
+
+	r.mergeRevert(t, rv)
+	r.af.setAnswers(
+		ports.Answer{ID: "a-stranger", Body: "go", Author: ports.Identity{ID: "stranger"}, At: r.clock.Now()},
+		ports.Answer{ID: "a-early", Body: "go", Author: local.LocalOperator, At: rv.CreatedAt},
+	)
+	for range 2 {
+		wantReadyOwner(t, r.next(t))
+	}
+	if got := questionsOf(t, r.engEnv, r.key); !reflect.DeepEqual(got, qs) {
+		t.Errorf("questions = %+v, want unchanged %+v", got, qs)
+	}
+	r.af.setAnswers(ports.Answer{ID: "a-ok", Body: "go", Author: local.LocalOperator, At: rv.CreatedAt.Add(time.Millisecond)})
+	r.accepted(t)
+}
+
+// A reverted question on a task that is not in ready is left alone.
+func TestTick_RevertedQuestionOutsideReadyLeftAlone(t *testing.T) {
+	r := newRerunEnv(t, nil)
+	r.mergeRevert(t, r.reverted(t))
+	task := getTask(t, r.engEnv, r.key)
+	task.State = model.TaskStateRunning
+	if err := r.store.UpdateTask(t.Context(), task, model.Event{Key: task.Key, Type: "transition", At: r.clock.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	r.answer(t, "again")
+	wantOwner(t, r.next(t), model.TaskStateRunning)
+	if !strings.Contains(r.logs.String(), "reverted question on a task not in ready left alone") {
+		t.Errorf("logs do not warn:\n%s", r.logs.String())
+	}
+}

@@ -78,6 +78,7 @@ type agentRun struct {
 // runAgent runs rs.Role for t with at most one retry. Every attempt is
 // checked against the run bounds (lifecycle.CheckStart) before it starts and
 // is persisted as a run: created running, finished with its outcome. The run
+// counts for the current change of t, or for the next one when it has none. The run
 // timeout is judged from clock readings only: no wall-clock deadline is set
 // on ctx, and lifecycle.CheckRunTimeout runs after Agent.Run returns. A
 // non-nil owner is the outcome to apply to t instead of using ar.res
@@ -97,6 +98,10 @@ func (e *Engine) runAgent(ctx context.Context, t model.Task, status lifecycle.St
 		return agentRun{}, nil, err
 	}
 	inner := credentialSource{secrets: e.deps.Secrets, name: agentCredentialName(entry.Provider)}
+	tc, err := e.storedChanges(ctx, t.Key)
+	if err != nil {
+		return agentRun{}, nil, fmt.Errorf("run %s: %w", rs.Role, err)
+	}
 	l := e.settings.Limits
 	var last model.Run
 	for attempt := 1; attempt <= maxAttempts; attempt++ {
@@ -104,7 +109,7 @@ func (e *Engine) runAgent(ctx context.Context, t model.Task, status lifecycle.St
 		if err != nil {
 			return agentRun{}, nil, fmt.Errorf("run %s: %w", rs.Role, err)
 		}
-		next := model.Run{Key: t.Key, ID: e.deps.IDs.NewID(), Role: rs.Role, Purpose: rs.Purpose, Revision: rs.Revision,
+		next := model.Run{Key: t.Key, ID: e.deps.IDs.NewID(), Role: rs.Role, Purpose: rs.Purpose, Revision: rs.Revision, ChangeNumber: tc.number(),
 			Attempt: attempt, HeadSHA: rs.HeadSHA, Status: model.RunStatusRunning, Provider: entry.Provider,
 			Routing:   model.RoutingEntry{Adapter: adapter, Provider: entry.Provider, Model: entry.Model, Effort: entry.Effort},
 			StartedAt: e.deps.Clock.Now()}
