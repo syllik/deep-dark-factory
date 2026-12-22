@@ -71,6 +71,60 @@ func TestClean_SplitAnywhere(t *testing.T) {
 	}
 }
 
+// TestClean_SplitBySeparator splits a value by each kind of character the
+// sanitizer removes, at its ends and in its middle.
+func TestClean_SplitBySeparator(t *testing.T) {
+	s := skValue()
+	for name, r := range map[string]publisher.Redactor{"loaded": publisher.NewRedactor(secrets(s)), "pattern only": publisher.NewRedactor(nil)} {
+		for _, sep := range []rune{0x00AD, 0x034F, 0x061C, 0x180E, 0x200B, 0x200D, 0x200E, 0x200F, 0x202E, 0x2060, 0x2061, 0x2062, 0x2063,
+			0x2064, 0x2066, 0xFEFF, 0xFE0F, 0xE0100, 0xE0041, 0x115F, 0x3164, 0xFFF9, 0x0007} {
+			for _, i := range []int{1, 10, 40, len(s) - 1} {
+				in := "a " + splitAt(s, i, string(sep)) + " b"
+				for fn, f := range map[string]func(string) string{"Clean": r.Clean, "CleanLine": r.CleanLine} {
+					if got := f(in); got != "a [redacted] b" && got != publisher.Withheld {
+						t.Errorf("%s, %s split by %U at %d = %+q", name, fn, sep, i, got)
+					}
+				}
+			}
+		}
+	}
+}
+
+// TestClean_SplitAndRewritten: the sanitizer joins the parts of a split value
+// and in the same pass changes the value because of the text next to it, so
+// only text with the hidden characters removed shows it.
+func TestClean_SplitAndRewritten(t *testing.T) {
+	for _, tc := range []struct{ name, loaded, in string }{
+		{"at sign before a word", "Pw9!" + "@", "Pw" + zwsp + "9!" + "@host"},
+		{"split before the at sign", "Pw!" + "@", "Pw!" + zwsp + "@host"},
+		{"URL with credentials, nothing loaded", "", "https:" + zwsp + "//user:pw!" + "@host"},
+		{"closing keyword at the end of the value", "Kz7-fix", "Kz" + zwsp + "7-fix #12"},
+		{"loaded value holds a hidden character", "Kq" + zwsp + "7Zt!" + "@", "Kq7Z" + zwsp + "t!" + "@host"},
+		{"loaded value holds CRLF", "Kq\r\n7Zt!" + "@", "Kq\n7Z" + zwsp + "t!" + "@host"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := publisher.NewRedactor(secrets(tc.loaded))
+			for name, f := range map[string]func(string) string{"Clean": r.Clean, "CleanLine": r.CleanLine} {
+				if got := f(tc.in); got != publisher.Withheld {
+					t.Errorf("%s = %q, want %q", name, got, publisher.Withheld)
+				}
+			}
+			for name, f := range map[string]func(string) (string, bool){"Settle": r.Settle, "SettleLine": r.SettleLine} {
+				if got, ok := f(tc.in); ok || got != "" {
+					t.Errorf("%s = %q, %v; want no text and false", name, got, ok)
+				}
+			}
+		})
+	}
+}
+
+func TestClean_PlainTextUnchanged(t *testing.T) {
+	const in = "Summary:\n\n- run `go test ./...` twice\n- mail dev@mail.example\n\n\tcode := 1\n\nCaf\u00e9, re\u0301sume\u0301, \u4e2d\u6587.\n"
+	if got := publisher.NewRedactor(secrets("Pw!" + "@Zq7xP2")).Clean(in); got != in {
+		t.Errorf("Clean = %q, want %q", got, in)
+	}
+}
+
 func TestClean_LoadedValues(t *testing.T) {
 	for _, tc := range []struct{ name, loaded, in string }{
 		{"split value without a pattern shape", "test-secret-agent", "test-" + zwsp + "secret-agent"},

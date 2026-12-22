@@ -12,8 +12,8 @@ import (
 const (
 	refusedEmpty   = "empty after sanitizing"
 	refusedTooLong = "too long after sanitizing"
-	// refusedUnsettled also covers text with a secret that only one of the
-	// two orders finds, sanitize first or redact first (publisher.Settle).
+	// refusedUnsettled also covers text with a secret that not every
+	// order of publisher.Settle finds.
 	refusedUnsettled = "does not settle after sanitizing"
 )
 

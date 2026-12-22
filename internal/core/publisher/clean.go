@@ -14,6 +14,12 @@ const settleRounds = 4
 // text does not settle.
 type view func(string) (string, bool)
 
+// joinedView only removes control and hidden characters (dropHidden), which
+// joins a value they split. It always settles.
+func joinedView(s string) (string, bool) {
+	return dropHidden(s), true
+}
+
 // textView is Sanitize without its cap.
 func textView(s string) (string, bool) {
 	return sanitizeText(s, sanitizeRounds)
@@ -28,8 +34,9 @@ func lineView(s string) (string, bool) {
 // Settle cleans agent text for a multi-line field: the result holds no secret
 // r knows and neither Sanitize's rules nor Redact change it again. It has no
 // length cap. false, with empty text, means that the text does not settle or
-// that sanitizing and redacting it in a different order gives another result,
-// so it may hold a part of a secret (fail closed).
+// that the three orders of sanitizing and redacting it do not give the same
+// result, so it may hold a part of a secret (fail closed). For the limit of
+// this check see settle.
 func (r Redactor) Settle(s string) (string, bool) {
 	return r.settle(s, textView)
 }
@@ -63,39 +70,59 @@ func (r Redactor) CleanLine(s string) string {
 	return r.Redact(capLine(line))
 }
 
-// settle cleans s in both orders. a is sanitized first, so it has no secret
-// that appears only after sanitizing (a value split by a zero-width
-// character). b is redacted first, so it has no secret that sanitizing alters
-// (a value the rules rewrite in its context). Only text on which both orders
-// agree is free of both kinds. In particular, a pattern that matches only the
-// head of a split secret in the raw text leaves its tail in b but not in a.
-// Anything else is refused (fail closed).
+// settle cleans s in three orders and accepts it only when all three settle and
+// agree (fail closed):
+//   - a, sanitize first: finds a value split by something the rules remove, such
+//     as a CI-skip directive;
+//   - b, redact first: finds a secret the rules alter, or one whose pattern
+//     stops matching when a hidden character before it is removed;
+//   - c, join first (dropHidden, then Redact): finds a secret split by a control
+//     or hidden character that the rules would, while joining it, also rewrite
+//     because of the text next to it, such as a final at sign before a letter.
+//
+// The accepted text is the output of all three orders, so an occurrence that
+// Redact finds whole in the raw text, in the joined text or in the sanitized
+// text is not in it. Nothing more is claimed. An occurrence that is whole at
+// none of these points stays uncovered:
+//   - one split by something other than a control or hidden character (a CI-skip
+//     directive, a closing keyword, whitespace) that the rules also rewrite
+//     because of the text next to it, for example the value Pw9!@ in
+//     Pw[skip ci]9!@host;
+//   - a pattern-shaped token that is not a loaded value, is split, and is glued
+//     to a preceding word character by the join;
+//   - a secret split by whitespace or by another character outside hiddenRune,
+//     or encoded or visibly altered.
 func (r Redactor) settle(s string, v view) (string, bool) {
 	sanitized, ok := v(s)
 	if !ok {
 		return "", false
 	}
+	// fix needs text redacted with all forms, so all three use this redactor.
 	r = r.withForms(v)
 	a, ok := r.fix(r.Redact(sanitized), v)
 	if !ok {
 		return "", false
 	}
-	b, ok := r.fix(r.Redact(s), v)
-	if !ok || a != b {
-		return "", false
+	for _, in := range []string{s, dropHidden(s)} {
+		if out, ok := r.fix(r.Redact(in), v); !ok || out != a {
+			return "", false
+		}
 	}
 	return a, true
 }
 
-// withForms returns r with the view of each loaded value added, so a value
-// the view changes (CRLF, a newline, an at sign, a comment marker) is also
-// found in text that already has that form. A value whose view does not
-// settle or is blank adds none.
+// withForms returns r with two forms of each loaded value added: the value
+// without control and hidden characters, and its view. So a value that
+// dropHidden or the view changes (CRLF, a hidden character, a newline, an at
+// sign, a comment marker) is also found in text that already has that form. A
+// value whose view does not settle adds no view, and a blank form adds nothing.
 func (r Redactor) withForms(v view) Redactor {
-	all := make([]ports.Secret, 0, 2*len(r.values))
+	all := make([]ports.Secret, 0, 3*len(r.values))
 	all = append(all, r.values...)
 	for _, s := range r.values {
-		if form, ok := v(string(s.Bytes())); ok {
+		value := string(s.Bytes())
+		all = append(all, ports.NewSecret([]byte(dropHidden(value))))
+		if form, ok := v(value); ok {
 			all = append(all, ports.NewSecret([]byte(form)))
 		}
 	}
@@ -121,16 +148,17 @@ func (r Redactor) fix(s string, v view) (string, bool) {
 }
 
 // redactPath returns the path p for an outcome field. A path without a secret,
-// raw and as DDF shows it, stays byte for byte, because approved hard-stop
-// entries are compared with it; any other path is cleaned to one line.
+// raw and in every view, stays byte for byte, hidden characters included,
+// because approved hard-stop entries are compared with it; any other path is
+// cleaned to one line. The views are only searched, never returned.
 func redactPath(r Redactor, p string) string {
 	if r.Redact(p) != p {
 		return r.CleanLine(p)
 	}
 	// lineView too: a caller that shows the path on one line collapses its
 	// whitespace, which can complete a loaded value that holds a space.
-	for _, v := range []view{textView, lineView} {
-		if out, ok := v(p); !ok || r.Redact(out) != out {
+	for _, v := range []view{joinedView, textView, lineView} {
+		if out, ok := v(p); !ok || r.withForms(v).Redact(out) != out {
 			return r.CleanLine(p)
 		}
 	}

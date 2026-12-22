@@ -38,10 +38,10 @@ func newSanitizeRules() sanitizeRules {
 }
 
 // Sanitize makes agent-written text safe for the change's sanitized section:
-// it removes control, zero-width and bidi characters, closing keywords before
-// a task reference (the reference stays), CI-skip directives and the '@' of
-// mentions, and escapes HTML comment markers. The rules repeat until the text
-// stops changing; text that does not settle within the round limit becomes
+// it removes control and hidden characters (hiddenRune), closing keywords
+// before a task reference (the reference stays), CI-skip directives and the
+// '@' of mentions, and escapes HTML comment markers. The rules repeat until the
+// text stops changing; text that does not settle within the round limit becomes
 // Withheld (fail closed). The result is capped at MaxSanitizedBytes.
 func Sanitize(s string) string {
 	return sanitize(s, sanitizeRounds)
@@ -70,25 +70,49 @@ func sanitizeText(s string, rounds int) (string, bool) {
 }
 
 func (r sanitizeRules) once(s string) string {
-	s = strings.ToValidUTF8(s, "�")
-	s = strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(s)
-	s = strings.Map(func(c rune) rune {
-		if (unicode.IsControl(c) && c != '\n' && c != '\t') || hiddenRune(c) {
-			return -1
-		}
-		return c
-	}, s)
+	s = dropHidden(s)
 	s = r.closing.ReplaceAllString(s, "${ref}")
 	s = r.ciSkip.ReplaceAllString(s, "")
 	s = stripMentions(s)
 	return strings.NewReplacer("<!--", "&lt;!--", "-->", "--&gt;").Replace(s)
 }
 
-// hiddenRune reports zero-width and bidi control characters, which can split
-// or hide a keyword.
+// dropHidden makes s valid UTF-8 with LF line ends and removes control
+// characters, except LF and tab, and hidden characters. It is idempotent.
+func dropHidden(s string) string {
+	s = strings.ToValidUTF8(s, "�")
+	s = strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(s)
+	return strings.Map(func(c rune) rune {
+		if (unicode.IsControl(c) && c != '\n' && c != '\t') || hiddenRune(c) {
+			return -1
+		}
+		return c
+	}, s)
+}
+
+// hiddenRune reports characters that can split or hide a keyword or a secret:
+// format characters, other default-ignorable characters and variation
+// selectors, as the Unicode tables class them.
+//
+// Accepted damage: only DDF's copy of agent text changes, never file content
+// or raw paths. An emoji style selector (U+FE0F) is lost, so the symbol may
+// show in text style; emoji joined by ZWJ fall apart; subdivision flags built
+// from tag characters become a plain black flag. Soft hyphens are lost.
+// Right-to-left text loses its direction marks, so mixed text may display in
+// another order, and Persian and Indic text loses ZWNJ and ZWJ. Ideographic
+// and Mongolian variants show the base form. The few visible format characters
+// (Arabic number signs U+0600 to U+0605, U+06DD, U+070F and similar, Egyptian
+// hieroglyph controls) are dropped too. There are no exceptions: each one would
+// be a separator that can hide a split.
+//
+// Outside the rule on purpose: whitespace, including no-break and thin spaces
+// and the line and paragraph separators U+2028 and U+2029, because it separates
+// words and lines and removing it would join them (SanitizeLine turns it into
+// one space); and a few blank symbols that Unicode does not class as ignorable:
+// U+2800 (blank Braille cell), U+1D159 (null notehead) and U+16FE4 (Khitan
+// filler). A value split by one of these is not found.
 func hiddenRune(c rune) bool {
-	return (c >= 0x200B && c <= 0x200D) || c == 0x2060 || c == 0xFEFF ||
-		(c >= 0x202A && c <= 0x202E) || (c >= 0x2066 && c <= 0x2069)
+	return unicode.In(c, unicode.Cf, unicode.Other_Default_Ignorable_Code_Point, unicode.Variation_Selector)
 }
 
 // stripMentions drops the '@' of a mention: an '@' followed by an ASCII letter
