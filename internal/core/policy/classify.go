@@ -19,6 +19,27 @@ type Classification struct {
 	HasBinary    bool // a counted entry is binary
 }
 
+// sensitiveGlobs returns the globs that force the class sensitive (policy.md
+// risk classes): risk.sensitive, ciEntrypoints, the hard-stop globs and the
+// forbidden paths. They match with case folding.
+func sensitiveGlobs(p Profile) []string {
+	return slices.Concat(p.Sensitive, p.CIEntrypoints, hardStopGlobs(), forbiddenGlobs(), p.Forbidden)
+}
+
+// SensitivePath reports whether the profile classes the repository path name
+// sensitive, by the globs Classify uses. An invalid profile is an error
+// wrapping ErrInvalidProfile, an invalid path one wrapping
+// ErrInvalidChangedPath.
+func SensitivePath(p Profile, name string) (bool, error) {
+	if err := p.Validate(); err != nil {
+		return false, err
+	}
+	if err := validatePath(name); err != nil {
+		return false, fmt.Errorf("%w: %w", ErrInvalidChangedPath, err)
+	}
+	return matchAny(sensitiveGlobs(p), name, true)
+}
+
 // Classify computes the risk class of a change from its changed paths and
 // the profile (spec §6.2). It never returns revert.
 func Classify(p Profile, paths []ChangedPath) (Classification, error) {
@@ -28,9 +49,7 @@ func Classify(p Profile, paths []ChangedPath) (Classification, error) {
 	if err := validateChangedPaths(paths); err != nil {
 		return Classification{}, err
 	}
-	// policy.md risk classes: forbidden paths, risk.sensitive, ciEntrypoints
-	// and hard-stop globs force sensitive.
-	tight := slices.Concat(p.Sensitive, p.CIEntrypoints, hardStopGlobs(), forbiddenGlobs(), p.Forbidden)
+	tight := sensitiveGlobs(p)
 	agent, locks := agentInstructionGlobs(), lockfileGlobs()
 	var c Classification
 	sensitive, docs := false, true

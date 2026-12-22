@@ -110,6 +110,56 @@ func TestClassify_Errors(t *testing.T) {
 	}
 }
 
+func TestSensitivePath(t *testing.T) {
+	p := prof()
+	p.Docs = []string{"docs/**"}
+	p.Sensitive = []string{"secrets/**"}
+	p.CIEntrypoints = []string{"package.json"}
+	p.Forbidden = []string{"ops/**"}
+	badGlob := prof()
+	badGlob.Forbidden = []string{"["}
+	tests := []struct {
+		name    string
+		p       policy.Profile
+		path    string
+		want    bool
+		wantErr error
+	}{
+		{"glob source risk.sensitive", p, "secrets/k.go", true, nil},
+		{"glob source ciEntrypoints", p, "package.json", true, nil},
+		{"glob source default hard stops", p, "infra/main.tf", true, nil},
+		{"glob source default forbidden", p, ".github/workflows/ci.yml", true, nil},
+		{"glob source project forbidden", p, "ops/run.sh", true, nil},
+		{"ordinary path", p, "internal/a.go", false, nil},
+		{"risk.docs path is not sensitive", p, "docs/a.md", false, nil},
+		{"case folding", p, "SECRETS/K.go", true, nil},
+		{"invalid path", p, "a/../b", false, policy.ErrInvalidChangedPath},
+		{"empty path", p, "", false, policy.ErrInvalidChangedPath},
+		{"invalid profile", badGlob, "a.go", false, policy.ErrInvalidProfile},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := policy.SensitivePath(tt.p, tt.path)
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("err = %v, want %v", err, tt.wantErr)
+			}
+			if got != tt.want {
+				t.Fatalf("got %v, want %v", got, tt.want)
+			}
+			if tt.wantErr != nil {
+				return
+			}
+			c, err := policy.Classify(tt.p, []policy.ChangedPath{mod(tt.path, 1, 0)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got != (c.Class == model.RiskClassSensitive) {
+				t.Fatalf("SensitivePath = %v, Classify = %s", got, c.Class)
+			}
+		})
+	}
+}
+
 func TestRaise(t *testing.T) {
 	d, l, s, x, r := model.RiskClassDocs, model.RiskClassLow, model.RiskClassStandard, model.RiskClassSensitive, model.RiskClassRevert
 	tests := []struct {
