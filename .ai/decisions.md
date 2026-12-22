@@ -906,3 +906,13 @@ Source: planner result of #236 (https://github.com/syllik/deep-dark-factory/issu
 - 2026-12-23 AGENT-DEFAULT: When is a notification due for a set of cooling entries? → When at least one entry of the set has an open window that was not notified yet. An unchanged or smaller set stays silent. Task: #236.
 - 2026-12-23 AGENT-DEFAULT: Does the frozen spec change because several entries can cool at once? → No. Spec §7.2 and §4.5 do not contradict it, so only docs/concepts/routing.md is made precise. Task 2 may add it to the spec with decision D4. Task: #236.
 - 2026-12-23 AGENT-DEFAULT: Is internal/core/routing added to the core-pure rule in test/boundaries? → Not here. That path is sensitive and outside the files of this task; purity is checked by a search criterion, and the rule can be added with the next boundary change. Task: #236.
+
+## 2026-12-23 Planning zones and running reruns in the scheduler (Issue #87)
+
+Source: planner result of #87 (https://github.com/syllik/deep-dark-factory/issues/87#issuecomment-7963410645).
+
+- 2026-12-23 AGENT-DEFAULT: Which of the two fixes of #87 is used for the zones of an admitted planning task? → Planning never holds zones, admitted or not. Spec 5.2 holds a zone from running, and the zones of a planning task are known only after its verdict. Admitted tasks are not filtered out of ToWaiting, because that would hide a wrong held set and still refuse the zone to later ready tasks. Task: #87.
+- 2026-12-23 AGENT-DEFAULT: Where does a running task that wants a run sort? → In the band of fixing and merge, mixed with them by oldest, then key. Priority, follow-up kind and dependencies are not compared there. publishing stays without a band. Task: #87.
+- 2026-12-23 AGENT-DEFAULT: Do zones, dependencies or the cap stop a running task that wants a run? → Zones and dependencies do not: it already holds its zones, also when another task holds the same one. The cap does: its containers count, and if they do not fit, admission stops there as for any candidate. Task: #87.
+- 2026-12-23 AGENT-DEFAULT: What does WantsRun mean for a task whose run is in flight? → It must be false. The run in flight is counted in RunningContainers; the caller guarantees this, and Decide does not check it. Task: #87.
+- 2026-12-23 AGENT-DEFAULT: Does the spec change because its priority order does not name a rerun in running? → No. The spec is silent on this case and not contradicted, so only item 1 of the priority order in docs/concepts/lifecycle.md is made precise. Task: #87.

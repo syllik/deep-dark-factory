@@ -55,7 +55,7 @@ The [Planner](roles.md#planner) returns one verdict:
 
 **Priority order** when capacity frees:
 
-1. tasks already in `fixing` or `merge`;
+1. tasks already in `fixing` or `merge`, and a task in `running` that needs another run;
 2. `ci` / `review` work;
 3. `ready` tasks by priority (forge label `priority:high|normal|low`, default normal);
 4. then by satisfied dependencies;
