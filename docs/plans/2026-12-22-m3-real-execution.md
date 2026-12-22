@@ -6,7 +6,7 @@ Status: accepted when the owner merges the PR of Issue #207; 4 of the 16 owner d
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking. Subagents never commit, push or change GitHub; the orchestrator session commits, opens PRs and closes Issues. Every task runs by [manual mode](../orchestrator/manual-mode.md) and the owner merges. Code follows the [code conventions](../development/code-conventions.md).
 
-Base: `master` at `79434f2`. Every `file:line` is at that commit. PR #203 (#200) is open and changes `internal/daemon/{run,tick,fixing,sync,wontfix}.go`, so it may shift line numbers there.
+Base: `master` at `79434f2`. Every `file:line` is at that commit. PR #203 (#200) merged later and changed `internal/daemon/{run,tick,fixing,sync,wontfix}.go`, so line numbers there may have shifted.
 
 Short references: `spec:N` is line N of `docs/specs/2026-11-03-ddf-v1-design.md`. `daemon/` and `core/` are short for the paths under `internal/`; `store/`, `lifecycle/`, `scheduler/`, `ports/`, `publisher/` and `model/` for the paths under `internal/core/`. All are at `79434f2`.
 
@@ -830,7 +830,7 @@ The three runs are on `linux-amd64`; the owner places the credential in that VM.
 
 | Level | Needs | Covers | Where |
 |---|---|---|---|
-| 1. Unit, e2e on fakes | nothing | logic of all code tasks, sidecar against a local fake provider | job `verify`. **Not required yet**: the `master` ruleset requires only `docs-check` **(read with `gh api`, 2026-12-22)**. The owner makes `verify` required right after #204 merges (D26) |
+| 1. Unit, e2e on fakes | nothing | logic of all code tasks, sidecar against a local fake provider | job `verify`, a required check of the `master` ruleset beside `docs-check` **(read with `gh api`, 2026-12-22)** (D26) |
 | 2. Race | cgo | engine loop and events (29a on) | job `race` (36) |
 | 3. Docker tests | hosted Linux runner (rootful, amd64) | settings, limits, OOM, fork bomb, isolation, request filter, no external DNS, teardown, two instances, adoption. Hosted CI is rootful amd64 only, so rootless and arm64 are shown only on the test VMs, by Tasks 1, 20 and 38 | job `sandbox` (36, from W6) |
 | 4. CLI probes | runtime and base image, no credential | real CLI flags, isolation, error shapes, simulated 429 | local, then the same job |
@@ -864,7 +864,7 @@ Words used below:
 | **D1**, test machines | Owner: the owner's x86_64 Linux server (KVM available) and the owner's arm64 Mac. **The orchestrator's reading:** on the server only dedicated virtual machines are used, never the server itself, because it also runs other workloads; the arm64 part of spec §14.1 (1 vCPU, 1-2 GB) is a Linux arm64 VM on the Mac; the colima profile runs on the Mac too | the three environments `linux-amd64`, `linux-arm64` and `colima` and their rules in [Global Constraints](#global-constraints) |
 | **D2**, #168 and #169 | They come first in M3 | Tasks 3 and 4, waves W1 and W2 |
 | **D6**, the wall around an agent | Hardened containers in M3; a VM per run (#149) can be added later | Tasks 11, 12 and 16 to 22 build a hardened container cell. The dedicated test VMs of D1 are test hosts, not a VM per run |
-| **D26**, the `verify` check | It becomes a required check on `master` right after #204 merges; the owner still has to change the setting | not required yet; it blocks no task and protects all of them |
+| **D26**, the `verify` check | It is a required check on `master`; the owner changed the setting on 2026-12-22, after #204 merged | blocks no task and protects all of them |
 
 ### Open, needed before Task 2 (the spec)
 
@@ -949,7 +949,7 @@ Options: (a) report only; (b) pause at the first failure; (c) retry every minute
 
 | When | What |
 |---|---|
-| Before W1 | #204, #203, #202 and #201 merged; the M2 exit review (#199), the frontier audit and M2 Task 14 done; the `verify` setting (D26) changed; `linux-amd64` and `linux-arm64` created, `colima` allowed to start |
+| Before W1 | #204, #203, #202 and #201 merged; the M2 exit review (#199), the frontier audit and M2 Task 14 done; `linux-amd64` and `linux-arm64` created, `colima` allowed to start |
 | Before W2 | D3, D4, D5, D8, D12, D14, D15, D16, D25 |
 | Before W5 | D19 |
 | Before W6 | D24: authorization for `.github/workflows/ci.yml` |
