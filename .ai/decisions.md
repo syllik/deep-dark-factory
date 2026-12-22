@@ -944,3 +944,15 @@ Source: planner result of #87 (https://github.com/syllik/deep-dark-factory/issue
 - 2026-12-23 AGENT-DEFAULT: Do zones, dependencies or the cap stop a running task that wants a run? → Zones and dependencies do not: it already holds its zones, also when another task holds the same one. The cap does: its containers count, and if they do not fit, admission stops there as for any candidate. Task: #87.
 - 2026-12-23 AGENT-DEFAULT: What does WantsRun mean for a task whose run is in flight? → It must be false. The run in flight is counted in RunningContainers; the caller guarantees this, and Decide does not check it. Task: #87.
 - 2026-12-23 AGENT-DEFAULT: Does the spec change because its priority order does not name a rerun in running? → No. The spec is silent on this case and not contradicted, so only item 1 of the priority order in docs/concepts/lifecycle.md is made precise. Task: #87.
+
+## 2026-12-23 Failing fakes and the crash matrix (Issue #240)
+
+Source: planner result of #240 (https://github.com/syllik/deep-dark-factory/issues/240#issuecomment-7963567018).
+
+- 2026-12-23 AGENT-DEFAULT: How is the Nth write chosen, by total count or per method? → Both: N counts the writes that match the fault. With a method name only that method counts, and for intent writes optionally only one operation; without a method name all writes of the port count together. Task: #240.
+- 2026-12-23 AGENT-DEFAULT: Is a fault counted as fired when the inner write itself fails? → No. For lose-answer and crash-after the inner error is returned, there is no panic and Fired stays false, so the cell fails instead of testing something else. Task: #240.
+- 2026-12-23 AGENT-DEFAULT: How does the matrix stay fast? → One engine run makes snapshots of the whole directory at the states the rows start from. Each cell copies one snapshot, runs as a parallel subtest and stops at the first state that proves its end. Task: #240.
+- 2026-12-23 AGENT-DEFAULT: How does the test notice an intent operation without a row? → It reads the constants of type IntentOperation from internal/core/model/enums.go with go/parser and compares them with the rows, so no list is kept twice and no production code is added. Task: #240.
+- 2026-12-23 AGENT-DEFAULT: What stands in the resolve column for the merge-commit rerun, which has no intent? → A failed append of the merge-ci-rerun event, the store write that records this rerun. The crash after a resolved intent cannot occur there and the row says so. Task: #240.
+- 2026-12-23 AGENT-DEFAULT: Do the fault kinds get a Parse function like other closed sets? → No. They are never read from text; New refuses an unknown value with an exhaustive switch. Task: #240.
+- 2026-12-23 AGENT-DEFAULT: Does the matrix repeat its cells for the second change of a task? → No. The tests of #168 cover the crash points of a second change; the matrix covers the first change and the reverted question. Task: #240.
