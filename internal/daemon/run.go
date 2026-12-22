@@ -40,26 +40,6 @@ func agentCredentialName(provider string) string {
 	return "agent/" + provider
 }
 
-// loadedSecrets reads again the values loaded into an agent run of provider,
-// so the Publisher and every text derived from that run can redact and
-// refuse them (spec §8.4). An empty provider, a read error and an empty
-// value are errors: the caller fails closed. Error texts name only the
-// credential name, never the value.
-func (e *Engine) loadedSecrets(ctx context.Context, provider string) ([]ports.Secret, error) {
-	if provider == "" {
-		return nil, errors.New("run without a provider")
-	}
-	name := agentCredentialName(provider)
-	s, err := e.deps.Secrets.Read(ctx, name)
-	if err != nil {
-		return nil, fmt.Errorf("read credential %s: %w", name, err)
-	}
-	if s.IsEmpty() {
-		return nil, fmt.Errorf("credential %s is empty", name)
-	}
-	return []ports.Secret{s}, nil
-}
-
 // runSpec is what one agent run works on. Planner and executor runs leave
 // Revision nil and HeadSHA empty; Deep routes a reviewer to the deep tier
 // when its role has no preferred entry. KeepOpen leaves the succeeded final
@@ -84,31 +64,44 @@ const (
 	runErrAgentFailure  = "agent failure: "
 )
 
+// agentRun is one agent run as its caller uses it: the result, the stored run
+// that produced it and the credential values that run received. loaded lives
+// in memory only. Never pass an agentRun to a log or fmt call: fmt would
+// print the bytes of a Secret in an unexported field.
+type agentRun struct {
+	res    ports.AgentRunResult
+	run    model.Run
+	loaded []ports.Secret
+}
+
 // runAgent runs rs.Role for t with at most one retry. Every attempt is
 // checked against the run bounds (lifecycle.CheckStart) before it starts and
 // is persisted as a run: created running, finished with its outcome. The run
 // timeout is judged from clock readings only: no wall-clock deadline is set
 // on ctx, and lifecycle.CheckRunTimeout runs after Agent.Run returns. A
-// non-nil owner is the outcome to apply to t instead of using res
-// (needs-owner); err means the run could not be decided. On success run is
-// the finished, succeeded run of res (with rs.KeepOpen: the run as it would
-// finish, still running in the store); with an owner outcome it is the last
-// finished run, or the zero run when the bounds refused the start.
-func (e *Engine) runAgent(ctx context.Context, t model.Task, status lifecycle.Status, rs runSpec) (res ports.AgentRunResult, run model.Run, owner *lifecycle.Outcome, err error) {
+// non-nil owner is the outcome to apply to t instead of using ar.res
+// (needs-owner); err means the run could not be decided. On success ar.run
+// is the finished, succeeded run of ar.res (with rs.KeepOpen: the run as it
+// would finish, still running in the store); with an owner outcome it is the
+// last finished run, or the zero run when the bounds refused the start.
+// ar.loaded holds the values of the attempt that produced ar.res only: every
+// attempt has its own recordingSource.
+func (e *Engine) runAgent(ctx context.Context, t model.Task, status lifecycle.Status, rs runSpec) (ar agentRun, owner *lifecycle.Outcome, err error) {
 	limit, kind, err := e.roleLimit(rs.Role)
 	if err != nil {
-		return ports.AgentRunResult{}, model.Run{}, nil, err
+		return agentRun{}, nil, err
 	}
 	entry, adapter, err := e.routingEntry(rs.Role, rs.Deep)
 	if err != nil {
-		return ports.AgentRunResult{}, model.Run{}, nil, err
+		return agentRun{}, nil, err
 	}
-	creds := credentialSource{secrets: e.deps.Secrets, name: agentCredentialName(entry.Provider)}
+	inner := credentialSource{secrets: e.deps.Secrets, name: agentCredentialName(entry.Provider)}
 	l := e.settings.Limits
+	var last model.Run
 	for attempt := 1; attempt <= maxAttempts; attempt++ {
 		runs, err := e.deps.Store.ListRuns(ctx, t.Key)
 		if err != nil {
-			return ports.AgentRunResult{}, model.Run{}, nil, fmt.Errorf("run %s: %w", rs.Role, err)
+			return agentRun{}, nil, fmt.Errorf("run %s: %w", rs.Role, err)
 		}
 		next := model.Run{Key: t.Key, ID: e.deps.IDs.NewID(), Role: rs.Role, Purpose: rs.Purpose, Revision: rs.Revision,
 			Attempt: attempt, HeadSHA: rs.HeadSHA, Status: model.RunStatusRunning, Provider: entry.Provider,
@@ -117,44 +110,46 @@ func (e *Engine) runAgent(ctx context.Context, t model.Task, status lifecycle.St
 		log := e.deps.Logger.With("key", string(t.Key), "role", string(rs.Role), "runId", next.ID, "attempt", attempt)
 		o, err := lifecycle.CheckStart(status, runs, next, l)
 		if err != nil {
-			return ports.AgentRunResult{}, model.Run{}, nil, fmt.Errorf("run %s %s: %w", rs.Role, next.ID, err)
+			return agentRun{}, nil, fmt.Errorf("run %s %s: %w", rs.Role, next.ID, err)
 		}
 		if o.Flag != "" {
 			log.Warn("agent run refused by the run bounds", "reason", o.Reason)
-			return ports.AgentRunResult{}, run, &o, nil
+			return agentRun{run: last}, &o, nil
 		}
 		if err := e.deps.Store.CreateRun(ctx, next); err != nil {
-			return ports.AgentRunResult{}, model.Run{}, nil, fmt.Errorf("run %s %s: %w", rs.Role, next.ID, err)
+			return agentRun{}, nil, fmt.Errorf("run %s %s: %w", rs.Role, next.ID, err)
 		}
+		creds := &recordingSource{inner: inner}
 		res, runErr := e.deps.Agent.Run(ctx, ports.AgentRunRequest{
 			Role: rs.Role, Entry: entry, Brief: rs.Brief, Workspace: rs.Workspace,
 			Limits:      ports.AgentLimits{Timeout: limit, MaxSubagentsPerRun: e.settings.Routing.Limits.MaxSubagentsPerRun},
 			Credentials: creds, Key: t.Key, RunID: next.ID,
 		})
+		loaded := creds.loaded()
 		d, err := e.decideRun(status, next, kind, res, runErr)
 		if err != nil {
-			return ports.AgentRunResult{}, model.Run{}, nil, err
+			return agentRun{}, nil, err
 		}
-		run = finishedRun(next, res, d, e.deps.Clock.Now())
+		last = finishedRun(next, res, d, e.deps.Clock.Now())
 		keep := rs.KeepOpen && d.err == nil && !d.retry && d.owner == nil
 		if !keep {
-			if err := e.deps.Store.FinishRun(ctx, run); err != nil {
-				return ports.AgentRunResult{}, model.Run{}, nil, fmt.Errorf("run %s %s: %w", rs.Role, next.ID, err)
+			if err := e.deps.Store.FinishRun(ctx, last); err != nil {
+				return agentRun{}, nil, fmt.Errorf("run %s %s: %w", rs.Role, next.ID, err)
 			}
 		}
 		switch {
 		case d.err != nil:
-			return ports.AgentRunResult{}, model.Run{}, nil, d.err
+			return agentRun{}, nil, d.err
 		case d.retry:
 			log.Warn(d.logMsg+"; retrying", "limit", limit, "err", d.logErr)
 			continue
 		case d.owner != nil:
 			log.Warn(d.logMsg, "limit", limit, "reason", d.owner.Reason, "err", d.logErr)
-			return res, run, d.owner, nil
+			return agentRun{res: res, run: last, loaded: loaded}, d.owner, nil
 		}
-		return res, run, nil, nil
+		return agentRun{res: res, run: last, loaded: loaded}, nil, nil
 	}
-	return ports.AgentRunResult{}, run, ownerOutcome(status, fmt.Sprintf("%s run: no valid result after %d attempts", rs.Role, maxAttempts)), nil
+	return agentRun{run: last}, ownerOutcome(status, fmt.Sprintf("%s run: no valid result after %d attempts", rs.Role, maxAttempts)), nil
 }
 
 // runDecision is how one finished attempt ends: its stored failure (class

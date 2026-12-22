@@ -202,3 +202,37 @@ func TestRenderBody_RedactsBeforeSanitizing(t *testing.T) {
 		})
 	}
 }
+
+// TestChangeText_SplitSecrets splits secrets so that redaction before
+// sanitizing alone replaces only their head (#216).
+func TestChangeText_SplitSecrets(t *testing.T) {
+	s := skValue()
+	r := publisher.NewRedactor(secrets(s))
+	tmpl := changeTemplate(t)
+	for _, tc := range []struct{ name, text, secret string }{
+		{"loaded value", "use " + splitAt(s, 40, zwsp), s},
+		{"loaded value next to the unsplit one", s + " " + splitAt(s, 40, zwsp), s},
+		{"private key", splitKey(), keyBody},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := publisher.ChangeText{TaskRef: "#109", Title: tc.text, Class: model.RiskClassSensitive,
+				ChangedPaths: []string{"d/" + tc.text}, AgentNotes: "n " + tc.text}
+			body, err := publisher.RenderBody(tmpl, c, r)
+			if err != nil {
+				t.Fatal(err)
+			}
+			msg, err := publisher.SquashMessage(c, r)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for name, out := range map[string]string{"body": body, "squash message": msg} {
+				if f := leaks(out, []string{tc.secret}); f != "" {
+					t.Errorf("%s leaks fragment %q:\n%s", name, f, out)
+				}
+				if !strings.Contains(out, publisher.Withheld) {
+					t.Errorf("%s lacks the withheld marker:\n%s", name, out)
+				}
+			}
+		})
+	}
+}

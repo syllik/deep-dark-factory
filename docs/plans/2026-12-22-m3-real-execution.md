@@ -193,7 +193,7 @@ Points the contract settles:
 | Read-only workspace | in `CellSpec`: mounts are fixed when the container is created |
 | Provider key | the credential source returns what goes into the container plus an opaque `ProviderAccess` that the adapter passes on |
 | Who destroys the cell | the daemon, after the result is stored and published. Otherwise a restart could not read the patch again. The runner destroys only a cell whose agent step never started |
-| Values to redact | per-run tokens carry a fixed prefix added to the redaction patterns; stored credentials are re-read as #203 does. Nothing secret is stored |
+| Values to redact | the values the credential source hands out during the run are recorded in memory (#211); per-run tokens also carry a fixed prefix added to the redaction patterns. Nothing secret is stored. After a restart nothing is recorded, so a resumed run fails closed until its values come through the credential source again |
 
 Also in the contract: `RoutingEntry.Adapter`; usage on `AgentFailure`, with cache tokens and cost; a distinct invalid-result marker, so that the one retry of §5.3 can happen.
 

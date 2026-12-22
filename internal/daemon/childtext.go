@@ -8,51 +8,45 @@ import (
 	"github.com/syllik/deep-dark-factory/internal/core/publisher"
 )
 
-// childTextRounds bounds the sanitize and redact rounds of settleText.
-const childTextRounds = 4
-
-// Fixed refusal reasons of settleText. They never carry agent text.
+// Fixed refusal reasons of a child text. They never carry agent text.
 const (
-	refusedEmpty     = "empty after sanitizing"
-	refusedTooLong   = "too long after sanitizing"
+	refusedEmpty   = "empty after sanitizing"
+	refusedTooLong = "too long after sanitizing"
+	// refusedUnsettled also covers text with a secret that only one of the
+	// two orders finds, sanitize first or redact first (publisher.Settle).
 	refusedUnsettled = "does not settle after sanitizing"
 )
 
-// settleText redacts s with red, then sanitizes and redacts it until neither
-// changes it (spec §8.4). One pass is not enough: a redaction can make text
-// the sanitizer changes again, such as [redacted]@host from a URL with
-// credentials. refused is a fixed reason without any agent text, empty on
-// success; text the sanitizer would cut is refused, not cut.
-func settleText(red publisher.Redactor, s string, sanitize func(string) string) (text, refused string) {
-	s = red.Redact(s)
-	for range childTextRounds {
-		out := sanitize(s)
-		switch {
-		case out == publisher.Withheld:
-			return "", refusedUnsettled
-		case len(out) > publisher.MaxSanitizedBytes:
-			// Only text Sanitize cut is longer than its cap.
-			return "", refusedTooLong
-		case out == s && strings.TrimSpace(s) == "":
-			return "", refusedEmpty
-		case out == s:
-			return s, ""
-		}
-		s = red.Redact(out)
-	}
-	return "", refusedUnsettled
+// childSpec cleans s with red: no secret red knows is left and sanitizing
+// does not change the text again (spec §8.4). refused is a fixed reason
+// without any agent text, empty on success; text over the sanitizer's byte
+// cap is refused, not cut.
+func childSpec(red publisher.Redactor, s string) (text, refused string) {
+	text, ok := red.Settle(s)
+	return settled(text, ok)
 }
 
-// childLine is settleText for a one-line title. The line cap applies only to
-// text that is already settled: on raw text it could join a secret split by
-// a zero-width character and cut it in one step, leaving a fragment that no
-// redaction matches.
+// childLine is childSpec for a one-line title, cut at the line cap. The cap
+// applies only to settled text, so it leaves no fragment of a secret.
 func childLine(red publisher.Redactor, s string) (line, refused string) {
-	text, refused := settleText(red, s, publisher.Sanitize)
-	if refused != "" {
+	text, ok := red.SettleLine(s)
+	if text, refused = settled(text, ok); refused != "" {
 		return "", refused
 	}
-	return settleText(red, strings.Join(strings.Fields(text), " "), publisher.SanitizeLine)
+	return red.CleanLine(text), ""
+}
+
+// settled returns the settled text or the reason it cannot be used.
+func settled(text string, ok bool) (usable, refused string) {
+	switch {
+	case !ok:
+		return "", refusedUnsettled
+	case len(text) > publisher.MaxSanitizedBytes:
+		return "", refusedTooLong
+	case strings.TrimSpace(text) == "":
+		return "", refusedEmpty
+	}
+	return text, ""
 }
 
 // childPlans returns the redacted, sanitized plan of the raw Planner
@@ -64,7 +58,7 @@ func childPlans(red publisher.Redactor, raw []model.ChildPlan) (plans []model.Ch
 		if refused != "" {
 			return nil, fmt.Sprintf("decompose: child %d title %s", i+1, refused)
 		}
-		spec, refused := settleText(red, c.Spec, publisher.Sanitize)
+		spec, refused := childSpec(red, c.Spec)
 		if refused != "" {
 			return nil, fmt.Sprintf("decompose: child %d spec %s", i+1, refused)
 		}

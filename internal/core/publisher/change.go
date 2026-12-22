@@ -48,23 +48,25 @@ func (c ChangeText) validate() error {
 	return nil
 }
 
-// summary is the DDF-written {summary} text; no agent text appears in it.
+// summary is the DDF-written {summary} text of a cleaned c; no agent text
+// appears in it.
 func (c ChangeText) summary() string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "Implements %s: %s\n\nRisk class: %s\n\n", c.TaskRef, SanitizeLine(c.Title), c.Class)
+	fmt.Fprintf(&b, "Implements %s: %s\n\nRisk class: %s\n\n", c.TaskRef, c.Title, c.Class)
 	if len(c.ChangedPaths) == 0 {
 		b.WriteString("Changed paths: none")
 		return b.String()
 	}
 	paths := make([]string, 0, len(c.ChangedPaths))
 	for _, p := range c.ChangedPaths {
-		paths = append(paths, "- "+SanitizeLine(strings.ReplaceAll(p, "`", "'")))
+		paths = append(paths, "- "+strings.ReplaceAll(p, "`", "'"))
 	}
 	slices.Sort(paths)
 	b.WriteString("Changed paths:\n" + strings.Join(paths, "\n"))
 	return b.String()
 }
 
+// verify is the DDF-written {verify} text of a cleaned c.
 func (c ChangeText) verify() string {
 	var b strings.Builder
 	for _, v := range c.Verify {
@@ -72,41 +74,37 @@ func (c ChangeText) verify() string {
 		if v.Passed {
 			result = "passed"
 		}
-		fmt.Fprintf(&b, "- `%s`: %s (local gate)\n", SanitizeLine(v.Command), result)
+		fmt.Fprintf(&b, "- `%s`: %s (local gate)\n", v.Command, result)
 	}
-	checks := make([]string, 0, len(c.RequiredChecks))
-	for _, rc := range c.RequiredChecks {
-		checks = append(checks, SanitizeLine(rc))
-	}
-	if len(checks) == 0 {
+	if len(c.RequiredChecks) == 0 {
 		b.WriteString("Required checks: none")
 	} else {
-		b.WriteString("Required checks: " + strings.Join(checks, ", "))
+		b.WriteString("Required checks: " + strings.Join(c.RequiredChecks, ", "))
 	}
 	return b.String()
 }
 
-// redacted returns a copy of c with every agent- or input-controlled field
-// redacted, so a loaded value is gone before the sanitizer can change it. The
-// marker [redacted] passes Sanitize and SanitizeLine unchanged.
-func (c ChangeText) redacted(r Redactor) ChangeText {
-	c.Title = r.Redact(c.Title)
-	c.AgentNotes = r.Redact(c.AgentNotes)
-	c.Authorization = r.Redact(c.Authorization)
-	c.ChangedPaths = redactAll(r, c.ChangedPaths)
-	c.RequiredChecks = redactAll(r, c.RequiredChecks)
+// cleaned returns a copy of c with every agent- or input-controlled field
+// cleaned by r: AgentNotes with Clean, every other field with CleanLine. No
+// field needs sanitizing after it.
+func (c ChangeText) cleaned(r Redactor) ChangeText {
+	c.Title = r.CleanLine(c.Title)
+	c.AgentNotes = r.Clean(c.AgentNotes)
+	c.Authorization = r.CleanLine(c.Authorization)
+	c.ChangedPaths = cleanLines(r, c.ChangedPaths)
+	c.RequiredChecks = cleanLines(r, c.RequiredChecks)
 	verify := make([]VerifyLine, 0, len(c.Verify))
 	for _, v := range c.Verify {
-		verify = append(verify, VerifyLine{Command: r.Redact(v.Command), Passed: v.Passed})
+		verify = append(verify, VerifyLine{Command: r.CleanLine(v.Command), Passed: v.Passed})
 	}
 	c.Verify = verify
 	return c
 }
 
-func redactAll(r Redactor, in []string) []string {
+func cleanLines(r Redactor, in []string) []string {
 	out := make([]string, 0, len(in))
 	for _, s := range in {
-		out = append(out, r.Redact(s))
+		out = append(out, r.CleanLine(s))
 	}
 	return out
 }
@@ -118,12 +116,12 @@ func redactAll(r Redactor, in []string) []string {
 // {authorization}. Substitution is single-pass, so inserted text is never
 // expanded again; {task} is 'Closes <TaskRef>', the only closing keyword DDF
 // writes, and agent text appears only in {agentNotes}. Every input field is
-// redacted before it is sanitized, and the whole body is redacted again last.
+// cleaned with r (Clean, CleanLine), and the whole body is redacted again last.
 func RenderBody(tmpl string, c ChangeText, r Redactor) (string, error) {
 	if err := c.validate(); err != nil {
 		return "", err
 	}
-	c = c.redacted(r)
+	c = c.cleaned(r)
 	tmpl = regexp.MustCompile(`(?s)<!--.*?-->`).ReplaceAllString(tmpl, "")
 	if strings.Contains(tmpl, "<!--") {
 		return "", fmt.Errorf("%w: unterminated comment", ErrInvalidTemplate)
@@ -139,19 +137,18 @@ func RenderBody(tmpl string, c ChangeText, r Redactor) (string, error) {
 			return "", fmt.Errorf("%w: missing placeholder %s", ErrInvalidTemplate, tok)
 		}
 	}
-	auth := SanitizeLine(c.Authorization)
-	if auth == "" {
+	if c.Authorization == "" {
 		lines := strings.Split(tmpl, "\n")
 		lines = slices.DeleteFunc(lines, func(l string) bool { return strings.Contains(l, "{authorization}") })
 		tmpl = strings.Join(lines, "\n")
 	}
-	notes := Sanitize(c.AgentNotes)
+	notes := c.AgentNotes
 	if strings.TrimSpace(notes) == "" {
 		notes = "none"
 	}
 	body := strings.NewReplacer(
 		"{task}", "Closes "+c.TaskRef,
-		"{authorization}", auth,
+		"{authorization}", c.Authorization,
 		"{summary}", c.summary(),
 		"{verify}", c.verify(),
 		"{agentNotes}", notes,
@@ -160,14 +157,13 @@ func RenderBody(tmpl string, c ChangeText, r Redactor) (string, error) {
 }
 
 // SquashMessage returns the squash message, which is also the revision's
-// commit message: the sanitized title, the DDF summary and 'Closes <TaskRef>',
-// redacted per field before sanitizing and as a whole last. It holds no agent
-// notes.
+// commit message: the cleaned title, the DDF summary and 'Closes <TaskRef>',
+// redacted as a whole last. It holds no agent notes.
 func SquashMessage(c ChangeText, r Redactor) (string, error) {
 	if err := c.validate(); err != nil {
 		return "", err
 	}
-	c = c.redacted(r)
-	msg := SanitizeLine(c.Title) + "\n\n" + c.summary() + "\n\nCloses " + c.TaskRef + "\n"
+	c = c.cleaned(r)
+	msg := c.Title + "\n\n" + c.summary() + "\n\nCloses " + c.TaskRef + "\n"
 	return r.Redact(msg), nil
 }

@@ -11,7 +11,6 @@ import (
 	"github.com/syllik/deep-dark-factory/internal/core/lifecycle"
 	"github.com/syllik/deep-dark-factory/internal/core/model"
 	"github.com/syllik/deep-dark-factory/internal/core/policy"
-	"github.com/syllik/deep-dark-factory/internal/core/ports"
 	"github.com/syllik/deep-dark-factory/internal/core/publisher"
 )
 
@@ -203,16 +202,17 @@ func latestReview(reviews []model.Review, role model.Role, head func(string) boo
 // (lifecycle.CheckStart: correction batches per change, runs per task).
 func (e *Engine) runBatch(ctx context.Context, it tickTask, t model.Task, b batch) error {
 	for {
-		runID, res, run, stored, owner, err := e.runExecutor(ctx, t, b)
+		runID, ar, owner, err := e.runExecutor(ctx, t, b)
 		if err != nil {
 			return err
 		}
+		run := &runInfo{role: model.RoleExecutor, usage: ar.res.Usage}
 		if owner != nil {
 			_, err := e.apply(ctx, t, *owner, run)
 			return err
 		}
 		var r executorResult
-		if err := json.Unmarshal(res.Result, &r); err != nil {
+		if err := json.Unmarshal(ar.res.Result, &r); err != nil {
 			return fmt.Errorf("decode executor result: %w", err)
 		}
 		o, err := lifecycle.RouteExecutor(statusOf(t), r.Verdict)
@@ -222,8 +222,8 @@ func (e *Engine) runBatch(ctx context.Context, it tickTask, t model.Task, b batc
 		if t, err = e.apply(ctx, t, o, run); err != nil || o.Flag != "" {
 			return err
 		}
-		next, gf, err := e.publish(ctx, t, revision{runID: runID, provider: stored.Provider, kind: b.purpose, change: b.change, base: b.base,
-			patch: res.Patch, summary: r.Summary, wontFix: r.WontFix})
+		next, gf, err := e.publish(ctx, t, revision{runID: runID, loaded: ar.loaded, kind: b.purpose, change: b.change, base: b.base,
+			patch: ar.res.Patch, summary: r.Summary, wontFix: r.WontFix})
 		if err != nil {
 			// The patch is never stored, so a task left in publishing cannot
 			// resume (#146). The flag is written even when ctx is canceled.
@@ -247,13 +247,13 @@ func (e *Engine) runBatch(ctx context.Context, it tickTask, t model.Task, b batc
 
 // runExecutor runs the Executor for batch b in a run copy of b.base, which
 // is removed when the run ends. runID is the run copy's id, which the
-// Publisher uses as the revision's run id; stored is the stored run of the
+// Publisher uses as the revision's run id; ar.run is the stored run of the
 // result (still running with b.keepOpen).
-func (e *Engine) runExecutor(ctx context.Context, t model.Task, b batch) (runID string, res ports.AgentRunResult, run *runInfo, stored model.Run, owner *lifecycle.Outcome, err error) {
+func (e *Engine) runExecutor(ctx context.Context, t model.Task, b batch) (runID string, ar agentRun, owner *lifecycle.Outcome, err error) {
 	runID = e.deps.IDs.NewID()
 	dir := filepath.Join(e.settings.ScratchDir, "run-"+runID)
 	if err := e.deps.Git.NewRunCopy(ctx, e.settings.CloneDir, b.base, dir); err != nil {
-		return "", ports.AgentRunResult{}, nil, model.Run{}, nil, err
+		return "", agentRun{}, nil, err
 	}
 	defer func() {
 		if rmErr := os.RemoveAll(dir); rmErr != nil {
@@ -265,9 +265,9 @@ func (e *Engine) runExecutor(ctx context.Context, t model.Task, b batch) (runID 
 		rev := b.change.Revision
 		rs.Revision, rs.HeadSHA = &rev, b.change.HeadSHA
 	}
-	res, stored, owner, err = e.runAgent(ctx, t, statusOf(t), rs)
+	ar, owner, err = e.runAgent(ctx, t, statusOf(t), rs)
 	if err != nil {
-		return "", ports.AgentRunResult{}, nil, model.Run{}, nil, err
+		return "", agentRun{}, nil, err
 	}
-	return runID, res, &runInfo{role: model.RoleExecutor, usage: res.Usage}, stored, owner, nil
+	return runID, ar, owner, nil
 }

@@ -18,11 +18,6 @@ func loadedRedactor(value string) publisher.Redactor {
 	return publisher.NewRedactor([]ports.Secret{ports.NewSecret([]byte(value))})
 }
 
-// childSpec is the cleaning childPlans applies to a spec.
-func childSpec(red publisher.Redactor, s string) (text, refused string) {
-	return settleText(red, s, publisher.Sanitize)
-}
-
 func TestChildText_Cleaned(t *testing.T) {
 	const secret = "test-secret-agent"
 	token := "gh" + "p_" + strings.Repeat("Z7", 18)
@@ -95,10 +90,47 @@ func TestChildText_Refused(t *testing.T) {
 	}
 }
 
-func TestSettleText_RoundsUsedUp(t *testing.T) {
-	grow := func(s string) string { return s + "x" }
-	if got, refused := settleText(publisher.NewRedactor(nil), "a", grow); got != "" || refused != refusedUnsettled {
-		t.Errorf("settleText = %q refused %q, want refused %q", got, refused, refusedUnsettled)
+// skTail ends skValue, so a leaked tail is easy to find.
+const skTail = "TailMark42"
+
+// skValue is an obviously fake loaded value that also has the shape of the
+// sk- key pattern.
+func skValue() string { return "s" + "k-" + strings.Repeat("Qz7Xw9", 9) + skTail }
+
+// splitSK is skValue with a zero-width space after 40 characters, so the
+// pattern matches its head alone.
+func splitSK() string { return skValue()[:40] + zwsp + skValue()[40:] }
+
+// splitKey is a private key with a zero-width space inside its END line.
+func splitKey() string {
+	return "-----BEGIN " + "RSA PRIVATE KEY-----\nMIIfakeQ7rT2vB9\n-----END RSA PRI" + zwsp + "VATE KEY-----"
+}
+
+func TestChildText_SplitSecretRefused(t *testing.T) {
+	const want = "does not settle after sanitizing"
+	red := loadedRedactor(skValue())
+	good := model.ChildPlan{Title: "Good title", Spec: "Good spec."}
+	for _, tc := range []struct{ name, in string }{
+		{"split value", "Use " + splitSK() + " now"},
+		{"split value next to the unsplit one", skValue() + " and " + splitSK()},
+		{"split private key", "Use " + splitKey() + " now"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got, refused := childLine(red, tc.in); got != "" || refused != want {
+				t.Errorf("title = %q refused %q, want refused %q", got, refused, want)
+			}
+			if got, refused := childSpec(red, tc.in); got != "" || refused != want {
+				t.Errorf("spec = %q refused %q, want refused %q", got, refused, want)
+			}
+			for field, bad := range map[string]model.ChildPlan{
+				"title": {Title: tc.in, Spec: "Bad child."}, "spec": {Title: "Bad child", Spec: tc.in},
+			} {
+				plans, refused := childPlans(red, []model.ChildPlan{good, bad})
+				if w := "decompose: child 2 " + field + " " + want; plans != nil || refused != w {
+					t.Errorf("childPlans = %+v refused %q, want no plans and %q", plans, refused, w)
+				}
+			}
+		})
 	}
 }
 

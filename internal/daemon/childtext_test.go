@@ -3,7 +3,6 @@ package daemon_test
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -274,19 +273,24 @@ func wantRefusedPlan(t *testing.T, e *engEnv, logs *syncBuffer, reason string) {
 	wantNoLoaded(t, "logs", logs.String())
 }
 
-func TestTick_ChildTextSecretsUnreadable(t *testing.T) {
-	for _, empty := range []bool{false, true} {
-		t.Run(fmt.Sprintf("empty=%v", empty), func(t *testing.T) {
-			logs := &syncBuffer{}
-			// The Planner run reads the credential once; the read for the
-			// child texts is the second.
-			ps := &publishSecrets{allow: 1, empty: empty}
-			e := newEngEnv(t, ports.WriteModeLive, withPublishSecrets(ps, logs))
-			e.addInbox(t)
-			e.agent.Script(model.RolePlanner, fakes.AgentStep{Result: decomposeResult(t, dirtyChildren()...)})
-			wantRefusedPlan(t, e, logs, "decompose: loaded secrets unreadable")
-		})
-	}
+func TestTick_ChildTextNoCredentialRecorded(t *testing.T) {
+	logs := &syncBuffer{}
+	e := newEngEnv(t, ports.WriteModeLive, withAgentRun(logs, nil, model.RolePlanner, neverAsks))
+	e.addInbox(t)
+	e.agent.Script(model.RolePlanner, fakes.AgentStep{Result: decomposeResult(t, dirtyChildren()...)})
+	wantRefusedPlan(t, e, logs, "decompose: no credential recorded for the run")
+}
+
+func TestTick_ChildTextRotatedDuringRun(t *testing.T) {
+	logs := &syncBuffer{}
+	secrets := fakes.NewSecrets(nil)
+	e := newEngEnv(t, ports.WriteModeLive, withAgentRun(logs, secrets, model.RolePlanner, rotating(secrets)))
+	e.addInbox(t)
+	e.agent.Script(model.RolePlanner, fakes.AgentStep{Result: decomposeResult(t, dirtyChildren()...)})
+	tickEngine(t, e.engine, 3)
+	wantCleanChildren(t, e, parentKeyOf(t, e))
+	wantCleanStoreFiles(t, e)
+	wantCleanText(t, "logs", logs.String())
 }
 
 func TestTick_ChildTextUnusable(t *testing.T) {
