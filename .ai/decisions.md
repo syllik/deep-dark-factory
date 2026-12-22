@@ -956,3 +956,19 @@ Source: planner result of #240 (https://github.com/syllik/deep-dark-factory/issu
 - 2026-12-23 AGENT-DEFAULT: What stands in the resolve column for the merge-commit rerun, which has no intent? → A failed append of the merge-ci-rerun event, the store write that records this rerun. The crash after a resolved intent cannot occur there and the row says so. Task: #240.
 - 2026-12-23 AGENT-DEFAULT: Do the fault kinds get a Parse function like other closed sets? → No. They are never read from text; New refuses an unknown value with an exhaustive switch. Task: #240.
 - 2026-12-23 AGENT-DEFAULT: Does the matrix repeat its cells for the second change of a task? → No. The tests of #168 cover the crash points of a second change; the matrix covers the first change and the reverted question. Task: #240.
+
+## 2026-12-23 Host adapters for secrets, instance lock, clock and IDs (Issue #247)
+
+Source: planner result of #247 (https://github.com/syllik/deep-dark-factory/issues/247#issuecomment-7966091939).
+
+- 2026-12-23 AGENT-DEFAULT: Is the instance lock a lock file in the data directory or a lock on the directory itself? → A flock on the directory itself. No file is left over after a crash, and nobody can delete a lock file and so let a second daemon in. Task: #247.
+- 2026-12-23 AGENT-DEFAULT: Which parents of the secrets directory and the data directory are checked? → None. The directory and the file are checked on their open descriptors for owner and mode, so another non-root user who can write a parent can only make a read fail, not supply content. Symlinks in parent components are allowed; the last component must not be one. Task: #247.
+- 2026-12-23 AGENT-DEFAULT: Which secret names are valid? → 1 to 64 characters: lower-case letters, digits, dot, underscore and hyphen, starting with a letter or digit. Upper case is refused because two spellings would open one file on a case-insensitive file system. The daemon name agent/<provider> of today is refused; Task 17a replaces it before anything is wired. Task: #247.
+- 2026-12-23 AGENT-DEFAULT: Does the error for an invalid secret name show the name? → No. The operator may have pasted the value where the name belongs. Errors about a valid name show it quoted. Task: #247.
+- 2026-12-23 AGENT-DEFAULT: What is the size limit of a secret file, and what happens above it? → 64 KiB. A larger file is refused and never cut. Task: #247.
+- 2026-12-23 AGENT-DEFAULT: Is a file with only white space a secret? → No, it is refused like an empty file. The Redactor skips such a value, so it could not be redacted. Task: #247.
+- 2026-12-23 AGENT-DEFAULT: Are modes stricter than 0700 and 0600 accepted, for example 0400? → No. The plan and spec section 8.1 name exact modes, and one exact rule is easier to check. Task: #247.
+- 2026-12-23 AGENT-DEFAULT: What does the lock do on a network file system? → It refuses the known types: on linux NFS, SMB and CIFS, 9P, AFS, Ceph and FUSE (with sshfs and virtiofs), on darwin every mount that is not marked local. There flock may hold on one machine only. The linux list cannot be complete, and the package comment says so. Task: #247.
+- 2026-12-23 AGENT-DEFAULT: Does the lock check owner and mode of the data directory? → Yes, the daemon user and exactly 0700 as in spec section 8.1. Any user who can open the directory could otherwise take the lock and keep the daemon out. Task: #247.
+- 2026-12-23 AGENT-DEFAULT: Which format do IDs have? → 32 lower-case hex characters from 16 random bytes, without a time part. It fits the forge-local rule, directory names and container names; records are ordered by time first, never by ID alone. Task: #247.
+- 2026-12-23 AGENT-DEFAULT: Does the clock keep the monotonic reading of Go? → No. It returns UTC wall time without it, because the monotonic clock stands still while the host sleeps and times read back from the store have none. Task: #247.
