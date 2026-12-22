@@ -23,6 +23,7 @@ Until M6 the general process (subagents, approvals, review mechanics, correction
 - **[Executor](../concepts/roles.md#executor):** subagents at `standard`, with [exact briefs](#executor-brief). Search and read helpers run at `fast` and never write code. No DDF task role uses `frontier`; roles name tiers, never models.
 - **[R1](../concepts/roles.md#reviewer-correctness) and [R2](../concepts/roles.md#reviewer-security):** at `standard`, R2 at `deep` on `sensitive` ([step 7](#7-reviews-review)).
 - **[Merge-gate](../concepts/roles.md#merge-gate):** **the human owner**.
+- **Milestone audit** (not a task role): after every milestone the owner starts a `frontier`-tier session at high effort that audits the whole project, read only, for architecture, security and stability problems. Its findings become Issues only on the owner's OK.
 
 ## Procedure
 Each step names its [lifecycle state](../concepts/lifecycle.md#states). A bound, a hard stop or a doubt goes to [needs-owner](#what-goes-to-the-owner). A "stop" applies to one task; the others go on.

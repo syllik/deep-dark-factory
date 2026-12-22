@@ -654,7 +654,7 @@ DDF is a pilot of itself (D1). Its profile marks these paths `sensitive` (R1 + R
 | M5 Install + pilot | Linux container profile (control-plane container, `ddf` host user, three mounts), operator config, secrets; macOS colima profile (`ddf` user, launchd) as the second profile; 24 h dry run on DDF; DDF at `merge-integration`; pilot product profile PR and CI prerequisites; Telegram deferred to V1.1; store migrations start; store backup and restore; review-signing key rotation | §14.1 acceptance on a small always-on arm64 Linux host | maintainer until DDF autonomy is on |
 | M6 Retire | First move the general process rules that manual mode takes from the old workflow repository into `docs/orchestrator/`, then archive that repository; remove routing blocks elsewhere; replace standalone agent role configs | No repository references the old canon | DDF / maintainer |
 
-Each milestone gets its own implementation plan.
+Each milestone gets its own implementation plan. After every milestone the owner starts a `frontier`-tier session at high effort that audits the whole project, read only, for architecture, security and stability problems; its findings become Issues only on the owner's OK.
 
 ### 14.1 V1 acceptance
 
@@ -789,3 +789,4 @@ Answers, evidence and probe definitions: `docs/research/2026-11-m0-facts.md`; de
 - 2026-12-02 Issue #180: §6.4, §6.5 — a publish-time hard stop or path-policy refusal records an owner question; the answer reruns the Executor with it in the brief (`running`, or `fixing` with a stored change) and the Publisher publishes the rerun revision when all its hard-stop entries are approved (the refused patch is never stored, #146); forbidden paths are never authorized; `hit_stop` stays (see .ai/decisions.md)
 - 2026-12-22 Issue #206: §11 — manual mode: one owner approval per task; reviews may run as fresh-context, read-only subagents of the orchestrator as well as in separate sessions (see .ai/decisions.md)
 - 2026-12-22 Issue #209: §11, §14 — manual mode takes the general process rules from `syllik/ai-workflow` until M6 and allows at most 2 correction batches; M6 moves those rules into DDF before the archive (see .ai/decisions.md)
+- 2026-12-22 Issue #225: §14 — read-only milestone audit after every milestone; findings become Issues only on the owner's OK (#191 decisions 3 and 4, see .ai/decisions.md)

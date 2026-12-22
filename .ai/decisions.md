@@ -839,3 +839,11 @@ Source: planner result of #221 (https://github.com/syllik/deep-dark-factory/issu
 - 2026-12-22 AGENT-DEFAULT: Is withForms enough for path names, as the Issue proposes? → No. A value that the sanitizer rewrites only because of the next character is still missed, so path names are also checked with only control and hidden characters removed, on the old and the new name alike. Paths without a secret stay byte for byte. Task: #221.
 - 2026-12-22 AGENT-DEFAULT: Does a new path name that holds only the sanitized form of a loaded value, for example without its at sign, count as a secret? → Yes, it is a secrets stop, because agent text is already treated this way and the form gives away the value. Task: #221.
 - 2026-12-22 AGENT-DEFAULT: Does the path policy or patch apply share the hidden-character rule? → No. They have no such list, compare exact paths and refuse only malformed ones; the rule belongs to the text DDF shows and to the secret search. Task: #221.
+
+## 2026-12-22 M2 close-out docs (Issue #225)
+
+- 2026-11-30 Owner decision (#191, decisions 3 and 4): After every milestone a frontier-tier session at high effort audits the whole project, read only, for architecture, security and stability problems; its findings become Issues only on the owner's OK. The rule is in `docs/orchestrator/manual-mode.md` and spec §14. Task: #225.
+- 2026-12-22 AGENT-DEFAULT: Who starts the milestone audit session? → The owner, because spec D15 says `frontier` is never selected automatically. Task: #225.
+- 2026-12-22 AGENT-DEFAULT: Which milestone table carries the audit rule? → The one in spec §14, as a sentence under it, because the rule holds for every row; the README table is a summary that links to it and stays unchanged. Task: #225.
+- 2026-12-22 AGENT-DEFAULT: Does forge-local keep `implemented in M2` although parts of its page are missing? → Yes, with the missing parts named in the Status line, because the adapter itself is implemented and tested. Task: #225.
+- 2026-12-22 AGENT-DEFAULT: Are the concept documents marked where the code lacks their behaviour? → Not here. They are `normative`, so they state rules and not what is built; #229 decides and marks each item. Task: #225.
