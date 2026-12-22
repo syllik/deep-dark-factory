@@ -2,7 +2,7 @@
 
 Purpose: the task-by-task plan for milestone M3: real agents in real, isolated containers, driven by the daemon through `forge-local`.
 
-Status: accepted when the owner merges the PR of Issue #207; 4 of the 16 owner decisions are made, 12 are open ([Owner decisions](#owner-decisions))
+Status: accepted when the owner merges the PR of Issue #207; 5 of the 16 owner decisions are made, 11 are open ([Owner decisions](#owner-decisions))
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking. Subagents never commit, push or change GitHub; the orchestrator session commits, opens PRs and closes Issues. Every task runs by [manual mode](../orchestrator/manual-mode.md) and the owner merges. Code follows the [code conventions](../development/code-conventions.md).
 
@@ -22,7 +22,7 @@ Claim labels: **(code)** read in this repository; **(docs)** read in vendor docs
 - **One engine goroutine** makes every store, git and forge change; only agent runs happen beside it (Task 29a). A result is applied only after the task, the change and the pause set are read again.
 - New logic goes into new packages. `internal/daemon` gets small wiring PRs in one serial lane.
 
-**Written for** the four decided points as decided and the 12 open ones as recommended. Where an owner decision or the spike can change the plan, [Branches](#branches-what-changes-the-plan) says how.
+**Written for** the five decided points as decided and the 11 open ones as recommended. Where an owner decision or the spike can change the plan, [Branches](#branches-what-changes-the-plan) says how.
 
 **Verify** = the **verify** sequence of the [M2 plan](2026-11-05-m2-offline-core.md), items 1-8.
 
@@ -33,11 +33,11 @@ Claim labels: **(code)** read in this repository; **(docs)** read in vendor docs
 | Criterion or content | Tasks | Shown by |
 |---|---|---|
 | Exit: one real task on a fixture repository through `forge-local`, real model, both adapters | 5-20, 23-33 | 39 |
-| Exit: isolation probes pass (`security-model.md:78-88`; every profile, `spec:528`, `spec:669`) | 11, 12, 16-20, 21 | 38 |
+| Exit: isolation probes pass (`security-model.md:78-88`; `spec:528`, `spec:669`: every profile, in M3 the Linux one) | 11, 12, 16-20 | 38 |
 | Named M3 probes of §16 item 4 (`spec:691`) that need no credential | 18, 24, 25 | 37 |
 | `claude-executor-output`, `opencode-executor-output`, the remote-settings part of `claude-config-isolation` | 24, 25 | 39 (they need a real credential) |
-| `vm-firewall-reapply`, `runtime-recovery` (`spec:692`) | 21, 33 | 38 |
-| Content: `sandbox-docker`, base image, isolation rules | 8, 11, 12, 16-22, 30 | 36, 38 |
+| `runtime-recovery` (named in `spec:692`), on Linux: a restart of the runtime or a reboot of the VM during a run | 20, 22, 30, 33, 34 | 38 |
+| Content: `sandbox-docker`, base image, isolation rules | 8, 11, 12, 16-20, 22, 30 | 36, 38 |
 | Content: `context` | 13, 14, 27 | 27 |
 | Content: re-adoption of live runs | 7, 10, 28a, 29a, 34 | 34 |
 | Content: drain on upgrade | 33, 35 | 35 |
@@ -55,18 +55,20 @@ All M2 constraints apply: English only; no secrets, addresses or host names of r
 - Real credentials are never read, typed or printed by a session. Tests use generated dummy values.
 - A forbidden file (`.github/workflows/ci.yml`, Task 36) needs the owner's authorization for that exact path, and the session itself makes the edit.
 - Fabro is a research reference only: nothing copied, no dependency.
+- Container images are built and tested for amd64 only. The static binaries keep their cross-builds for linux and darwin on arm64 and amd64 (`spec:93`).
 
-**Test environments** (D1). This plan and all evidence use only these names:
+**Test environments** (D1). Both are dedicated VMs on the owner's x86_64 Linux server. This plan and all evidence use only these names:
 
 | Name | What | Used for |
 |---|---|---|
-| `linux-amd64` | dedicated VMs on the owner's x86_64 Linux server | rootful and rootless Linux, Docker tests before CI has them, rehearsal, exit run |
-| `linux-arm64` | a Linux arm64 VM on the owner's arm64 Mac, 1 vCPU, 1-2 GB | the weak host of [spec §14.1](../specs/2026-11-03-ddf-v1-design.md#141-v1-acceptance): limits, memory, the full probe set |
-| `colima` | the colima profile on the same Mac | Task 21, `vm-firewall-reapply`, `runtime-recovery` |
+| `linux-amd64` | a dedicated x86_64 VM | rootful and rootless Linux, Docker tests before CI has them, rehearsal, exit run |
+| `linux-small` | a dedicated x86_64 VM with 1 vCPU and 1-2 GB | stands in for the weak host: limits, memory, minimum host, build time, the full probe set |
 
-- Nothing of DDF runs on the server itself: no container, probe, daemon, firewall rule or runtime restart. Everything stays inside a dedicated VM with fixed CPU, memory and disk limits. The same holds for firewall rules and restarts on the Mac: inside the VM only.
-- Probes of "the host", "private ranges" and "another cell" aim at listeners made for the test inside the test environments, never at other machines or services of the owner.
-- Creating a VM, or any change on the server or the Mac, needs the owner: the owner does it or authorises it in chat.
+- **Deviation from the spec:** [spec §14.1](../specs/2026-11-03-ddf-v1-design.md#141-v1-acceptance) (`spec:662`) asks for an arm64 host and an arm64 VM. By owner decision (D1) this plan deviates from it and uses x86_64; ARM is added later. In the same way it moves the colima probes that `spec:692` puts in M3 to M5 (D14). This holds until Task 2 merges, which changes the spec.
+- Nothing of DDF runs on the server itself: no container, probe, daemon, firewall rule or runtime restart. Everything stays inside a dedicated VM with fixed CPU, memory and disk limits.
+- The VMs have no route to the server's own services or to the owner's private network beyond what administration needs. The owner sets this up when a VM is created.
+- Probes of "the host", "private ranges", "metadata" and "another cell" aim at listeners made for the test inside the test environments, never at other machines or services of the owner.
+- Creating a VM, or any change on the server, needs the owner: the owner does it or authorises it in chat.
 - Evidence names the environment by the names above, with versions; never a host name, address, account name or other workload.
 
 ## Design choices
@@ -91,7 +93,7 @@ How it works:
 - **The provider itself is a way out.** With a valid run token, a hostile process can send its own request. On the normal inference path the provider can then fetch a URL or call a server named in the request **(docs)**: `web_fetch` and `web_search` (no beta header needed), the MCP connector (`mcp_servers`), and images given by URL. So filtering path, method and headers is not enough. The sidecar parses the body and **allows only what the CLIs need**: known top-level fields, the routed model, and client-side tools. It refuses everything else, URL sources included.
 - **Gate and check cells** get no sidecar and so no egress at all, because M3 refuses a project with `registries` (D5).
 - **Denials** apply to the address actually dialled, whatever the configuration says: loopback, private, CGNAT, link-local, metadata, multicast, all IPv6 (#121).
-- **Second line.** The sidecar joins one outbound network and parses input from hostile code, so its own dialler must not be the only barrier. Container-to-container traffic on that network is off (Docker allows it by default **(docs)**), its listener binds to the cell network only, and firewall rules on the outbound network block the host and private ranges on both profiles.
+- **Second line.** The sidecar joins one outbound network and parses input from hostile code, so its own dialler must not be the only barrier. Container-to-container traffic on that network is off (Docker allows it by default **(docs)**), its listener binds to the cell network only, and firewall rules on the outbound network block the host and private ranges.
 - **How the key reaches the sidecar.** Over standard input at start, into memory only: never an env value, label, file or argument. `docker cp` cannot write to tmpfs mounts **(docs)**. No restart policy: a dead sidecar has no key, so the run fails closed.
 - **Deadline.** The sidecar stops serving at the run's deadline and exits, and the agent step runs under its own time limit. Both hold when `ddfd` is down.
 - **Daemon restart.** The sidecar keeps the token hash and the key, so an adopted run needs no new token. If `ddfd` dies during hand-over, the sidecar is not healthy and recovery destroys the cell.
@@ -125,7 +127,10 @@ How it works:
 | `:557`, `:559` | what a pause does to running work is not said | the rule of D25 |
 | `:572` | sanitized CLI output | names the transcript (#122) |
 | `:623` | sensitive paths | adds `cmd/ddf-egress/**` and the paths of D16 |
+| `:654` | M5 row: acceptance on a small always-on arm64 Linux host | a small x86_64 Linux host or VM with 1 vCPU and 1-2 GB; arm64 later. The colima profile's probes of §16 item 5 belong to this row |
+| `:662` | acceptance on a small arm64 host; development and probes in a Linux arm64 VM with 1 vCPU and 1-2 GB | both on a small x86_64 Linux host or VM with 1 vCPU and 1-2 GB; arm64 later |
 | `:676-679` | credential, egress and IPv6 risks | rewritten: no real provider key in an agent container; IPv6 off; the provider's server-side tools named, with what the filter does not cover |
+| `:692` | §16 item 5: `vm-firewall-reapply`, `runtime-recovery` and `coexistence` are M3 probes | the colima probes are M5 probes; `runtime-recovery` also runs in M3, on Linux |
 
 The same text is mirrored in `security-model.md:30-32, 52, 78-88, 94-97`, `identity.md:62-67`, `routing.md:59-88`, `sandbox-docker.md:3, 27-32` and `agent-*.md:19`. They change in the same PR.
 
@@ -255,11 +260,12 @@ Teardown becomes a **sweep** at each tick ("which finished runs and tasks still 
 | 30-day deletion of run logs | M5 | no log is that old in M3 |
 | Moving `redact.go` to its own package | dropped | `NewRedactor` is already exported; the move only adds risk in Publisher code |
 | CI log text in the ci-fix brief | M4 | `ports.Check` has no text (`ports/forge.go:93-96`); its real shape comes with `forge-github` |
-| `coexistence` probe | M5 allowed | the research marks it "M3/M5" |
+| The colima profile, with its probes `vm-firewall-reapply`, `runtime-recovery` under launchd and `coexistence` | M5 | D14 (decided): M3 has no Mac among its test environments, and §14 lists the profile in M5 |
+| ARM: arm64 images, an arm64 test host, arm64 acceptance | later, no milestone fixed | D1 (decided): M3 is written for x86_64 |
 | Building a project's `image` | M5 design task | M3 refuses a profile with `image` (D12) |
 | VM per run (#149), stronger runtime key, opencode 2.x | after M3 | D6 (decided) |
 
-Kept, because an exit criterion or a named M3 probe needs them: the colima profile (`spec:692` assigns its probes to M3; but see D14), the hermetic CLI probes, the run log (opencode `UnknownError` needs its stderr, `spec:491`).
+Kept, because an exit criterion or a named M3 probe needs them: the hermetic CLI probes, the run log (opencode `UnknownError` needs its stderr, `spec:491`).
 
 **Tasks 3 and 4 (#168, #169).** D2 puts them first in M3. Nothing in the exit run needs them, and Tasks 7 and 9 depend on them mainly through shared files. So if the daemon lane runs late, a move to M4 is possible, but only by a new owner decision; Task 10 then adds the change ID of a run.
 
@@ -275,7 +281,7 @@ These are not owner decisions. Each goes into the task's Planner result as an `A
 | Exit run: the same task once per adapter in all roles, plus the fallback run | a mixed task leaves half of the pairs untested | about twice the model cost |
 | `moby/moby/client`, not the `docker` CLI | typed state, no parsing | about 25 more modules, a v0.x API |
 | Sidecar proxy on the standard library (`httputil.ReverseProxy`) | the process that holds the key stays small | `goproxy` comes only with a branch that needs it |
-| Rootless on Linux if Task 1 passes every probe and limit on both `linux-amd64` and `linux-arm64`, else rootful | the spec leaves this to the spike (`spec:499`); with rootful, the socket `ddfd` holds equals root | rootless is one more setup path. If it fails, the owner gets the result before Task 2 |
+| Rootless on Linux if Task 1 passes every probe and limit on both `linux-amd64` and `linux-small`, else rootful | the spec leaves this to the spike (`spec:499`); with rootful, the socket `ddfd` holds equals root | rootless is one more setup path. If it fails, the owner gets the result before Task 2 |
 | Claude Code: the `stable` release at implementation time; opencode 1.19.6 | newest supported line of each that needs no new isolation work | 1.x may stop getting fixes; decide on 2.x before M5 |
 | The local gate and `forge-local` checks still block the engine, with a timeout | moving them out is a second concurrency change | a slow verify delays other tasks and drain |
 | Disk: a free-space floor and a size check each tick, no quota driver | quotas rule out common hosts | a fast writer can fill the disk between two checks |
@@ -287,18 +293,17 @@ These are not owner decisions. Each goes into the task's Planner result as an `A
 | If | Then |
 |---|---|
 | **Task 1: a CLI does not work with the base URL alone** | Task 8 adds `elazarl/goproxy`; Task 16 adds a CONNECT path to the one allowed host, with a check that the TLS server name matches. The body filter cannot see inside that tunnel, so D3 and D4 go back to the owner first |
-| Task 1: rootless fails a probe or limit on `linux-amd64` or `linux-arm64` | a failure on either means rootful; report before Task 2 |
+| Task 1: rootless fails a probe or limit on `linux-amd64` or `linux-small` | a failure on either means rootful; report before Task 2 |
 | Task 1: files cannot be copied into a never-started container | Task 11 uses a started helper that reads a tar stream on standard input |
 | Task 1: only the owner can place the Linux firewall rules, but the daemon can **read** them | the owner installs them so that they survive a restart. The daemon reads the fingerprint and probes from a plain container. Its "re-apply" becomes "read and probe again", which passes when the rules are intact. Missing rules after a restart are `runtime` until the owner acts; missing rules without a restart are `security`, as in §8.4 |
 | Task 1: firewall rules cannot be placed, or the daemon cannot read them, on the outbound network of the chosen Linux runtime | no second line there; it becomes a named accepted risk in §15, and D3 goes back to the owner |
 | Task 1: the key cannot be handed over standard input without a trace | try a stream into the already started sidecar; if that leaves a trace too, Task 17b stops and D3 goes back to the owner |
 | Task 1: a finished container or its output does not survive a runtime restart | re-adoption covers a restart of `ddfd` only; after a runtime restart runs are discarded, as today, and cost budget |
 | Task 1: `isolated` networks leak on a runtime | firewall rules per profile become the first line; at least one more task |
-| Task 1: CLI and sidecar do not fit in 1 GB, measured on `linux-arm64` | the minimum host in Task 32 goes up |
+| Task 1: CLI and sidecar do not fit in 1 GB, measured on `linux-small` | the minimum host in Task 32 goes up |
 | D4 = subscription logins allowed | the CONNECT branch above; the token stays readable in the container and the request filter cannot apply; one more live run in Task 39 |
 | D4 = a second provider format | Task 17b gets a second filter and probe set; likely one more PR |
 | D5 = registry access in M3 | `goproxy`, a per-cell CA and a registry task between 19 and 20; Task 9 does not refuse `registries`; gate and check cells get a sidecar |
-| D14 = colima in M5 | Task 21 and its part of Task 38 move; no wave is saved, because the daemon lane is longer |
 | D25 = kill on every pause | Task 30 kills on any reason; no result waits in a cell; every pause costs a run of the budget |
 | D25 = finish and publish during a pause | not planned: it would publish work made while the host is suspect |
 
@@ -306,7 +311,7 @@ These are not owner decisions. Each goes into the task's Planner result as an `A
 
 Risk classes follow the profile in `docs/orchestrator/manual-mode.md`. **Raise** = the rules give a lower class, but the Planner should propose `sensitive`.
 
-Task numbers are stable names, not the order; the order is in [Waves](#waves-and-critical-path). Tasks 17, 28 and 29 are split into a and b.
+Task numbers are stable names, not the order; the order is in [Waves](#waves-and-critical-path). Tasks 17, 28 and 29 are split into a and b. Number 21 is unused, because the colima profile moved to M5.
 
 **Before the first task:** #204, PR #203 (#200), #202 and #201 merged; the M2 exit review (#199), the frontier audit and M2 Task 14 done (order of #191, decisions 2 and 3). The audit may change the daemon and store files named below; check the line numbers again then.
 
@@ -315,23 +320,23 @@ Task numbers are stable names, not the order; the order is in [Waves](#waves-and
 **Files:** Create `docs/research/2026-12-m3-sandbox-facts.md`. Scripts stay outside the repository.
 **Risk class:** `docs`. **Depends on:** the test environments of D1.
 
-- [ ] **Step 1:** On rootful and rootless Linux, each on `linux-amd64` and on `linux-arm64`, and on `colima`: an internal, `isolated` network. From a container try the host, bridge gateway, another cell, private ranges, metadata, IPv6 and external DNS. "The host" is the test VM; the host, private-range and other-cell targets are listeners made for the test ([Global Constraints](#global-constraints)).
-- [ ] **Step 2:** Rootless, on both architectures: memory, CPU and pids limits (documented only for cgroup v2 with systemd **(docs)**).
-- [ ] **Step 3:** The second line: container-to-container traffic off, and firewall rules on the outbound network, on each runtime and on both architectures. Test them from a plain container placed on that network, not through the sidecar. Record for each runtime who can **place**, **read** and **remove** the rules: the daemon or only the owner, and whether they survive a restart. Test this as the unprivileged user `ddfd` will run as, because root inside a test VM would hide the answer.
+- [ ] **Step 1:** On rootful and rootless Linux, each on `linux-amd64` and on `linux-small`: an internal, `isolated` network. From a container try the host, bridge gateway, another cell, private ranges, metadata, IPv6 and external DNS. "The host" is the test VM; the host, private-range, metadata and other-cell targets are listeners made for the test ([Global Constraints](#global-constraints)).
+- [ ] **Step 2:** Rootless, in both environments: memory, CPU and pids limits (documented only for cgroup v2 with systemd **(docs)**).
+- [ ] **Step 3:** The second line: container-to-container traffic off, and firewall rules on the outbound network, on each runtime and in both environments. Test them from a plain container placed on that network, not through the sidecar. Record for each runtime who can **place**, **read** and **remove** the rules: the daemon or only the owner, and whether they survive a restart. Test this as the unprivileged user `ddfd` will run as, because root inside a test VM would hide the answer.
 - [ ] **Step 4:** Archive copy into a created, never started container whose target is a volume. The `docker cp` page lists user-created mounts among paths it cannot copy **(docs)**.
 - [ ] **Step 5:** Hand a dummy key to a sidecar over stdin; check it is absent from inspect, logs and disk; kill the client, then check that the sidecar still serves and still stops at its deadline.
 - [ ] **Step 6:** Kill and restart client and runtime during a run; runtime restarts only inside the VMs. Record what survives: state, `OOMKilled`, start and finish times, output, instance identifier.
 - [ ] **Step 7:** Output retention: the `json-file` driver drops the oldest file at its limit and has no limit by default **(docs)**. Find settings that bound the disk and make a cut detectable.
-- [ ] **Step 8:** On both architectures, because the CLIs ship per-architecture binaries: both CLIs with a dummy key against a scripted provider, **by base URL only**, without external DNS. Record every host they ask for, every top-level request field, tool type, content source type and beta header they send. This is the input of the Task 17b filter. If the base URL is not enough, repeat with CONNECT.
-- [ ] **Step 9:** Memory of CLI and sidecar at a 1 GB limit, measured on `linux-arm64`; storage drivers that accept a size limit; how to read free disk of the runtime's data root, on all three environments.
+- [ ] **Step 8:** On `linux-amd64`: both CLIs with a dummy key against a scripted provider, **by base URL only**, without external DNS. Record every host they ask for, every top-level request field, tool type, content source type and beta header they send. This is the input of the Task 17b filter. If the base URL is not enough, repeat with CONNECT.
+- [ ] **Step 9:** Memory of CLI and sidecar at a 1 GB limit, measured on `linux-small`; storage drivers that accept a size limit; how to read free disk of the runtime's data root, in both environments.
 - [ ] **Verify:** each fact has a command, output, runtime version and the name of its environment; a difference between environments is recorded, not averaged; each row of [Branches](#branches-what-changes-the-plan) that names Task 1 has an answer; `node scripts/docs-check.mjs`.
 
 ### Task 2: Spec and operator docs
 
-**Files:** Modify the spec (lines listed in point 1, plus §4.1 module name, §4.5 transcript, §7.2 `providers`, §9, §14, Changelog); `docs/operator/{security-model,config-reference}.md`; `docs/concepts/{identity,routing,lifecycle}.md`; `docs/adapters/{sandbox-docker,agent-claude-code,agent-opencode}.md`; `docs/orchestrator/manual-mode.md` (profile rows); `.ai/decisions.md`.
-**Risk class:** `standard`; **raise** (it rewrites the security boundary). **Depends on:** 1; D3, D4, D5, D8, D12, D14, D15, D16, D25.
+**Files:** Modify the spec (lines listed in point 1, plus §4.1 module name, §4.5 transcript, §7.2 `providers`, §9, §14, §14.1, §16, Changelog); `docs/operator/{security-model,config-reference}.md`; `docs/concepts/{identity,routing,lifecycle}.md`; `docs/adapters/{sandbox-docker,agent-claude-code,agent-opencode}.md`; `docs/orchestrator/manual-mode.md` (profile rows); `.ai/decisions.md`.
+**Risk class:** `standard`; **raise** (it rewrites the security boundary). **Depends on:** 1; D3, D4, D5, D8, D12, D15, D16, D25.
 
-- [ ] **Step 1:** Record the decisions; rewrite the lines of point 1. One PR, so that no version of the spec contradicts itself. No spec change comes from D1: spec §14.1 already asks for the arm64 VM with 1 vCPU and 1-2 GB.
+- [ ] **Step 1:** Record the decisions; rewrite the lines of point 1. One PR, so that no version of the spec contradicts itself. From D1 and D14 come the changes of §14.1 (`spec:662`), the M5 row of §14 (`spec:654`) and §16 item 5 (`spec:692`), and a dated amendment to the reference-host decision of #45 in `.ai/decisions.md`: acceptance and probes on small x86_64 Linux, arm64 later. The cross-build rule (`spec:93`) stays.
 - [ ] **Step 2:** Probe list: the sidecar is the only reachable peer; no external DNS (today's text says "it still resolves names", `security-model.md:82`); one probe per new denial (#121); a refused server-side tool, MCP server and URL source; the second line tested without the sidecar.
 - [ ] **Step 3:** §9: what each pause reason does to running work, and the finish rule of point 3. Re-adoption, drain, teardown (#33), transcript and retention (#122).
 - [ ] **Step 4:** §15: what the request filter does not cover (data inside an ordinary prompt goes to the provider; other API formats).
@@ -528,7 +533,7 @@ A CLI update that sends a new field is refused until the list is extended. That 
 
 - [ ] **Step 1:** Base pinned by digest; user `agent`; `git`, `sh`, a timeout command, CA certificates; both CLIs and opencode's plugin SDK from the lockfile; updates off; a readable version manifest; an opencode model catalogue file.
 - [ ] **Step 2:** `ddfd` starts containers by image ID and records it; a missing image is a start error, not a pull.
-- [ ] **Verify:** the arm64 image is built on arm64 (`colima`, or `linux-arm64` if memory allows; record which), the amd64 image on `linux-amd64` or in CI; no result rests on emulation alone; sizes recorded; the `sandbox` CI job builds them (Task 36 is already prepared for it).
+- [ ] **Verify:** the amd64 images are built on `linux-amd64` or in CI, and on `linux-small` if memory allows (record the build time, or that it did not fit); no result rests on emulation alone; sizes recorded; the `sandbox` CI job builds them (Task 36 is already prepared for it).
 
 ### Task 19: Attach the sidecar to the cell
 
@@ -547,21 +552,11 @@ A CLI update that sends a new field is refused until the list is extended. That 
 
 - [ ] **Step 1:** Full set: every probe of `security-model.md`, plus metadata, link-local and IPv6, each also with the target **configured as the upstream** (#121); a search for the real key in env, files and arguments (#120); a refused server-side tool, MCP server and URL source.
 - [ ] **Step 2:** Fast set for one given cell: settings inspected, no route, no socket, policy fingerprint.
-- [ ] **Step 3:** The second line for Linux: rules on the outbound network, applied the way Task 1 found, inside the test VM and never on the server. Its probe runs from a plain container on that network, so a sidecar bug cannot hide a missing rule.
+- [ ] **Step 3:** The second line for Linux: rules on the outbound network, applied the way Task 1 found, inside the test VM and never on the server. Its probe runs from a plain container on that network, so a sidecar bug cannot hide a missing rule. If the rules hook `DOCKER-USER`: Docker's nftables backend has no such chain **(docs)**, so an unsupported backend is refused.
 - [ ] **Step 4:** The control-plane container arrives only in M5. Until then its probe uses a stand-in: a container with a listener on a DDF network, and `ddfd`'s own host, which is the test VM. The evidence says so, and M5 repeats it.
-- [ ] **Step 5:** Instance ID, rule state and fingerprint for Linux.
+- [ ] **Step 5:** Instance ID, rule state and fingerprint for Linux; a health check and a bounded `RestartRuntime`.
 - [ ] **Step 6:** Each probe has a negative control on a deliberately weak container. A probe that cannot run is a failure.
-- [ ] **Verify:** Docker tests pass the full set and fail every negative control, on `linux-amd64` and on `linux-arm64`.
-
-### Task 21: colima profile
-
-**Files:** Create `internal/adapters/sandbox/docker/profile_colima.go`, `internal/adapters/sandbox/docker/firewall_colima.sh` (embedded) and tests.
-**Risk class:** `sensitive`. **Depends on:** 20; D14.
-
-- [ ] **Step 1:** The VM firewall script of `docs/research/2026-11-m0-facts.md` as second line for the outbound network. It hooks `DOCKER-USER`; Docker's nftables backend has no such chain **(docs)**, so an unsupported backend is refused.
-- [ ] **Step 2:** Health check, bounded `colima start`, re-apply after a changed VM boot ID.
-- [ ] **Step 3:** The adapter picks the profile from its config, so `cmd/ddfd` does not change here.
-- [ ] **Verify:** unit tests with a scripted command runner; by hand on `colima`: `vm-firewall-reapply`. `runtime-recovery` needs `ddfd` under its LaunchDaemon and is part of Task 38.
+- [ ] **Verify:** Docker tests pass the full set and fail every negative control, on `linux-amd64` and on `linux-small`.
 
 ### Task 22: Isolation guard
 
@@ -708,10 +703,10 @@ The local gate and `forge-local` checks still block the engine (`publisher.go:22
 **Files:** Modify `internal/core/scheduler/scheduler.go`, `internal/daemon/{tick,wire}.go`, `docs/concepts/routing.md`. Tests.
 **Risk class:** default row. **Depends on:** 1, 29b, 31.
 
-- [ ] **Step 1:** Fixed per-role limits and the minimum host from the Task 1 measurements on `linux-arm64`. A host that cannot fit one cell with its sidecar is a clear start error.
+- [ ] **Step 1:** Fixed per-role limits and the minimum host from the Task 1 measurements on `linux-small`. A host that cannot fit one cell with its sidecar is a clear start error.
 - [ ] **Step 2:** Admission counts live cells, sidecars, gate and check cells against free capacity. Capacity is carried but unused today (`scheduler/scheduler.go:52-53`).
 - [ ] **Step 3:** The disk floor stops new runs (`minFreeDiskGb` is loaded and never enforced, `core/config/types.go:150, 167`). A run over its disk limit is killed at the next tick.
-- [ ] **Verify:** verify; a full host admits nothing and recovers when a cell ends; a start check on `linux-arm64`.
+- [ ] **Verify:** verify; a full host admits nothing and recovers when a cell ends; a start check on `linux-small`.
 
 ### Task 33: `ddfd` for one project
 
@@ -721,7 +716,7 @@ The local gate and `forge-local` checks still block the engine (`publisher.go:22
 - [ ] **Step 1:** Start from config files and directories, take the lock, recover, run the loop. On `SIGTERM` stop starting work and exit; recovery handles the rest as today.
 - [ ] **Verify:** verify; a second instance is refused; dry-run writes nothing.
 
-After this task a **rehearsal** with real models is possible (owner go-ahead): on `linux-amd64` at once, on `colima` after Task 21. It finds problems early but is not exit evidence.
+After this task a **rehearsal** with real models is possible, on `linux-amd64` only (owner go-ahead). It finds problems early but is not exit evidence.
 
 ### Task 34: Re-adoption of live runs
 
@@ -762,15 +757,15 @@ It runs right after Task 11, so that every later isolation PR has real evidence.
 
 - [ ] **Step 1:** Real CLIs in a real cell against a scripted provider, no credential: `cli-version-pin`, `agent-noninteractive`, `agent-home-state`, both `config-isolation` (planted workspace part), both `reviewer-readonly`, both error shapes, simulated rate limits, `secret-exfil-redaction`, and "no real key in env, files or arguments" (#120).
 - [ ] **Step 2:** The request filter lets every normal request of both CLIs through, and refuses a request sent by hand from inside the cell.
-- [ ] **Verify:** on `linux-amd64` and `linux-arm64`; every probe has a positive control that shows it can fail.
+- [ ] **Verify:** on `linux-amd64` and `linux-small`; every probe has a positive control that shows it can fail.
 
 ### Task 38: Host acceptance and exit security review
 
 **Files:** Create `docs/research/2027-01-m3-isolation-evidence.md`. Modify the `Status:` lines of `docs/adapters/sandbox-docker.md` and `docs/operator/security-model.md`.
-**Risk class:** `docs`; each fix has its own class. **Depends on:** 21, 35, 36, 37.
+**Risk class:** `docs`; each fix has its own class. **Depends on:** 35, 36, 37.
 
-- [ ] **Step 1:** The full probe set on `linux-amd64`, `linux-arm64` and `colima` (the last one subject to D14), with versions and dates.
-- [ ] **Step 2:** `runtime-recovery` on colima with `ddfd` under a temporary LaunchDaemon, installed by the owner (`m0-facts.md:347` asks for exactly that).
+- [ ] **Step 1:** The full probe set on `linux-amd64` and `linux-small`, with versions and dates.
+- [ ] **Step 2:** `runtime-recovery` on Linux, inside the test VMs: restart the runtime, and reboot the VM, during a run. The daemon sees the changed instance ID, brings the rules back or reports them missing (as Task 1 found), probes, and only then admits a run. The interrupted run is adopted or discarded, as Task 1 found. With a runtime that cannot start, it pauses with `runtime`.
 - [ ] **Step 3:** One deep security review of the integrated execution side. P0 and P1 are fixed before Task 39.
 - [ ] **Step 4:** List which named M3 probes are done and which three wait for Task 39.
 
@@ -779,11 +774,12 @@ It runs right after Task 11, so that every later isolation PR has real evidence.
 **Files:** Create `test/live/**` (explicit switch only), `docs/research/2027-01-m3-exit.md`.
 **Risk class:** `standard`. **Depends on:** 38; D4; credentials and a go-ahead per run.
 
-The three runs are on `linux-amd64`; the owner places the credential in that VM. This is not the arm64 acceptance of M5 (spec §14.1).
+The three runs are on `linux-amd64`; the owner places the credential in that VM. This is not the M5 acceptance of spec §14.1.
 
 - [ ] **Step 1:** A small fixture made by the test: a clear bug, a verify command, planted agent configuration, a `forge-local` remote in a temporary directory, no package installs.
 - [ ] **Step 2:** Run 1: every role on Claude Code. Run 2: every role on opencode. Run 3: a simulated 429 on the first entry; the task finishes on the opencode entry (probe 9).
 - [ ] **Step 3:** The probes that need a real credential: `claude-executor-output`, `opencode-executor-output`, and the part of `claude-config-isolation` that fails closed on account-synced remote settings.
+- [ ] **Step 4:** After the last run the owner revokes the test key, and it is deleted from the VM.
 - [ ] **Verify:** each run goes from intake to a merged change; transcript present and redacted; no leftover cells; planted configuration ignored. Poor model output is a recorded failed attempt, never a reason to loosen a check.
 
 ### Task 40: Close-out
@@ -796,7 +792,7 @@ The three runs are on `linux-amd64`; the owner places the credential in that VM.
 
 ## Waves and critical path
 
-44 tasks, 17 waves, at most 3 lanes. Code files are disjoint inside each wave. `.ai/decisions.md` is shared by most tasks: append in different sections. The ruleset asks for up-to-date branches, so review one PR at a time, in merge order.
+43 tasks, 17 waves, at most 3 lanes. Code files are disjoint inside each wave. `.ai/decisions.md` is shared by most tasks: append in different sections. The ruleset does not ask for up-to-date branches, so before a PR is called ready the session checks what `master` gained since the branch started and syncs when the PR depends on it.
 
 | Wave | Daemon lane | Lane 2 | Lane 3 |
 |---|---|---|---|
@@ -812,8 +808,8 @@ The three runs are on `linux-amd64`; the owner places the credential in that VM.
 | W10 | 30 guard, pause rule | 19 attach sidecar | 23 cell runner |
 | W11 | 31 teardown | 20 probes, Linux | 24 Claude Code |
 | W12 | 32 limits | 25 opencode | 6 host adapters |
-| W13 | 34 re-adoption | 33 `ddfd` | 21 colima |
-| W14 | 35 drain | 37 CLI probes | |
+| W13 | 34 re-adoption | 33 `ddfd` | 37 CLI probes |
+| W14 | 35 drain | | |
 | W15 | | 38 acceptance, review | |
 | W16 | | 39 exit run | |
 | W17 | | | 40 close-out |
@@ -821,7 +817,7 @@ The three runs are on `linux-amd64`; the owner places the credential in that VM.
 **Critical path (17 tasks):** 1 → 2 → 7 → 9 → 26 → 28a → 28b → 29a → 29b → 30 → 31 → 32 → 34 → 35 → 38 → 39 → 40.
 
 - The chain is as long as the plan: any wave lost on it moves the exit. Task 33 is as long as 34 and can hold up 35 in the same way. Task 27 is as long as 26.
-- Up to W14 all lanes but one place are full (41 tasks in 42 places), so the side lanes have no spare wave either.
+- Up to W13 all lanes are full (39 tasks in 39 places), so the side lanes have almost no spare room either. Only Task 37 has a spare wave: Task 38 needs it by W14.
 - Side lanes with a hard date: 10 and 14 by W4; 41 by W8; 15, 17b and 22 by W9 (Task 30 needs them); 19 by W10; 6, 20, 24 and 25 by W12 (Task 33).
 - A wave is a merge round, not a duration. No time estimate is given here.
 - If the spike is late, 3, 4, 5, 6 and 41 can still finish. Nothing after that can start.
@@ -832,14 +828,14 @@ The three runs are on `linux-amd64`; the owner places the credential in that VM.
 |---|---|---|---|
 | 1. Unit, e2e on fakes | nothing | logic of all code tasks, sidecar against a local fake provider | job `verify`, a required check of the `master` ruleset beside `docs-check` **(read with `gh api`, 2026-12-22)** (D26) |
 | 2. Race | cgo | engine loop and events (29a on) | job `race` (36) |
-| 3. Docker tests | hosted Linux runner (rootful, amd64) | settings, limits, OOM, fork bomb, isolation, request filter, no external DNS, teardown, two instances, adoption. Hosted CI is rootful amd64 only, so rootless and arm64 are shown only on the test VMs, by Tasks 1, 20 and 38 | job `sandbox` (36, from W6) |
-| 4. CLI probes | runtime and base image, no credential | real CLI flags, isolation, error shapes, simulated 429 | local, then the same job |
-| 5. Host acceptance | specific hosts | see below | 1, 21, 38 |
+| 3. Docker tests | hosted Linux runner (rootful, amd64) | settings, limits, OOM, fork bomb, isolation, request filter, no external DNS, teardown, two instances, adoption. Hosted CI is rootful only, so rootless is shown only on the test VMs, by Tasks 1, 20 and 38 | job `sandbox` (36, from W6) |
+| 4. CLI probes | runtime and base image, no credential | real CLI flags, isolation, error shapes, simulated 429 | `linux-amd64` and `linux-small`, then the same job |
+| 5. Host acceptance | specific hosts | see below | 1, 20, 38 |
 | 6. Live | model, credential, budget | result quality, true cost, the three probes that need a credential | a dedicated test VM only, never CI |
 
 **Until Task 36 merges, a green `verify` says nothing about Docker behaviour**: those tests skip. Only Task 11 is written before that.
 
-**Needs a specific host:** `colima` (firewall re-apply, VM restart, `ddfd` under launchd); rootless on `linux-amd64` and `linux-arm64` (limits, isolated networks, second line); `linux-arm64` (memory, build time); runtime restart or reboot during a run, inside a VM.
+**Needs a specific host:** rootless on `linux-amd64` and `linux-small` (limits, isolated networks, second line); `linux-small` (memory, build time); `runtime-recovery`, a runtime restart or reboot during a run, inside a VM.
 
 **Needs a provider account:** hosts contacted in a real run; streaming through the sidecar; account-synced remote settings; the true 429 shape, which cannot be made on demand and is recorded when it first happens.
 
@@ -847,7 +843,7 @@ The three runs are on `linux-amd64`; the owner places the credential in that VM.
 
 ## Owner decisions
 
-16 decisions: 4 made on 2026-12-22 (#191), 12 open. Numbers are the ones used in #191 and have gaps on purpose. They are not the design decisions D1 to D15 of the spec and `.ai/decisions.md`; outside this plan they are written M3-D1, M3-D2 and so on.
+16 decisions: 5 made on 2026-12-22 (#191), 11 open. Numbers are the ones used in #191 and have gaps on purpose. They are not the design decisions D1 to D15 of the spec and `.ai/decisions.md`; outside this plan they are written M3-D1, M3-D2 and so on.
 
 Words used below:
 
@@ -861,9 +857,10 @@ Words used below:
 
 | Decision | Decided | Consequence in this plan |
 |---|---|---|
-| **D1**, test machines | Owner: the owner's x86_64 Linux server (KVM available) and the owner's arm64 Mac. **The orchestrator's reading:** on the server only dedicated virtual machines are used, never the server itself, because it also runs other workloads; the arm64 part of spec §14.1 (1 vCPU, 1-2 GB) is a Linux arm64 VM on the Mac; the colima profile runs on the Mac too | the three environments `linux-amd64`, `linux-arm64` and `colima` and their rules in [Global Constraints](#global-constraints) |
+| **D1**, test machines | Owner: "We will add ARM later. The plan has to be rewritten: for now we will probably run on my box, so we write it for that from the start." The box is the owner's x86_64 Linux server (KVM available). **The orchestrator's reading:** dedicated virtual machines on that server stay the rule, never the server itself, because it also runs other workloads; ARM and the Mac come later | the two environments `linux-amd64` and `linux-small` and their rules in [Global Constraints](#global-constraints); Task 2 changes spec §14.1 |
 | **D2**, #168 and #169 | They come first in M3 | Tasks 3 and 4, waves W1 and W2 |
-| **D6**, the wall around an agent | Hardened containers in M3; a VM per run (#149) can be added later | Tasks 11, 12 and 16 to 22 build a hardened container cell. The dedicated test VMs of D1 are test hosts, not a VM per run |
+| **D6**, the wall around an agent | Hardened containers in M3; a VM per run (#149) can be added later | Tasks 11, 12, 16 to 20 and 22 build a hardened container cell. The dedicated test VMs of D1 are test hosts, not a VM per run |
+| **D14**, the Mac setup (colima profile) | It passes in M5, not in M3 (option b). **The orchestrator's reading:** this follows from D1 | the profile and its probes move to M5 ([point 4](#4-what-moves-out-of-m3)); M3 is proven on Linux only |
 | **D26**, the `verify` check | It is a required check on `master`; the owner changed the setting on 2026-12-22, after #204 merged | blocks no task and protects all of them |
 
 ### Open, needed before Task 2 (the spec)
@@ -901,13 +898,7 @@ Options: (a) M3 refuses them and uses DDF's own image; (b) support building in M
 **If wrong:** with (a), DDF cannot work on its own code in M3, because its image has no Go. (b) adds a new way out of the isolation.
 **Blocks:** Tasks 2 and 9.
 
-**D14. Must the Mac setup pass in M3, or in M5?** The spec names both.
-Options: (a) M3; (b) M5, with the Mac profile and its tests moved there.
-**Recommendation:** (a), unless you will not run DDF on a Mac before M5.
-**If wrong:** (a) costs one task and some of your time at the Mac; it does not make M3 longer. (b) means M3 is proven on Linux only, and rehearsals need a Linux test VM.
-**Blocks:** Tasks 2, 21 and 38.
-
-**D15. Accept the list of things that leave M3?** To M5: automatic sizing for small hosts, a shutdown mode that waits for running agents, deletion of old logs, and the test of two container VMs side by side on one Mac. To M4: CI log text for the agent. Details: [point 4](#4-what-moves-out-of-m3). Four other items have their own decision: package downloads (D5), subscription logins and a second provider (D4), project images (D12), a virtual machine per run (D6, decided).
+**D15. Accept the list of things that leave M3?** To M5: automatic sizing for small hosts, a shutdown mode that waits for running agents, and deletion of old logs. To M4: CI log text for the agent. Details: [point 4](#4-what-moves-out-of-m3). Six other items have their own decision: package downloads (D5), subscription logins and a second provider (D4), project images (D12), a virtual machine per run (D6, decided), the colima profile (D14, decided), ARM (D1, decided).
 Options: (a) accept; (b) name what must stay.
 **Recommendation:** (a). None is needed for the M3 goal.
 **If wrong:** each item you keep adds work to a plan that already has no spare time in it.
@@ -949,26 +940,27 @@ Options: (a) report only; (b) pause at the first failure; (c) retry every minute
 
 | When | What |
 |---|---|
-| Before W1 | #204, #203, #202 and #201 merged; the M2 exit review (#199), the frontier audit and M2 Task 14 done; `linux-amd64` and `linux-arm64` created, `colima` allowed to start |
-| Before W2 | D3, D4, D5, D8, D12, D14, D15, D16, D25 |
+| Before W1 | #204, #203, #202 and #201 merged; the M2 exit review (#199), the frontier audit and M2 Task 14 done; `linux-amd64` and `linux-small` created with the network rule of [Global Constraints](#global-constraints): no route to the server's own services or your private network beyond what administration needs; root access inside both VMs, or your help there, for Task 1 Steps 3 and 6 |
+| Before W2 | D3, D4, D5, D8, D12, D15, D16, D25 |
 | Before W5 | D19 |
 | Before W6 | D24: authorization for `.github/workflows/ci.yml` |
 | W9 | approval of the container files (18) |
-| Before W11 | D21; root access inside the Linux test VMs, or your help there, to place the firewall rules (20); nothing on the server |
+| Before W11 | D21; root access inside the test VMs, or your help there, to place the firewall rules (20); nothing on the server |
 | Rehearsal (after 33) and W16 | one API key on a dedicated account with a spend limit, placed by you in the `secrets` directory (0600) of the test VM; web search, web fetch, images and PDFs by URL, and the MCP connector switched off for that account's organization; a private `routing.yaml`; a budget cap; a go-ahead for each live run |
-| W15 | all three environments available; a temporary LaunchDaemon on the Mac |
+| W15 | both environments available |
+| After the exit run, and after a rehearsal if the runs are far apart | revoke the test API key; it is then deleted from the VM |
 | W17 | the milestone audit |
 
 ## Risks
 
-1. **`isolated` networks may behave differently on rootless Linux (`linux-amd64`, `linux-arm64`) or on `colima`.** Documented, not tested by us.
+1. **`isolated` networks may behave differently on rootless Linux (`linux-amd64`, `linux-small`).** Documented, not tested by us.
 2. **Tasks 28a to 29b are the riskiest part.** They change how every run starts and ends. Mitigation: four small PRs, the existing e2e suite, and one test per case of the finish rule.
 3. **The daemon lane is as long as the plan.** Every delay in it moves the exit.
 4. **The request filter follows the provider's API.** A new server-side feature inside an allowed field would pass; a CLI update with a new field is refused until the list is extended. Mitigation: allowlist, exact pins, Task 37 on every version change, and the account switches as second line.
 5. **Data can always go to the provider inside an ordinary prompt.** It lands in the dedicated account only, because the sidecar replaces the credential.
-6. **The second line on Linux needs rules on the host's network** (in M3 the network of the VM, `linux-amd64` or `linux-arm64`), which the daemon may not be allowed to place. Then the owner installs them and the daemon only reads them; if it cannot read them, the risk goes back to the owner (branches).
+6. **The second line on Linux needs rules on the host's network** (in M3 the network of the VM, `linux-amd64` or `linux-small`), which the daemon may not be allowed to place. Then the owner installs them and the daemon only reads them; if it cannot read them, the risk goes back to the owner (branches).
 7. **Getting content into volumes may need a running helper**, which adds a trusted container to each cell.
-8. **Sidecar memory on a 1-2 GB host is unknown** until Task 1 measures it on `linux-arm64`, and the filter must hold a whole request body.
+8. **Sidecar memory on a 1-2 GB host is unknown** until Task 1 measures it on `linux-small`, and the filter must hold a whole request body.
 9. **Re-adoption can apply a patch to the wrong base** without the stored base, and it doubles the recovery states to test.
 10. **Undocumented CLI switches** (`--setting-sources ''`, two opencode variables). An update can weaken isolation silently. Mitigation: exact pins, the init check, Task 37.
 11. **Prompt injection stays possible.** The real controls are read-only tools, no real key in the container, restricted egress, the Publisher and the gate.
@@ -976,18 +968,17 @@ Options: (a) report only; (b) pause at the first failure; (c) retry every minute
 13. **Raw transcripts lie unredacted in the runtime's log files** until the cell is destroyed, also while a result waits for a pause to end.
 14. **`DOCKER-USER` disappears with Docker's nftables backend**; a silent miss would remove the second line.
 15. **A slow local gate blocks the engine** up to its timeout.
-16. **The test VMs are not the production host.** M3 evidence comes from VMs; the small arm64 host is tested first in M5.
+16. **The test VMs are not the production host.** M3 evidence comes from VMs; a real small always-on host is tested first in M5, and ARM is not tested until it is added later.
 
 ## Not settled
 
 1. **Every Task 1 row of [Branches](#branches-what-changes-the-plan).** The largest one: whether both CLIs work by base URL alone. The small sidecar and the request filter depend on it.
 2. **Who places the Linux firewall rules**, the daemon or the owner, and whether the daemon can read them. It depends on rootful or rootless; both cases have a branch.
-3. **colima: M3 or M5.** §16 item 5 puts its probes in M3, §14 lists the profile in M5. D14.
-4. **Registry filter.** Two designs were considered, TLS termination and per-ecosystem mirrors. The plan names TLS termination for later, on schema evidence; no package client was tested.
-5. **Sizes.** Tasks 3, 7, 17b and 30 may each need a second PR. For 3, 7 and 30 that adds a wave.
+3. **Registry filter.** Two designs were considered, TLS termination and per-ecosystem mirrors. The plan names TLS termination for later, on schema evidence; no package client was tested.
+4. **Sizes.** Tasks 3, 7, 17b and 30 may each need a second PR. For 3, 7 and 30 that adds a wave.
 
 ## Not checked
 
-- Nothing has been run yet in any of the three environments: no container, CLI or model. Re-read here in vendor docs: gateway setup, proxy variables and network requirements of Claude Code; isolated networks, bridge defaults, `docker cp` and `json-file` of Docker; the provider's web search, web fetch, server tools, MCP connector and URL images, with their account switches.
+- Nothing has been run yet in either environment: no container, CLI or model. Re-read here in vendor docs: gateway setup, proxy variables and network requirements of Claude Code; isolated networks, bridge defaults, `docker cp` and `json-file` of Docker; the provider's web search, web fetch, server tools, MCP connector and URL images, with their account switches.
 - Not re-checked: rootless limits, nftables behaviour, `moby` and `goproxy` versions, opencode source claims, npm release dates.
 - Whether other providers have comparable server-side tools (relevant for D4 (y)).
