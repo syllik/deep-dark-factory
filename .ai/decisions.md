@@ -956,3 +956,14 @@ Source: planner result of #240 (https://github.com/syllik/deep-dark-factory/issu
 - 2026-12-23 AGENT-DEFAULT: What stands in the resolve column for the merge-commit rerun, which has no intent? → A failed append of the merge-ci-rerun event, the store write that records this rerun. The crash after a resolved intent cannot occur there and the row says so. Task: #240.
 - 2026-12-23 AGENT-DEFAULT: Do the fault kinds get a Parse function like other closed sets? → No. They are never read from text; New refuses an unknown value with an exhaustive switch. Task: #240.
 - 2026-12-23 AGENT-DEFAULT: Does the matrix repeat its cells for the second change of a task? → No. The tests of #168 cover the crash points of a second change; the matrix covers the first change and the reverted question. Task: #240.
+
+## 2026-12-23 M3 plan: credential evidence, limit events and closed reverts (Issue #245)
+
+Source: planner result of #245 (https://github.com/syllik/deep-dark-factory/issues/245#issuecomment-7966022584).
+
+- 2026-12-23 AGENT-DEFAULT: Is a stated revert change that is already merged refused or accepted by requeue? → Accepted, when Git proves the merge by the patch-id, as the answer step already does for a stored revert. Refusing it would leave a repaired branch with a task that has no way back. Task: #245.
+- 2026-12-23 AGENT-DEFAULT: How is an already merged revert stored by requeue? → Like an open one, without a merge SHA. The existing answer step then finds and stores the merge SHA, so there is no second way to record a merge. Task: #245.
+- 2026-12-23 AGENT-DEFAULT: What is the way out when the stated revert change is closed? → Requeue refuses it. A human reopens the change where the forge can do that; otherwise a human undoes the merge commit and wanted work becomes a new task. DDF opens no second revert. Task: #245.
+- 2026-12-23 AGENT-DEFAULT: May credential come from anything other than an upstream 401 or 403 reported by the sidecar? → Only from the check before a cell is created, which finds a missing or empty credential. It runs in the daemon and not in the container, so hostile code cannot forge it. Task: #245.
+- 2026-12-23 AGENT-DEFAULT: Does a reported upstream 401 or 429 give a class to a run that still ended with a valid result? → No. A class belongs to a failed run only. If the credential or the limit is really exhausted, the next run fails and is classified then. Task: #245.
+- 2026-12-23 AGENT-DEFAULT: Does the plan also list the spec lines that map stream signals to credential and rate-limited? → Yes, as one new row in the table for Task 2. Otherwise the spec would keep the old rule and win over the plan. Task: #245.
