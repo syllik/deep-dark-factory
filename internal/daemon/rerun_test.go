@@ -51,7 +51,9 @@ type crashStore struct {
 	failResolve model.IntentOperation
 	// failChange fails the next UpdateChange.
 	failChange bool
-	lookups    []string
+	// failEvent fails the next AppendEvent of this event type.
+	failEvent string
+	lookups   []string
 }
 
 func (s *crashStore) arm(point string) {
@@ -114,6 +116,19 @@ func (s *crashStore) UpdateChange(ctx context.Context, c model.Change) error {
 		return errors.New("injected change fault")
 	}
 	return s.Store.UpdateChange(ctx, c)
+}
+
+func (s *crashStore) AppendEvent(ctx context.Context, ev model.Event) error {
+	s.mu.Lock()
+	fail := s.failEvent != "" && s.failEvent == ev.Type
+	if fail {
+		s.failEvent = ""
+	}
+	s.mu.Unlock()
+	if fail {
+		return errors.New("injected event fault")
+	}
+	return s.Store.AppendEvent(ctx, ev)
 }
 
 func (s *crashStore) FindChangeByMergeSHA(ctx context.Context, sha string) (model.Change, error) {

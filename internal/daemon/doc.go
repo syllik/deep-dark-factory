@@ -59,12 +59,12 @@
 // Each live tick then runs the revert scan over the DDF merge commits of
 // the last 24 h: a red commit is rerun once, a red after the rerun opens a
 // revert change, reopens the task to ready with needs-owner, and a second
-// DDF-attributed red within 24 h also sets the revert-red pause. The merge
-// commit of a revert that DDF itself merged is watched too: a red after its
-// rerun only sets that pause, once, and is never reverted. The global
-// pause set is persisted in the store: while it is non-empty a tick takes no
-// other step, and the merge gate reads it again at gate time. Only Resume
-// clears it.
+// DDF-attributed red within 24 h also sets the revert-red pause, once per
+// merge commit. The merge commit of a revert that DDF itself merged is watched
+// too: a red after its rerun only sets that pause, once, and is never
+// reverted. The global pause set is persisted in the store: while it is
+// non-empty a tick takes no other step, and the merge gate reads it again at
+// gate time. Only Resume clears it.
 //
 // A reverted task runs again on a second change (spec §5.2). The answer step
 // stores one question of category reverted for it and reads the answers only

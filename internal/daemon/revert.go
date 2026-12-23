@@ -35,7 +35,7 @@ const (
 
 // eventRevertMergeRed is the global event of a merge commit of a revert change
 // that was red after its rerun; its Commits name that commit. It is stored
-// after the revert-red pause and keeps a resumed daemon from pausing again.
+// after the revert-red pause and its event, and ends the routing of the commit.
 const eventRevertMergeRed = "revert-merge-red"
 
 // mergeCommit is one DDF merge commit the revert scan visits: a merged
@@ -282,7 +282,9 @@ func revertOf(reverts []model.Change, c model.Change) (model.Change, bool) {
 // applies lifecycle.RouteMergeCI to a red result: the one rerun, or the
 // revert (with the revert-red pause first when it is the second
 // DDF-attributed red within 24 h). Red after the rerun on the merge of a
-// revert change only pauses, once per commit. Green or pending takes no action.
+// revert change only pauses. The pause is set once per commit: a commit with a
+// pause-revert-red event never pauses again, so a resume holds. Green or
+// pending takes no action.
 func (e *Engine) routeMergeCommit(ctx context.Context, mc mergeCommit, now time.Time) error {
 	forge := e.deps.Forge
 	sha := mc.change.MergeSHA
@@ -329,15 +331,17 @@ func (e *Engine) routeMergeCommit(ctx context.Context, mc mergeCommit, now time.
 	// The revert-red pause is stored before the revert is opened, so any
 	// later failure leaves the daemon paused (fail closed).
 	if slices.Contains(d.Actions, lifecycle.ActionPause) {
-		detail := "second DDF-attributed red within 24 h: merge commit " + sha
-		if mc.action == mergeCommitRevert {
-			detail = "red after one rerun on the merge commit " + sha + " of DDF revert change " + mc.change.ID
+		if !has(eventPauseRevertRed) {
+			detail := "second DDF-attributed red within 24 h: merge commit " + sha
+			if mc.action == mergeCommitRevert {
+				detail = "red after one rerun on the merge commit " + sha + " of DDF revert change " + mc.change.ID
+			}
+			if err := e.pauseRevertRed(ctx, sha, detail, now); err != nil {
+				return err
+			}
 		}
-		if err := e.pauseRevertRed(ctx, sha, detail, now); err != nil {
-			return err
-		}
 		if mc.action == mergeCommitRevert {
-			// After the pause: a crash in between only sets the same pause again.
+			// Also when the pause has its event: a crash can come between the two.
 			if err := e.deps.Store.AppendEvent(ctx, model.Event{Type: eventRevertMergeRed, Commits: []string{sha}, At: now}); err != nil {
 				return err
 			}
@@ -379,16 +383,15 @@ func (e *Engine) routeMergeCommit(ctx context.Context, mc mergeCommit, now time.
 }
 
 // pauseRevertRed stores reason revert-red with detail for the red merge commit
-// sha and appends a global pause-revert-red event when the reason was not set.
+// sha and then appends its global pause-revert-red event, also when the reason
+// was already set: by another commit, or before a crash that lost the event. A
+// crash in between leaves the daemon paused, and the next tick adds the event.
 func (e *Engine) pauseRevertRed(ctx context.Context, sha, detail string, now time.Time) error {
-	set, err := e.deps.Store.SetPauseReason(ctx, model.PauseReasonRevertRed, detail, now)
-	if err != nil {
+	if _, err := e.deps.Store.SetPauseReason(ctx, model.PauseReasonRevertRed, detail, now); err != nil {
 		return err
 	}
-	if set {
-		if err := e.deps.Store.AppendEvent(ctx, model.Event{Type: eventPauseRevertRed, Commits: []string{sha}, At: now}); err != nil {
-			return err
-		}
+	if err := e.deps.Store.AppendEvent(ctx, model.Event{Type: eventPauseRevertRed, Commits: []string{sha}, At: now}); err != nil {
+		return err
 	}
 	e.deps.Logger.Warn("global pause set", "reason", string(model.PauseReasonRevertRed), "mergeSha", sha)
 	return nil

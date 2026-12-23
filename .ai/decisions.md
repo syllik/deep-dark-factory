@@ -1076,6 +1076,21 @@ Source: planner result of #108 (https://github.com/syllik/deep-dark-factory/issu
 - 2026-12-23 AGENT-DEFAULT: Which reason does a malformed header or delta get? → does-not-apply, as for any patch git cannot read. too-large is used only when a size, also one that does not fit 64 bits, exceeds the bound. No new reason is added, so the Publisher and the daemon stay unchanged. Task: #108.
 - 2026-12-23 AGENT-DEFAULT: Does the scan follow git's patch grammar? → No. It checks every line that starts at column 0 with 'literal ' or 'delta '. That is a superset of the hunks git reads and needs no parser state. The trusted wrapper never writes such a line outside a binary hunk, so only a crafted patch can be refused by this. Task: #108.
 
+## 2026-12-24 Duplicate members and the revert-red pause (Issue #275)
+
+Source: planner result of #275 (https://github.com/syllik/deep-dark-factory/issues/275#issuecomment-8004126811).
+
+This section closes the follow-up named in the #224 entry on result decode errors (rejecting duplicate members). For `pause-revert-red` only, it replaces the part of the #159 entry on pause, resume and the owner alert that says the event is appended only when a row was actually set.
+
+- 2026-12-24 AGENT-DEFAULT: Where and how is a duplicate member refused? → In ResultValidator.Validate, before the schema check, with IsValid of the standard library package encoding/json/jsontext. All roles pass this one place, so the schema check and the decoder see the same document. An own token walker would be more code for the same rule. Task: #275.
+- 2026-12-24 AGENT-DEFAULT: Is invalid UTF-8 in a result refused too? → No. The validator and the decoder replace it in the same way, so it never causes the tick error of this task. It stays accepted as today. Task: #275.
+- 2026-12-24 AGENT-DEFAULT: What does the log say about a duplicate member? → Only the fixed text 'duplicate member'. The name comes from the agent and can hold a secret, and the error of the JSON library quotes it. Task: #275.
+- 2026-12-24 AGENT-DEFAULT: Which stored fact says that the daemon was already paused for a merge commit? → The existing global event pause-revert-red with the commit. It survives a resume and a restart, and older stores already have it, so there is no migration and no new event type. The event revert-merge-red of the revert change route stays. Task: #275.
+- 2026-12-24 AGENT-DEFAULT: Is the event also stored when the reason was already set? → Yes, once per merge commit. Otherwise a crash between the pause row and the event loses the event for good, and a commit that turned red during the pause would pause again after the resume. For pause-revert-red this replaces the rule of #159 that the event is appended only when a row was set. Task: #275.
+- 2026-12-24 AGENT-DEFAULT: Are the pause row and its event written in one transaction? → No. The row comes first and the next tick, which also scans while paused, adds a missing event. Only a resume between a crash and that tick can cause one more pause, which fails closed. One transaction would need a new store method and changes in its fakes. Task: #275.
+- 2026-12-24 AGENT-DEFAULT: Does an opened revert that cannot be read get an earlier flag now that the resume holds? → No. The decision of #261 stays: it is read again in every tick and the task gets needs-owner when the 24 h window of the merge commit ends. Task: #275.
+- 2026-12-24 AGENT-DEFAULT: Is the owner notification line of the revert-red pause changed? → No. It is only a log line until a notify port is wired into the engine. When the revert becomes readable after a resume, the line can still name the earlier pause; the task that wires the port decides when to notify. Task: #275.
+
 ## 2026-12-23 Reconciling pending intents in the tick (Issue #254)
 
 Source: planner result of #226 (https://github.com/syllik/deep-dark-factory/issues/226#issuecomment-7977537451), part 2.

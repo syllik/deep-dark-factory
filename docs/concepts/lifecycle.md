@@ -131,7 +131,7 @@ Rationale: [spec §8.3](../specs/2026-11-03-ddf-v1-design.md#83-workspaces-and-p
 ### revert
 
 - If the integration branch's CI is red on the DDF merge commit itself (after one rerun; a crash, a lost answer or a failed store write can cause a second one, and the guard is (not built: M4)), DDF opens a revert change of risk class `revert` and reopens the task.
-- A second DDF-attributed red within 24 h, across the project → global pause (reason `revert-red`, lifted only by `ddf resume` or `/resume`) and Telegram alert.
+- A second DDF-attributed red within 24 h, across the project → global pause (reason `revert-red`, set once per merge commit, lifted only by `ddf resume` or `/resume`) and Telegram alert.
 - Red caused by a human merge is not attributed to DDF. The merge of a revert has one exception, described below.
 - The daemon drives the open revert change itself while the reverted task waits in `ready` with exactly the flag `needs-owner`: checks with one rerun per head, one R1 review with the hard-stop checklist, the [merge gate](policy.md#merge-gate), the pinned merge. The task does not move, its flag stays, and the forge task stays open. The transitions of [Merge refusals](#merge-refusals) do not apply to it.
 - Every step first checks that the change is an exact revert of the merge commit: its patch-id is that of the reverse diff. If the base moved, the daemon may merge it in cleanly, at most twice per revert change. No Executor ever works on a revert.

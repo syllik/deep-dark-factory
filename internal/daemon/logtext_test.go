@@ -262,31 +262,36 @@ func TestTick_FindingIDsNotLogged(t *testing.T) {
 	})
 }
 
-func TestTick_DecodeErrorHoldsNoResultText(t *testing.T) {
-	// The schema check sees the last verdict of a duplicate member, the
-	// decoder refuses the first one.
+func TestTick_DuplicateMemberIsInvalidResult(t *testing.T) {
 	twice := func(result string) string {
 		return strings.Replace(result, `"verdict":`, `"verdict":"`+loadedValue+`","verdict":`, 1)
 	}
 	for _, tc := range []struct {
 		role   model.Role
-		kind   model.ResultKind
 		result string
+		state  model.TaskState
 	}{
-		{model.RolePlanner, model.ResultKindPlanner, plannerReady},
-		{model.RoleExecutor, model.ResultKindExecutor, executorComplete},
-		{model.RoleR1, model.ResultKindReviewer, reviewerApprove},
+		{model.RolePlanner, plannerReady, model.TaskStatePlanning},
+		{model.RoleExecutor, executorComplete, model.TaskStateRunning},
+		{model.RoleR1, reviewerApprove, model.TaskStateReview},
 	} {
 		t.Run(string(tc.role), func(t *testing.T) {
 			logs := &syncBuffer{}
 			e := newEngEnv(t, ports.WriteModeLive, withAgentRun(logs, nil, tc.role, rawAgentResult(twice(tc.result))))
 			e.addInbox(t)
 			e.scriptHappyPath()
-			err := tickUntilErr(t, e, 10)
-			if !strings.Contains(err.Error(), fmt.Sprintf("decode %s result", tc.kind)) || !errors.Is(err, model.ErrInvalidResult) {
-				t.Errorf("tick error = %v, want decode %s result", err, tc.kind)
+			task := tickToOwner(t, e, 10)
+			if task.State != tc.state || !slices.Equal(task.Flags, []model.TaskFlag{model.TaskFlagNeedsOwner}) {
+				t.Errorf("task = %s %v, want %s with needs-owner", task.State, task.Flags, tc.state)
 			}
-			wantNoLoaded(t, "tick error", err.Error())
+			if got := roleRunErrors(t, e, task.Key, tc.role); !slices.Equal(got, []string{"invalid result", "invalid result"}) {
+				t.Errorf("stored run errors = %q, want two times invalid result", got)
+			}
+			for _, msg := range []string{`msg="invalid agent result; retrying"`, `msg="invalid agent result"`} {
+				if l := logLines(logs, msg, "duplicate member"); len(l) != 1 {
+					t.Errorf("lines with %s and duplicate member = %q, want one", msg, l)
+				}
+			}
 			wantNoLoaded(t, "logs", logs.String())
 		})
 	}

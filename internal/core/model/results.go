@@ -3,6 +3,7 @@ package model
 import (
 	"bytes"
 	"encoding/json"
+	"encoding/json/jsontext"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -87,13 +88,14 @@ func NewResultValidator() (*ResultValidator, error) {
 	return v, nil
 }
 
-// Validate checks that data is exactly one JSON value valid for kind. For a
-// reviewer result it also rejects a duplicate finding id and a duplicate
-// non-empty finding priorId; checks against the prior review are made
-// elsewhere. A parse or validation failure wraps ErrInvalidResult; an unknown
-// kind is an error. The error text never quotes the result, not even a
-// property name or an id: it names only schema locations and finding
-// positions, so callers may log it.
+// Validate checks that data is exactly one JSON value valid for kind. A result
+// with a duplicate member at any depth is refused, because the schema check
+// and a decoder would not read the same value. For a reviewer result it also
+// rejects a duplicate finding id and a duplicate non-empty finding priorId;
+// checks against the prior review are made elsewhere. A parse or validation
+// failure wraps ErrInvalidResult; an unknown kind is an error. The error text
+// never quotes the result, not even a property name or an id: it names only
+// schema locations and finding positions, so callers may log it.
 func (v *ResultValidator) Validate(kind ResultKind, data []byte) error {
 	sch, ok := v.schemas[kind]
 	if !ok {
@@ -102,6 +104,11 @@ func (v *ResultValidator) Validate(kind ResultKind, data []byte) error {
 	doc, err := jsonschema.UnmarshalJSON(bytes.NewReader(data))
 	if err != nil {
 		return fmt.Errorf("parse %s result: %w: not exactly one JSON value", kind, ErrInvalidResult)
+	}
+	// The syntax is valid here, so only a duplicate name is left to fail. The
+	// error of jsontext would quote that name.
+	if !jsontext.Value(data).IsValid(jsontext.AllowInvalidUTF8(true)) {
+		return fmt.Errorf("parse %s result: %w: duplicate member", kind, ErrInvalidResult)
 	}
 	if err := sch.Validate(doc); err != nil {
 		return fmt.Errorf("validate %s result: %w: %s", kind, ErrInvalidResult, schemaFailure(err))
