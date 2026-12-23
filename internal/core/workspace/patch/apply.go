@@ -48,6 +48,10 @@ const MaxPatchBytes = 64 << 20
 // result.
 const MaxBinaryBytes = 256 << 20
 
+// MaxGitMemory bounds the data memory of each git process that reads the
+// patch or the files it leaves behind. It is enforced on Linux only.
+const MaxGitMemory = 512 << 20
+
 // Input is one patch to apply.
 type Input struct {
 	// Base is the commit the patch was exported against (the run copy's
@@ -89,7 +93,12 @@ var pathOrder = []Reason{ReasonGitDir, ReasonOutsideRepository, ReasonGitlink, R
 // index, and removes it before returning (spec §8.3). It never changes the
 // clone's refs, HEAD, config, hooks or index file. A refusal is a Refused
 // with a nil error; an error means no decision could be made.
-func Apply(ctx context.Context, r *git.Runner, clone, scratch string, in Input) (out Outcome, err error) {
+func Apply(ctx context.Context, r *git.Runner, clone, scratch string, in Input) (Outcome, error) {
+	return applyLimited(ctx, r, clone, scratch, in, MaxGitMemory)
+}
+
+// applyLimited is Apply with maxMemory in place of MaxGitMemory.
+func applyLimited(ctx context.Context, r *git.Runner, clone, scratch string, in Input, maxMemory uint64) (out Outcome, err error) {
 	if !validSHA(in.Base) || !validSHA(in.ChangedFrom) {
 		return nil, fmt.Errorf("apply onto %q from %q: %w", in.Base, in.ChangedFrom, git.ErrInvalidSHA)
 	}
@@ -116,7 +125,10 @@ func Apply(ctx context.Context, r *git.Runner, clone, scratch string, in Input) 
 		}
 	}
 	// Pre-check git's own parse of every path before any object is written.
-	num, err := r.Run(ctx, clone, in.Patch, "apply", "--numstat", "-z")
+	num, err := r.RunLimited(ctx, clone, maxMemory, in.Patch, "apply", "--numstat", "-z")
+	if errors.Is(err, git.ErrMemoryLimit) {
+		return Refused{Reason: ReasonTooLarge}, nil
+	}
 	if isCommandError(err) {
 		return Refused{Reason: ReasonDoesNotApply}, nil
 	}
@@ -148,15 +160,18 @@ func Apply(ctx context.Context, r *git.Runner, clone, scratch string, in Input) 
 			out, err = nil, errors.Join(err, cErr)
 		}
 	}()
-	return applyInWorktree(ctx, r, clone, scratch, in)
+	return applyInWorktree(ctx, r, clone, scratch, in, maxMemory)
 }
 
 // applyInWorktree runs steps (e) to (g) of Apply in the linked worktree.
-func applyInWorktree(ctx context.Context, r *git.Runner, clone, scratch string, in Input) (Outcome, error) {
+func applyInWorktree(ctx context.Context, r *git.Runner, clone, scratch string, in Input, maxMemory uint64) (Outcome, error) {
 	if _, err := r.Run(ctx, scratch, nil, "read-tree", in.Base); err != nil {
 		return nil, fmt.Errorf("apply: %w", err)
 	}
-	_, err := r.Run(ctx, scratch, in.Patch, "apply", "--cached", "--whitespace=nowarn")
+	_, err := r.RunLimited(ctx, scratch, maxMemory, in.Patch, "apply", "--cached", "--whitespace=nowarn")
+	if errors.Is(err, git.ErrMemoryLimit) {
+		return Refused{Reason: ReasonTooLarge}, nil
+	}
 	if isCommandError(err) {
 		return Refused{Reason: ReasonDoesNotApply}, nil
 	}
@@ -195,7 +210,10 @@ func applyInWorktree(ctx context.Context, r *git.Runner, clone, scratch string, 
 	if ref, ok := firstRefusal(hits); ok {
 		return ref, nil
 	}
-	paths, err := ChangedPaths(ctx, r, clone, in.ChangedFrom, tree)
+	paths, err := changedPathsLimited(ctx, r, clone, in.ChangedFrom, tree, maxMemory)
+	if errors.Is(err, git.ErrMemoryLimit) {
+		return Refused{Reason: ReasonTooLarge}, nil
+	}
 	if err != nil {
 		return nil, fmt.Errorf("apply: %w", err)
 	}
