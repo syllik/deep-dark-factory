@@ -153,7 +153,7 @@ func EvaluateMerge(in Input, v *signature.Verifier) Decision {
 	}
 
 	// Condition 5.
-	evaluateChecks(in, add)
+	rs = append(rs, CheckRefusals(in.Profile.RequiredChecks, in.Change.HeadSHA, in.Checks)...)
 
 	// Condition 6.
 	d.Paths = ev.paths
@@ -373,43 +373,38 @@ func parentOf(bms []BaseMerge, mergeSHA string) (string, bool) {
 	return parent, found && parent != ""
 }
 
-// evaluateChecks applies condition 5 to the checks of the current head.
-func evaluateChecks(in Input, add func(Reason, string)) {
-	var cur []ports.Check
-	for _, c := range in.Checks {
-		if c.HeadSHA == in.Change.HeadSHA {
-			cur = append(cur, c)
-		}
-	}
-	judge := func(cs []ports.Check) {
-		for _, c := range cs {
+// CheckRefusals judges the checks of head (condition 5): every check of every
+// required name must be completed and passed. Without a required list, nil or
+// empty, at least one check must exist and all of them must pass. Checks of
+// another head never count. It returns only checks-missing, checks-pending and
+// checks-failed refusals, sorted and without duplicates; none means passed.
+func CheckRefusals(required []string, head string, checks []ports.Check) []Refusal {
+	var rs []Refusal
+	judge := func(name string, all bool) {
+		found := false
+		for _, c := range checks {
+			if c.HeadSHA != head || (!all && c.Name != name) {
+				continue
+			}
+			found = true
 			switch {
 			case !c.Completed:
-				add(ReasonChecksPending, c.Name)
+				rs = append(rs, Refusal{ReasonChecksPending, c.Name})
 			case !c.Passed:
-				add(ReasonChecksFailed, c.Name)
+				rs = append(rs, Refusal{ReasonChecksFailed, c.Name})
 			}
 		}
-	}
-	if in.Profile.RequiredChecks == nil {
-		if len(cur) == 0 {
-			add(ReasonChecksMissing, "")
+		if !found {
+			rs = append(rs, Refusal{ReasonChecksMissing, name})
 		}
-		judge(cur)
-		return
 	}
-	for _, name := range in.Profile.RequiredChecks {
-		var named []ports.Check
-		for _, c := range cur {
-			if c.Name == name {
-				named = append(named, c)
-			}
-		}
-		if len(named) == 0 {
-			add(ReasonChecksMissing, name)
-		}
-		judge(named)
+	if len(required) == 0 {
+		judge("", true)
 	}
+	for _, name := range required {
+		judge(name, false)
+	}
+	return order(rs)
 }
 
 // order sorts refusals by Reasons() order then Detail and drops duplicates.

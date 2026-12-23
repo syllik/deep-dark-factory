@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strconv"
 
+	"github.com/syllik/deep-dark-factory/internal/core/lifecycle"
 	"github.com/syllik/deep-dark-factory/internal/core/model"
 	"github.com/syllik/deep-dark-factory/internal/core/ports"
 )
@@ -146,4 +147,33 @@ func (e *Engine) forgeChange(ctx context.Context, key model.TaskKey, c model.Cha
 		return ports.ChangeInfo{}, false, nil
 	}
 	return info, true, nil
+}
+
+// changeMissing ends the step of t whose stored change c the forge does not
+// return. A forge may answer from a stale replica right after a write, so the
+// task goes to the owner only once the CI wait of the head is over.
+func (e *Engine) changeMissing(ctx context.Context, t model.Task, c model.Change) error {
+	over, err := e.ciWaitOver(c)
+	if err != nil {
+		return err
+	}
+	if !over {
+		e.deps.Logger.Info("stored change not found on the forge; waiting", "key", string(t.Key), "state", string(t.State), "changeId", c.ID)
+		return nil
+	}
+	_, err = e.apply(ctx, t, *ownerOutcome(statusOf(t), "stored change not found on the forge"), nil)
+	return err
+}
+
+// ciWaitOver reports whether the CI wait of the head of c is over, whatever
+// the state of its task; a change without a wait start has none left.
+func (e *Engine) ciWaitOver(c model.Change) (bool, error) {
+	if c.CISince == nil {
+		return true, nil
+	}
+	o, err := lifecycle.CheckCIWait(lifecycle.Status{State: model.TaskStateCI}, c, e.settings.Limits, e.deps.Clock.Now())
+	if err != nil {
+		return false, fmt.Errorf("check ci wait: %w", err)
+	}
+	return o.Flag != "", nil
 }

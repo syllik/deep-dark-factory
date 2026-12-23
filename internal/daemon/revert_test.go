@@ -20,8 +20,9 @@ import (
 )
 
 // ciForge overrides the checks of chosen commits ("red", "running", "mixed",
-// which is the same check once passed and once failed, or "pending", which is
-// no check at all), counts check reads and reruns per
+// which is the same check once passed and once failed, "stuck", which is it
+// once passed and once not completed, or "pending", which is no check at all),
+// counts check reads and reruns per
 // commit, can fail Revert and ReopenTask and records the change IDs Revert
 // returns. The head of a new revert change is "pending" until a test sets
 // another state, so DDF does not review or merge it on its own. afterRerun,
@@ -73,6 +74,11 @@ func (f *ciForge) ReadChecks(ctx context.Context, head string) ([]ports.Check, e
 		return []ports.Check{
 			{Name: "verify", HeadSHA: head, Completed: true, Passed: true},
 			{Name: "verify", HeadSHA: head, Completed: true},
+		}, nil
+	case "stuck":
+		return []ports.Check{
+			{Name: "verify", HeadSHA: head, Completed: true, Passed: true},
+			{Name: "verify", HeadSHA: head},
 		}, nil
 	case "running":
 		return []ports.Check{{Name: "verify", HeadSHA: head}}, nil
@@ -376,6 +382,36 @@ func TestTick_MergeCommitGreenOrPendingNoAction(t *testing.T) {
 			}
 			if got := getTask(t, e, task.Key); got.State != model.TaskStateDone || len(got.Flags) != 0 {
 				t.Errorf("task = %s %v, want done", got.State, got.Flags)
+			}
+		})
+	}
+}
+
+// Every check of a required name counts on a merge commit, not only one.
+func TestTick_MergeCommitTwoChecksOfOneName(t *testing.T) {
+	for _, tc := range []struct {
+		state           string
+		reruns, reverts int
+	}{{"mixed", 1, 1}, {"stuck", 0, 0}} {
+		t.Run(tc.state, func(t *testing.T) {
+			e, cf, _ := revertEnv(t, func(s *daemon.Settings, _ *daemon.Deps) { s.Profile.RequiredChecks = []string{"verify"} })
+			task, sha := doneWithMerge(t, e)
+			cf.set(sha, tc.state)
+			mustTick(t, e.engine)
+			if n := countCreates(e, model.IntentOperationRevert); n != 0 {
+				t.Errorf("revert intents after the first read = %d, want 0", n)
+			}
+			for range 2 {
+				mustTick(t, e.engine)
+			}
+			if n := cf.rerunCount(sha); n != tc.reruns {
+				t.Errorf("reruns of %s = %d, want %d", sha, n, tc.reruns)
+			}
+			if n := countCreates(e, model.IntentOperationRevert); n != tc.reverts {
+				t.Errorf("revert intents = %d, want %d", n, tc.reverts)
+			}
+			if n := len(revertChanges(t, e, task.Key)); n != tc.reverts {
+				t.Errorf("revert changes = %d, want %d", n, tc.reverts)
 			}
 		})
 	}

@@ -30,6 +30,9 @@
 // the previous one count) or a change to other store state; those rely on the
 // ownership and modes of the data and secrets locations (§8.1).
 //
+// CheckRefusals is condition 5 alone; the daemon judges the checks of every
+// head with it, so a step never passes checks that the gate refuses.
+//
 // The gate reads reviews from the store only; forge comments, task-key
 // markers and native forge reviews are projections and never gate evidence.
 // The package is pure: no git, no I/O, no clock and no logging. The caller

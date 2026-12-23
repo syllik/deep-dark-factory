@@ -95,9 +95,8 @@ Rationale: [spec §8.3](../specs/2026-11-03-ddf-v1-design.md#83-workspaces-and-p
 
 ### ci
 
-- Required checks ([policy.md](policy.md#merge-gate) condition 5) run on the current head. For `forge-local` the daemon runs verify in a fresh container as CI.
-- One automatic rerun per head; pass-on-rerun is recorded as a flake.
-- A test flaking in two changes → `needs-owner` quarantine proposal (never an auto-executed task).
+- Required checks ([policy.md](policy.md#merge-gate) condition 5) run on the current head. For `forge-local` the daemon runs verify in a fresh container as CI. Every check of a required name must pass: a failed one next to a passed one is red, one that has not completed next to a passed one is pending. One rule serves `ci`, a revert change, a DDF merge commit and the merge gate. A forge adapter reports only the latest attempt of each check, so two checks of one name are two different checks.
+- One automatic rerun per head; pass-on-rerun is recorded as a flake. A test flaking in two changes → `needs-owner` quarantine proposal (never an auto-executed task).
 - CI failure → Executor CI-fix attempt (bounded, see [Bounds](#bounds)).
 
 ### review
@@ -138,7 +137,7 @@ Rationale: [spec §8.3](../specs/2026-11-03-ddf-v1-design.md#83-workspaces-and-p
 - Every step first checks that the change is an exact revert of the merge commit: its patch-id is that of the reverse diff. If the base moved, the daemon may merge it in cleanly, at most twice per revert change. No Executor ever works on a revert.
 - The step does not run in dry-run, during a [global pause](#global-pause) or while the task has a pending intent. A pause has no exception for a revert, `revert-red` included: a human merges the revert or resumes. With effective autonomy `propose` or `hit_stop` set, the merge waits for a human.
 - In every case of doubt DDF **leaves the revert to the owner**: it stores the event `revert-left-to-owner` with the revert head, asks no new question and never acts on that change again. A human merges or closes it. The cases:
-  - checks red after the rerun, or no result within the CI wait ([Bounds](#bounds)). A required check that failed counts as red even when another check of the same name passed;
+  - checks red after the rerun ([ci](#ci)), or no result within the CI wait ([Bounds](#bounds)), or the forge does not return the change and that wait is over;
   - R1 gives anything but a clean APPROVE: a blocking finding, a raised risk, a failed or lost run, a second `unassessed`, an exhausted run budget (P2 and P3 do not block). The reviewer runs again for an `unassessed` item only when the review has at most one blocking finding and that one can be the input gap: category `correctness` or `acceptance`, no security level. Otherwise the revert is left to the owner at once. A real finding reported as that single finding cannot be told from the gap, so the reviewer then runs once more;
   - the change is not an exact revert, is a draft, has a moved head, or already landed while the forge says that it is open;
   - a base merge has a conflict, workflow files or a changed patch-id, or a third one is needed;
@@ -177,6 +176,7 @@ Gate refusals map to transitions ([spec §5.2](../specs/2026-11-03-ddf-v1-design
 | change converted to draft or closed by a human | `hold`, notify |
 | task closed by a human | leaves the conveyor (`hold`, no forge write); open change left for the human. Proven by reading the task's state (`closed` or `missing`), not by its absence from the candidate list: a task that is open but not listed stays on the conveyor and gets no step in that tick, and a read error ends the tick |
 | mergeable state unknown, forge read error | stay, backoff |
+| change not found on the forge | stay, then `needs-owner` once the CI wait of its head is over; the same in `ci`, `review` and `fixing`. An adapter answers not found only after a complete read, otherwise with an error: after the wait, one wrong answer flags a healthy task |
 | head moved during merge | `ci` for the new head |
 
 ## Global pause

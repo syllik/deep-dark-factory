@@ -12,6 +12,7 @@ import (
 	"github.com/syllik/deep-dark-factory/internal/core/lifecycle"
 	"github.com/syllik/deep-dark-factory/internal/core/model"
 	"github.com/syllik/deep-dark-factory/internal/core/policy"
+	"github.com/syllik/deep-dark-factory/internal/core/policy/gate"
 	"github.com/syllik/deep-dark-factory/internal/core/ports"
 	"github.com/syllik/deep-dark-factory/internal/core/publisher"
 	"github.com/syllik/deep-dark-factory/internal/core/scheduler"
@@ -759,7 +760,9 @@ func (e *Engine) recordChange(ctx context.Context, t model.Task, id, branch, bas
 // passing checks move it to review, or to merge when the head is a base
 // merge the daemon recorded (the merge gate's rule 4 decides whether the
 // earlier approvals still hold), otherwise it stays until the CI wait
-// bound. Without a current change (dry-run) it stays.
+// bound. Without a current change it stays in dry-run, where none exists, and
+// goes to the owner in live mode. A change the forge does not return is left
+// to changeMissing.
 //
 // spec §5.2 CI: the first red of a head reruns its failed checks once
 // through a rerun-checks intent and the task stays in ci; a red on a head
@@ -768,8 +771,16 @@ func (e *Engine) recordChange(ctx context.Context, t model.Task, id, branch, bas
 // succeeded live rerun are recorded as flakes.
 func (e *Engine) checkCI(ctx context.Context, t model.Task) error {
 	forge := e.deps.Forge
+	status := statusOf(t)
 	change, found, err := e.currentChange(ctx, t.Key)
-	if err != nil || !found {
+	if err != nil {
+		return err
+	}
+	if !found {
+		if e.settings.Mode != ports.WriteModeLive {
+			return nil
+		}
+		_, err := e.apply(ctx, t, *ownerOutcome(status, "task in ci has no stored change"), nil)
 		return err
 	}
 	info, found, err := e.forgeChange(ctx, t.Key, change)
@@ -777,10 +788,8 @@ func (e *Engine) checkCI(ctx context.Context, t model.Task) error {
 		return err
 	}
 	if !found {
-		e.deps.Logger.Info("task in ci: stored change not found on the forge", "key", string(t.Key), "changeId", change.ID)
-		return nil
+		return e.changeMissing(ctx, t, change)
 	}
-	status := statusOf(t)
 	if !info.Open {
 		_, err := e.apply(ctx, t, lifecycle.Outcome{State: t.State, Flag: model.TaskFlagHold, Reason: "change closed by a human"}, nil)
 		return err
@@ -887,33 +896,18 @@ func (e *Engine) recordFlakes(ctx context.Context, key model.TaskKey, change mod
 }
 
 // failedChecks returns the names of the required checks (every check when
-// none is required) that completed and failed on head.
+// none is required) that completed and failed on head, sorted, each once.
 func failedChecks(required []string, head string, checks []ports.Check) []string {
 	var out []string
-	for _, c := range checks {
-		if c.HeadSHA != head || !c.Completed || c.Passed {
-			continue
+	for _, r := range gate.CheckRefusals(required, head, checks) {
+		if r.Reason == gate.ReasonChecksFailed {
+			out = append(out, r.Detail)
 		}
-		if required != nil && !slices.Contains(required, c.Name) {
-			continue
-		}
-		out = append(out, c.Name)
 	}
 	return out
 }
 
-// checksPass reports whether every required check passed on head; with no
-// required list, at least one check must exist and all must pass. A check
-// for another head never counts (fail closed).
+// checksPass reports whether the merge gate accepts the checks of head.
 func checksPass(required []string, head string, checks []ports.Check) bool {
-	ok := func(c ports.Check) bool { return c.HeadSHA == head && c.Completed && c.Passed }
-	if required == nil {
-		return len(checks) > 0 && !slices.ContainsFunc(checks, func(c ports.Check) bool { return !ok(c) })
-	}
-	for _, name := range required {
-		if !slices.ContainsFunc(checks, func(c ports.Check) bool { return c.Name == name && ok(c) }) {
-			return false
-		}
-	}
-	return true
+	return len(gate.CheckRefusals(required, head, checks)) == 0
 }

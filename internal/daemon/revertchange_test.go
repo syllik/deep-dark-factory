@@ -333,9 +333,13 @@ func TestTick_RevertChecks(t *testing.T) {
 			t.Errorf("rerun intents = %d, want 1", n)
 		}
 	})
-	for _, state := range []string{"pending", "running"} {
+	for _, state := range []string{"pending", "running", "stuck"} {
 		t.Run(state+" up to the bound and past it", func(t *testing.T) {
-			s := newRevertStepEnv(t, nil)
+			s := newRevertStepEnv(t, func(s *daemon.Settings, _ *daemon.Deps) {
+				if state == "stuck" {
+					s.Profile.RequiredChecks = []string{"verify"}
+				}
+			})
 			s.ci.set(s.rv.HeadSHA, state)
 			s.clock.Set(s.stored(t).CISince.Add(s.settings.Limits.CIWait))
 			mustTick(t, s.engine)
@@ -936,6 +940,36 @@ func TestTick_RevertSync(t *testing.T) {
 			t.Errorf("base merges = %d, want 2", n)
 		}
 	})
+}
+
+func TestTick_RevertMissingOnForge(t *testing.T) {
+	var mf *missingForge
+	s := newRevertStepEnv(t, func(_ *daemon.Settings, d *daemon.Deps) {
+		mf = &missingForge{Forge: d.Forge}
+		d.Forge = mf
+	})
+	s.green()
+	mf.set("gone")
+	s.clock.Set(s.stored(t).CISince.Add(s.settings.Limits.CIWait))
+	mustTick(t, s.engine)
+	s.wantOpen(t)
+	if err := s.clock.Advance(time.Millisecond); err != nil {
+		t.Fatal(err)
+	}
+	mustTick(t, s.engine)
+	s.wantLeft(t, false)
+	s.wantR1Runs(t, 0)
+	s.wantMergeIntents(t, 0)
+	if !strings.Contains(s.logs.String(), `reason="revert change not found on the forge"`) {
+		t.Errorf("logs do not name the reason:\n%s", s.logs.String())
+	}
+	// A human merge is still found on the integration branch.
+	sha := s.mergeRevert(t, s.rv)
+	s.answer(t, "again")
+	s.accepted(t)
+	if got := s.stored(t).MergeSHA; got != sha {
+		t.Errorf("stored merge of the revert = %q, want %s", got, sha)
+	}
 }
 
 func TestTick_RevertHumanAction(t *testing.T) {

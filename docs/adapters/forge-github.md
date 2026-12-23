@@ -11,9 +11,9 @@ GitHub is the first forge adapter, not the core abstraction. Rationale: [spec §
 Every forge adapter implements these operations ([spec §4.2](../specs/2026-11-03-ddf-v1-design.md#42-ports-and-v1-adapters)):
 
 - list candidate tasks; read intake actor; read a task's state (open, closed, or missing only when the forge positively says that the task does not exist; an unclear answer is an error); create task (with task-key marker); find a task DDF created by its task-key marker (not found only after a complete read);
-- find change by task key (with its head, open, draft and merged state; merged only when the forge itself reports the merge, and never without the full merge SHA);
+- find change by task key (with its head, open, draft and merged state; merged only when the forge itself reports the merge, and never without the full merge SHA); not found only after a complete read, an incomplete read is an error; with several changes for a task key, the open one, else the newest;
 - publish change; update change body; update branch from base;
-- read checks for a head; rerun checks;
+- read checks for a head (only the latest attempt of each check run or commit status); rerun checks;
 - post review; read answers and their authors;
 - merge pinned to a head SHA; revert; close/reopen task; set projection labels.
 

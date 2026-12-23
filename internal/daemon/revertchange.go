@@ -140,13 +140,21 @@ func (s *revertStep) wait(err error) (bool, error) {
 
 // untouched checks that the change is open, no draft and at the stored head
 // on the forge, and that its patch is not on the integration branch yet. A
-// change that is not open belongs to revertMerged.
+// change that is not open belongs to revertMerged. One that the forge does not
+// return is left to the owner once the CI wait of its head is over.
 func (s *revertStep) untouched(ctx context.Context) (bool, error) {
 	info, found, err := s.e.forgeChange(ctx, s.task.Key, s.revert)
 	switch {
 	case err != nil:
 		return false, err
 	case !found:
+		over, err := s.e.ciWaitOver(s.revert)
+		if err != nil {
+			return false, err
+		}
+		if over {
+			return s.stop(ctx, "revert change not found on the forge")
+		}
 		s.log("revert change not found on the forge")
 		return false, nil
 	case !info.Open:
@@ -256,11 +264,7 @@ func (s *revertStep) syncs(ctx context.Context) ([]model.Intent, error) {
 }
 
 // checks reads the checks of the head: green goes on, the first red reruns
-// once, a second red and the end of the CI wait go to the owner. Unlike in
-// checkCI a failed required check wins over a passed one of the same name, as
-// in the merge gate. A required check that never completes next to a passed
-// one of the same name still counts as green here, so the gate refuses the
-// merge without a bound until #227.
+// once, a second red and the end of the CI wait go to the owner.
 func (s *revertStep) checks(ctx context.Context) (bool, error) {
 	e, head := s.e, s.revert.HeadSHA
 	if e.deps.Checks != nil {

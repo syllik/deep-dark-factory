@@ -102,7 +102,7 @@ func (e *Engine) fix(ctx context.Context, it tickTask) error {
 		return err
 	}
 	if !found {
-		return owner("stored change not found on the forge")
+		return e.changeMissing(ctx, t, stored)
 	}
 	if !info.Open {
 		_, err := e.apply(ctx, t, lifecycle.Outcome{State: t.State, Flag: model.TaskFlagHold, Reason: "change closed by a human"}, nil)

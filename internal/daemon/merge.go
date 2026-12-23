@@ -19,16 +19,19 @@ import (
 
 // Merge gate read names recorded in gate.Input.ReadErrors.
 const (
-	readChange       = "change"
-	readBehindBase   = "behind-base"
-	readMergeable    = "mergeable"
-	readChangedPaths = "changed-paths"
-	readPatchID      = "patch-id"
-	readChecks       = "checks"
-	readReviews      = "reviews"
-	readBaseMerges   = "base-merges"
-	readPauseSet     = "pause"
-	readQuestions    = "questions"
+	readChange = "change"
+	// readChangeMissing is a successful read that found no change; the gate
+	// refuses it like a failed one.
+	readChangeMissing = "change-missing"
+	readBehindBase    = "behind-base"
+	readMergeable     = "mergeable"
+	readChangedPaths  = "changed-paths"
+	readPatchID       = "patch-id"
+	readChecks        = "checks"
+	readReviews       = "reviews"
+	readBaseMerges    = "base-merges"
+	readPauseSet      = "pause"
+	readQuestions     = "questions"
 )
 
 // Question categories of a merge-refusal question.
@@ -53,8 +56,8 @@ func (e *Engine) merge(ctx context.Context, it tickTask) error {
 		return err
 	}
 	if !found {
-		log.Info("task in merge has no stored change")
-		return nil
+		_, err := e.apply(ctx, t, *ownerOutcome(statusOf(t), "task in merge has no stored change"), nil)
+		return err
 	}
 	w := e.intents.Forge(forge)
 	if change.MergeSHA != "" {
@@ -74,6 +77,9 @@ func (e *Engine) merge(ctx context.Context, it tickTask) error {
 	in, questions, err := e.gateInput(ctx, t, change)
 	if err != nil {
 		return err
+	}
+	if slices.Contains(in.ReadErrors, readChangeMissing) {
+		return e.changeMissing(ctx, t, change)
 	}
 	d := gate.EvaluateMerge(in, e.deps.Verifier)
 	status := statusOf(t)
@@ -307,7 +313,7 @@ func (e *Engine) gateInput(ctx context.Context, t model.Task, change model.Chang
 	case err != nil:
 		failed(readChange, err)
 	case !found:
-		failed(readChange, errors.New("change not found on the forge"))
+		failed(readChangeMissing, errors.New("change not found on the forge"))
 	default:
 		head, open, draft = info.HeadSHA, info.Open, info.Draft
 	}
