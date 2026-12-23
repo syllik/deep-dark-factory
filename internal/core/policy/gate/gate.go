@@ -46,6 +46,9 @@ type Review struct {
 	Version        string
 	KeyID          string
 	Signature      string
+	// Deep is the daemon's mark of a deep run; it is not signed. False also
+	// means not known.
+	Deep bool
 }
 
 // BaseMerge is a base_merges row of this change: a base merge the daemon
@@ -87,7 +90,11 @@ type Refusal struct {
 
 // Decision is the gate outcome for Head.
 type Decision struct {
-	Head     string // always Input.Change.HeadSHA; the merge pins to it
+	Head string // always Input.Change.HeadSHA; the merge pins to it
+	// Class is the class whose reviewer set the gate required: the stored
+	// class raised to the class of the head. It is empty for class revert and
+	// when the refusal is read-error or invalid-input.
+	Class    model.RiskClass
 	Refusals []Refusal
 	Paths    policy.PathResult
 }
@@ -110,6 +117,7 @@ func EvaluateMerge(in Input, v *signature.Verifier) Decision {
 		d.Refusals = []Refusal{{Reason: ReasonInvalidInput}}
 		return d
 	}
+	d.Class = ev.class
 	var rs []Refusal
 	add := func(r Reason, detail string) { rs = append(rs, Refusal{r, detail}) }
 
@@ -149,7 +157,7 @@ func EvaluateMerge(in Input, v *signature.Verifier) Decision {
 
 	// Condition 4.
 	for _, rv := range ev.reviewers {
-		evaluateRole(in, v, rv.Role, add)
+		evaluateRole(in, v, rv, add)
 	}
 
 	// Condition 5.
@@ -188,6 +196,7 @@ func EvaluateMerge(in Input, v *signature.Verifier) Decision {
 // evaluated holds the values validation already computed.
 type evaluated struct {
 	autonomy  policy.Autonomy
+	class     model.RiskClass // Decision.Class
 	reviewers []policy.Reviewer
 	paths     policy.PathResult
 }
@@ -254,6 +263,7 @@ func validate(in Input, v *signature.Verifier) (evaluated, bool) {
 		if class, err = policy.Raise(c.Class, in.Task.Risk); err != nil {
 			return ev, false
 		}
+		ev.class = class
 	}
 	if ev.reviewers, err = policy.Reviewers(class); err != nil {
 		return ev, false
@@ -266,8 +276,9 @@ func validate(in Input, v *signature.Verifier) (evaluated, bool) {
 	return ev, true
 }
 
-// evaluateRole applies condition 4 to one required role.
-func evaluateRole(in Input, v *signature.Verifier, role model.Role, add func(Reason, string)) {
+// evaluateRole applies condition 4 to one required reviewer.
+func evaluateRole(in Input, v *signature.Verifier, rv policy.Reviewer, add func(Reason, string)) {
+	role := rv.Role
 	detail := string(role)
 	var rows []Review
 	for _, r := range in.Reviews {
@@ -331,6 +342,9 @@ func evaluateRole(in Input, v *signature.Verifier, role model.Role, add func(Rea
 	}
 	if latest.Head != in.Change.HeadSHA && !ancestorQualifies(in, latest.Head) {
 		add(ReasonReviewStale, detail)
+	}
+	if rv.Deep && !latest.Deep {
+		add(ReasonReviewNotDeep, detail)
 	}
 }
 

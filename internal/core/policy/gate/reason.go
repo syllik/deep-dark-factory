@@ -36,6 +36,7 @@ const (
 	ReasonReviewNotApproved    Reason = "review-not-approved"
 	ReasonReviewBlocking       Reason = "review-blocking"
 	ReasonReviewStale          Reason = "review-stale"
+	ReasonReviewNotDeep        Reason = "review-not-deep"
 	ReasonChecksMissing        Reason = "checks-missing"
 	ReasonChecksPending        Reason = "checks-pending"
 	ReasonChecksFailed         Reason = "checks-failed"
@@ -54,7 +55,7 @@ func Reasons() []Reason {
 		ReasonTaskState, ReasonNeedsOwner, ReasonHold, ReasonFailed, ReasonHitStop,
 		ReasonChangeClosed, ReasonChangeDraft,
 		ReasonReviewMissing, ReasonReviewUnknownVersion, ReasonReviewUnknownKey, ReasonReviewBadSignature,
-		ReasonReviewDuplicateRound, ReasonReviewNotApproved, ReasonReviewBlocking, ReasonReviewStale,
+		ReasonReviewDuplicateRound, ReasonReviewNotApproved, ReasonReviewBlocking, ReasonReviewStale, ReasonReviewNotDeep,
 		ReasonChecksMissing, ReasonChecksPending, ReasonChecksFailed,
 		ReasonPathPolicy, ReasonHardStop,
 		ReasonBehindBase, ReasonNotMergeable, ReasonMergeableUnknown,

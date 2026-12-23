@@ -52,7 +52,7 @@ Entries are tried in order; a rate-limited entry (HTTP 429 only) cools until its
 | `roles.executor` | object `{prefer}` | no | none | |
 | `roles.r1` | object `{prefer}` | no | none | Reviewer-correctness |
 | `roles.r2` | object `{prefer}` | no | none | Reviewer-security |
-| `roles.<role>.prefer` | list of entries (min 1) | yes (inside a role) | none | tried before the tier entries |
+| `roles.<role>.prefer` | list of entries (min 1) | yes (inside a role) | none | tried before the tier entries, also for a `deep` run; an R2 run asked for at `deep` counts as `deep` with a preferred entry, so list only entries strong enough for sensitive changes |
 
 ### `limits`
 

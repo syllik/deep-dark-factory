@@ -350,7 +350,7 @@ func (e *Engine) gateInput(ctx context.Context, t model.Task, change model.Chang
 			in.Reviews = append(in.Reviews, gate.Review{
 				Role: r.Role, Head: r.HeadSHA, Round: r.Round, Verdict: r.Verdict, BlockingCount: r.BlockingCount,
 				FindingsDigest: r.FindingsDigest, Version: r.SigVersion,
-				KeyID: r.KeyID, Signature: r.Signature,
+				KeyID: r.KeyID, Signature: r.Signature, Deep: r.Deep,
 			})
 		}
 	}

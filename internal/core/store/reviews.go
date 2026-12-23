@@ -41,11 +41,12 @@ const (
 var ErrReviewRound = errors.New("store: review round not next")
 
 // reviewPayload is the ddf.review/v1 payload: the verbatim hard-stop
-// checklist and the summary.
+// checklist, the summary and the deep mark (absent: not deep or not known).
 type reviewPayload struct {
 	Schema            model.SchemaID  `json:"schema"`
 	HardStopChecklist json.RawMessage `json:"hardStopChecklist,omitempty"`
 	Summary           string          `json:"summary,omitempty"`
+	Deep              bool            `json:"deep,omitempty"`
 }
 
 // findingPayload is the ddf.finding/v1 payload: the finding's text fields.
@@ -80,7 +81,7 @@ func (s *Store) CreateReview(ctx context.Context, r model.Review, findings []mod
 		return fmt.Errorf("create review %s: %w", r.ID, err)
 	}
 	payload, err := encodePayload(tableReviews, reviewPayload{
-		Schema: model.SchemaIDReview, HardStopChecklist: r.HardStopChecklist, Summary: r.Summary,
+		Schema: model.SchemaIDReview, HardStopChecklist: r.HardStopChecklist, Summary: r.Summary, Deep: r.Deep,
 	})
 	if err != nil {
 		return fmt.Errorf("create review %s: %w", r.ID, err)
@@ -369,7 +370,7 @@ func scanReview(row scanner) (model.Review, error) {
 	if err := decodePayload(tableReviews, payload, &p, &p.Schema, model.SchemaIDReview); err != nil {
 		return model.Review{}, err
 	}
-	r.HardStopChecklist, r.Summary = p.HardStopChecklist, p.Summary
+	r.HardStopChecklist, r.Summary, r.Deep = p.HardStopChecklist, p.Summary, p.Deep
 	if err := validRecord(tableReviews, r.Validate()); err != nil {
 		return model.Review{}, err
 	}

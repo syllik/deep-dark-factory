@@ -169,7 +169,7 @@ Gate refusals map to transitions ([spec §5.2](../specs/2026-11-03-ddf-v1-design
 |---|---|
 | behind base | sync |
 | checks missing/pending/red | `ci` |
-| review missing/stale/not approved | `review` |
+| review missing/stale/not approved, or R2 below `deep` where the class of the head asks for it | `review`, with the class of the head stored in the same write |
 | hard stop or path policy on the current head (§6.6 condition 6, for example a commit DDF did not publish) | `needs-owner` once per head (a head already asked about takes the `hit_stop` row), `hit_stop` set; the change stays at `propose` (§6.4) |
 | `hit_stop` set (§6.6 condition 2) and no other row applies, including the owner-answered revision and a head already asked about | stay, no new `needs-owner`: the change waits at `propose` for a human to merge or close it (§6.4) |
 | flag or global pause | stay |

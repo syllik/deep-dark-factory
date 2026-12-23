@@ -230,6 +230,18 @@ func r2Runs(t *testing.T, e *engEnv) []string {
 	return out
 }
 
+// r2Marks returns the deep mark of every stored r2 review in round order.
+func r2Marks(t *testing.T, e *engEnv) []bool {
+	t.Helper()
+	var out []bool
+	for _, r := range storedReviews(t, e, model.Task{Key: e.key}, storedChange(t, e, e.key)) {
+		if r.Role == model.RoleR2 {
+			out = append(out, r.Deep)
+		}
+	}
+	return out
+}
+
 // checkTask checks state, risk class and flags of task.
 func checkTask(t *testing.T, task model.Task, state model.TaskState, risk model.RiskClass, flags ...model.TaskFlag) {
 	t.Helper()
@@ -280,6 +292,9 @@ func TestTick_ReviewRaiseToSensitiveRunsR2Deep(t *testing.T) {
 			}
 			if slices.Sort(rounds); !slices.Equal(rounds, []int{1, 2}) {
 				t.Errorf("r2 rounds on the head = %v, want 1 and 2", rounds)
+			}
+			if got := r2Marks(t, e); !slices.Equal(got, []bool{false, true}) {
+				t.Errorf("r2 deep marks by round = %v, want false and true", got)
 			}
 		})
 	}
