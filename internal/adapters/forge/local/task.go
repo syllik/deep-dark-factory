@@ -62,18 +62,19 @@ func (f *Forge) storeTask(r taskRecord) error {
 	return nil
 }
 
-// createRecord allocates the next number and writes r under it, then its
-// answers directory (agentDefault 5).
+// createRecord validates r, allocates the next number and writes r under it,
+// then its answers directory (agentDefault 5). A refused record uses up no
+// number: only the number is set after the check.
 func (f *Forge) createRecord(r taskRecord) (taskRecord, error) {
+	r.Schema = taskSchema
+	if err := r.validate(r.Number); err != nil {
+		return taskRecord{}, fmt.Errorf("new task record: %w", err)
+	}
 	n, err := f.allocate()
 	if err != nil {
 		return taskRecord{}, err
 	}
-	r.Schema = taskSchema
 	r.Number = n
-	if err := r.validate(n); err != nil {
-		return taskRecord{}, fmt.Errorf("new task record %d: %w", n, err)
-	}
 	b, err := encodeRecord(r)
 	if err != nil {
 		return taskRecord{}, fmt.Errorf("encode task record %d: %w", n, err)

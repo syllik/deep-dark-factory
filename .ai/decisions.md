@@ -1020,6 +1020,17 @@ Source: planner result of #251 (https://github.com/syllik/deep-dark-factory/issu
 - 2026-12-23 AGENT-DEFAULT: Is a required check that never completes next to a passed one of the same name handled here too? → No. The shared strict rule for passed checks is F14 of #227 and also covers normal changes and merge commits. Here only a failed check wins over a passed one; the code comment names #227. Task: #251.
 - 2026-12-23 AGENT-DEFAULT: Is a human merge between the stored merge intent and the restart accepted, or is the committer compared? → Accepted and documented. forge-local writes every merge with the same identity and the Forge port does not say who merged, so a comparison proves nothing. The effect is at most one unneeded rerun and a revert-red pause. Task: #251.
 
+## 2026-12-23 Bad names in the forge-local inbox (Issue #133)
+
+Source: planner result of #133 (https://github.com/syllik/deep-dark-factory/issues/133#issuecomment-7990320583).
+
+- 2026-12-23 AGENT-DEFAULT: Which inbox file names are refused besides a backslash, and where is the rule? → Names that are not valid UTF-8 too. JSON cannot store them exactly, so after a crash the ingested file would not match its record and would be ingested twice. Control characters stay allowed, because JSON keeps them. One function holds the rule for Ingest and for the source file of a stored record. Task: #133.
+- 2026-12-23 AGENT-DEFAULT: Which reason does a refused name get, and in which order are the checks made? → One fixed reason for both cases, `file name contains a backslash or is not valid UTF-8`. The order is regular file, suffix, name, content, so every entry that was rejected before keeps its reason. Task: #133.
+- 2026-12-23 AGENT-DEFAULT: What happens to an entry to be rejected whose name is too long for the reason file? → It is rejected under the first 240 bytes of its name, with a cut or invalid UTF-8 sequence replaced by `_`; the free suffix `.<k>` works as before. Without this a bad name of 249 bytes or more would still block Ingest. This narrows the rule of #126 that a rejected entry keeps its name: it now holds for names up to 240 bytes. Task: #133.
+- 2026-12-23 AGENT-DEFAULT: Is the number checked again after allocate in createRecord? → No. The record is validated once, before allocate, with the number still 0. The number is the only field set afterwards, and it comes from the counter. Task: #133.
+- 2026-12-23 AGENT-DEFAULT: Are task numbers that were used up by a blocked inbox given back? → No. The counter is never lowered; gaps are already allowed by #126. A file that an earlier version left in the inbox is rejected by the next Ingest, without a migration. Task: #133.
+- 2026-12-23 AGENT-DEFAULT: Are inbox entries that the daemon user has no permission to read or move handled here too? → No. They use up no number, their cause is a wrong owner or mode and not the name, and #126 treats them as I/O failures. The unreadable file is already recorded in the minors Issue #50. Task: #133.
+
 ## 2026-12-23 Forge port: merged state and read of a task's state (Issue #253)
 
 Source: planner result of #226 (https://github.com/syllik/deep-dark-factory/issues/226#issuecomment-7977537451), part 1.

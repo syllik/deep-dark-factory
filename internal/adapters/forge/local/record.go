@@ -355,8 +355,8 @@ func (r taskRecord) validate(n uint64) error {
 		if !digestPattern.MatchString(r.Digest) {
 			return errors.New("inbox record digest is not 64 lowercase hex")
 		}
-		k, ok := inboxKind(r.SourceFile)
-		if !ok || strings.HasPrefix(r.SourceFile, ".") || strings.ContainsAny(r.SourceFile, `/\`) {
+		k, reason := sourceFileKind(r.SourceFile)
+		if reason != "" {
 			return fmt.Errorf("invalid source file %q", r.SourceFile)
 		}
 		if k != kind {

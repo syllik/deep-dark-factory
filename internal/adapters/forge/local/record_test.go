@@ -85,6 +85,12 @@ func TestDecodeTaskRecord(t *testing.T) {
 		}, false},
 		{"daemon record of kind request", func(t *testing.T) []byte { return mustJSON(t, with(daemonRecord(marker), "kind", "request")) }, false},
 		{"unsorted labels", func(t *testing.T) []byte { return mustJSON(t, with(inboxRecord(), "labels", []string{"b", "a"})) }, false},
+		{"backslash in source file", func(t *testing.T) []byte {
+			return mustJSON(t, with(inboxRecord(), "sourceFile", `a\b.task.md`))
+		}, false},
+		{"replacement character in source file", func(t *testing.T) []byte {
+			return mustJSON(t, with(inboxRecord(), "sourceFile", "a\uFFFD.task.md"))
+		}, true},
 		{"empty title", func(t *testing.T) []byte { return mustJSON(t, with(inboxRecord(), "title", " ")) }, false},
 		{"non-RFC 3339 comment time", func(t *testing.T) []byte {
 			r := daemonRecord(marker)
