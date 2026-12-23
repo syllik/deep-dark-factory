@@ -508,3 +508,59 @@ func TestReadTaskState_UnreadableIsAnError(t *testing.T) {
 		refuse(t, f, source("task", 1))
 	})
 }
+
+func TestFindTaskByKey(t *testing.T) {
+	e := newEnv(t)
+	f := e.open(t)
+	want := func(key model.TaskKey, src model.TaskSource, found bool) {
+		t.Helper()
+		if got, ok, err := f.FindTaskByKey(ctx, key); err != nil || ok != found || got != src {
+			t.Errorf("task of %s = %+v, %v, %v; want %+v, %v", key, got, ok, err, src, found)
+		}
+	}
+	want(testKey(t, "1"), model.TaskSource{}, false)
+	createTask(t, f, testKey(t, "1"), "One")
+	src := createTask(t, f, testKey(t, "2"), "Two")
+	want(testKey(t, "2"), src, true)
+	if err := f.CloseTask(ctx, ports.WriteModeLive, src, ""); err != nil {
+		t.Fatal(err)
+	}
+	want(testKey(t, "2"), src, true)
+	// The key of the task itself is not the key in its marker.
+	own, err := model.NewTaskKey(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want(own, model.TaskSource{}, false)
+}
+
+func TestFindTaskByKey_IncompleteReadIsAnError(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		mod  func(t *testing.T, e *env)
+	}{
+		{"undecodable record", func(t *testing.T, e *env) { e.writeFile(t, "tasks/2.json", []byte("{")) }},
+		{"no tasks directory", func(t *testing.T, e *env) {
+			if err := os.RemoveAll(e.path("tasks")); err != nil {
+				t.Fatal(err)
+			}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(t)
+			f := e.open(t)
+			createTask(t, f, testKey(t, "1"), "One")
+			tc.mod(t, e)
+			for _, id := range []string{"1", "3"} {
+				if src, found, err := f.FindTaskByKey(ctx, testKey(t, id)); err == nil || found || src != (model.TaskSource{}) {
+					t.Errorf("task = %+v, %v, %v; want only an error", src, found, err)
+				}
+			}
+		})
+	}
+	t.Run("invalid key", func(t *testing.T) {
+		if _, _, err := newEnv(t).open(t).FindTaskByKey(ctx, "x"); err == nil {
+			t.Error("an invalid key was accepted")
+		}
+	})
+}

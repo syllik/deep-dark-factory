@@ -71,10 +71,10 @@ func (e *Engine) decompose(ctx context.Context, it tickTask, run *runInfo) error
 // UpdateTask, into the child this step would have stored; any other task
 // records no key and sets the parent to needs-owner.
 //
-// Restart safety: the plan is stored before any forge write, the forge
-// returns the existing object for the same marker, and a stored child is
-// kept or repaired; a pending create-task intent holds the parent for
-// recovery.
+// Restart safety: the plan is stored before any forge write, a child that
+// the forge already has under its marker is used without a write, and a stored
+// child is kept or repaired; a pending create-task intent holds the parent
+// until it is reconciled.
 func (e *Engine) createChildren(ctx context.Context, it tickTask) error {
 	parent := it.task
 	writes := e.intents.Forge(e.deps.Forge)
@@ -82,11 +82,20 @@ func (e *Engine) createChildren(ctx context.Context, it tickTask) error {
 		if c.Key != "" {
 			continue
 		}
-		src, err := writes.CreateTask(ctx, parent.Key, ports.NewTask{
-			Key: childMarkerKey(parent.Key, i+1), Title: c.Title, Body: childBody(c.Spec, parent.Title),
-		})
-		if err != nil {
-			return fmt.Errorf("create child %d: %w", i+1, err)
+		nt := ports.NewTask{Key: childMarkerKey(parent.Key, i+1), Title: c.Title, Body: childBody(c.Spec, parent.Title)}
+		var src model.TaskSource
+		var found bool
+		var err error
+		if e.settings.Mode == ports.WriteModeLive {
+			// An earlier step may have created it without storing it.
+			if src, found, err = e.deps.Forge.FindTaskByKey(ctx, nt.Key); err != nil {
+				return fmt.Errorf("create child %d: %w", i+1, err)
+			}
+		}
+		if !found {
+			if src, err = writes.CreateTask(ctx, parent.Key, nt); err != nil {
+				return fmt.Errorf("create child %d: %w", i+1, err)
+			}
 		}
 		if src.SourceID == "" {
 			e.deps.Logger.Info("child not created: no forge write", "key", string(parent.Key), "child", i+1,

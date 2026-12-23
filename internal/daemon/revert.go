@@ -244,8 +244,8 @@ func (e *Engine) flagOrphanRevert(ctx context.Context, mc mergeCommit) (bool, er
 }
 
 // daemonMerged reports whether DDF itself merged change c: a succeeded live
-// merge intent of its task has the merge SHA of c. A human merge between the
-// stored merge intent and a restart counts as DDF's own (reconcileRevertMerge):
+// merge intent of its task has the merge SHA of c. A human merge of the same
+// head while the merge intent was pending counts as DDF's own (reconcileMerge):
 // no forge read says who merged, and the effect is at most one unneeded rerun
 // and a revert-red pause.
 func (e *Engine) daemonMerged(ctx context.Context, c model.Change) (bool, error) {
@@ -353,7 +353,7 @@ func (e *Engine) routeMergeCommit(ctx context.Context, mc mergeCommit, now time.
 			if mc.action == mergeCommitRevert {
 				return fmt.Errorf("route merge ci: a revert of revert change %s", mc.change.ID)
 			}
-			done, err := e.openRevert(ctx, mc.task, sha, now)
+			done, err := e.openRevert(ctx, mc.task, sha)
 			if err != nil || !done {
 				return err
 			}
@@ -387,10 +387,30 @@ func (e *Engine) pauseRevertRed(ctx context.Context, sha, detail string, now tim
 
 // openRevert opens the revert change of merge commit sha of t through the
 // revert intent, stores it as a change of kind revert and resumes at the
-// reopen step. A failed revert flags t for the owner, stores no change and
-// reports done false with no error, so the scan goes on.
-func (e *Engine) openRevert(ctx context.Context, t model.Task, sha string, now time.Time) (done bool, err error) {
+// reopen step. A revert change that is already open but not stored is adopted
+// without a write (adoptRevert). A failed revert flags t for the owner, stores
+// no change and reports done false with no error, so the scan goes on; so does,
+// without a flag, a revert whose intent stays pending.
+func (e *Engine) openRevert(ctx context.Context, t model.Task, sha string) (done bool, err error) {
+	v, err := e.adoptRevert(ctx, t.Key, sha)
+	if err != nil && !errors.Is(err, errUnreadableCommit) {
+		return false, err
+	}
+	if err != nil {
+		// The forge decides about the revert write below.
+		e.deps.Logger.Warn("open change of the task cannot be read", "key", string(t.Key), "mergeSha", sha, "err", err)
+	}
+	if err == nil && v.status == model.IntentStatusSucceeded {
+		if err := e.resumeReverted(ctx, t, sha, v.out.ObjectID); err != nil {
+			return false, err
+		}
+		return true, nil
+	}
 	info, err := e.intents.Forge(e.deps.Forge).Revert(ctx, t.Key, sha)
+	if errors.Is(err, errIntentPending) {
+		e.deps.Logger.Warn("the outcome of the revert is not recorded; its intent is reconciled later", "key", string(t.Key), "mergeSha", sha, "err", err)
+		return false, nil
+	}
 	if err != nil {
 		reason := fmt.Sprintf("revert of merge commit %s failed: %v", sha, err)
 		e.deps.Logger.Warn("revert failed; task needs the owner", "key", string(t.Key), "mergeSha", sha, "err", err)
@@ -405,21 +425,12 @@ func (e *Engine) openRevert(ctx context.Context, t model.Task, sha string, now t
 	if err := e.deps.Git.Fetch(ctx, e.settings.CloneDir); err != nil {
 		return false, err
 	}
-	tip, err := e.integrationTip(ctx)
-	if err != nil {
-		return false, err
-	}
-	pid, err := e.deps.Git.PatchID(ctx, e.settings.CloneDir, tip, info.HeadSHA)
+	pid, err := e.changePatchID(ctx, info.HeadSHA)
 	if err != nil {
 		return false, fmt.Errorf("revert change patch-id: %w", err)
 	}
-	c := model.Change{
-		Key: t.Key, ID: info.ID, Kind: model.ChangeKindRevert, Branch: info.Branch,
-		BaseBranch: e.settings.Project.IntegrationBranch, HeadSHA: info.HeadSHA, Revision: 1, Open: true,
-		PatchID: pid, CISince: &now, CreatedAt: now, UpdatedAt: now,
-	}
-	if err := e.deps.Store.CreateChange(ctx, c); err != nil {
-		return false, fmt.Errorf("record revert change: %w", err)
+	if err := e.recordRevert(ctx, t.Key, info, pid); err != nil {
+		return false, err
 	}
 	e.deps.Logger.Warn("revert change opened", "key", string(t.Key), "mergeSha", sha, "changeId", info.ID)
 	if err := e.resumeReverted(ctx, t, sha, info.ID); err != nil {
@@ -428,19 +439,54 @@ func (e *Engine) openRevert(ctx context.Context, t model.Task, sha string, now t
 	return true, nil
 }
 
+// recordRevert stores info with patch-id pid as the open revert change of the
+// task of key.
+func (e *Engine) recordRevert(ctx context.Context, key model.TaskKey, info ports.ChangeInfo, pid string) error {
+	now := e.deps.Clock.Now()
+	c := model.Change{
+		Key: key, ID: info.ID, Kind: model.ChangeKindRevert, Branch: info.Branch,
+		BaseBranch: e.settings.Project.IntegrationBranch, HeadSHA: info.HeadSHA, Revision: 1, Open: true,
+		PatchID: pid, CISince: &now, CreatedAt: now, UpdatedAt: now,
+	}
+	if err := e.deps.Store.CreateChange(ctx, c); err != nil {
+		return fmt.Errorf("record revert change: %w", err)
+	}
+	return nil
+}
+
 // resumeReverted reopens the forge task of t, whose merge commit sha is
 // reverted by revertID, and then moves t from done to ready with needs-owner.
-// The task stays in done until the forge task is reopened; a repeat reopens
-// an open task and adds one comment.
+// The task stays in done until the forge task is reopened; a repeat after a
+// succeeded reopen with the same comment does not reopen again.
 func (e *Engine) resumeReverted(ctx context.Context, t model.Task, sha, revertID string) error {
 	branch := e.settings.Project.IntegrationBranch
 	src := model.TaskSource{Forge: t.Forge, Repository: t.Repository, SourceKind: t.SourceKind, SourceID: t.SourceID}
 	comment := fmt.Sprintf("Reverted by DDF: merge commit %s is red on %s after one rerun. "+
 		"Revert change %s waits to be merged; after that, an owner answer on this task runs it again.", sha, branch, revertID)
-	if err := e.intents.Forge(e.deps.Forge).ReopenTask(ctx, t.Key, src, comment); err != nil {
+	reopened, err := e.reopened(ctx, t.Key, taskCommentArgs{Source: src, Comment: comment})
+	if err != nil {
 		return err
 	}
-	_, err := e.apply(ctx, t, lifecycle.Outcome{State: model.TaskStateReady, Flag: model.TaskFlagNeedsOwner,
+	if !reopened {
+		if err := e.intents.Forge(e.deps.Forge).ReopenTask(ctx, t.Key, src, comment); err != nil {
+			return err
+		}
+	}
+	_, err = e.apply(ctx, t, lifecycle.Outcome{State: model.TaskStateReady, Flag: model.TaskFlagNeedsOwner,
 		Reason: fmt.Sprintf("reverted: merge commit %s red after one rerun", sha)}, nil)
 	return err
+}
+
+// reopened reports whether a succeeded live reopen-task intent of key has the
+// arguments a.
+func (e *Engine) reopened(ctx context.Context, key model.TaskKey, a taskCommentArgs) (bool, error) {
+	intents, err := e.deps.Store.ListIntents(ctx, key)
+	if err != nil {
+		return false, err
+	}
+	return slices.ContainsFunc(intents, func(in model.Intent) bool {
+		var got taskCommentArgs
+		return in.Operation == model.IntentOperationReopenTask && in.Status == model.IntentStatusSucceeded && !in.DryRun &&
+			json.Unmarshal(in.Args, &got) == nil && got == a
+	}), nil
 }

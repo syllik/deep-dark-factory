@@ -2,7 +2,9 @@ package daemon
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/syllik/deep-dark-factory/internal/core/lifecycle"
@@ -21,8 +23,9 @@ const reasonPublishingWithoutPatch = "task in publishing without its patch"
 // wrote nothing to the forge and the task returns to running (no current
 // change yet) or fixing (a current change exists), so the Executor reruns
 // within the run budget. Any other intent, or no Executor run at all,
-// leaves the forge outcome unproven and the owner decides (#190). The
-// decision reads the store only: no forge read or write, no git command.
+// leaves the forge outcome unproven and the owner decides (#190). A change
+// that the revision opened but the store does not hold is stored first
+// (adoptOpened). Nothing is written to the forge.
 func (e *Engine) recoverPublishing(ctx context.Context, t model.Task) error {
 	owner := func() error {
 		_, err := e.apply(ctx, t, *ownerOutcome(statusOf(t), reasonPublishingWithoutPatch), nil)
@@ -39,11 +42,14 @@ func (e *Engine) recoverPublishing(ctx context.Context, t model.Task) error {
 	if err != nil {
 		return fmt.Errorf("recover publishing: %w", err)
 	}
-	for _, in := range intents {
+	for i, in := range intents {
 		if in.CreatedAt.Before(start) {
 			continue
 		}
 		if !provenNotWritten(in) {
+			if err := e.adoptOpened(ctx, t, intents[i:]); err != nil {
+				return fmt.Errorf("recover publishing: %w", err)
+			}
 			return owner()
 		}
 	}
@@ -61,6 +67,32 @@ func (e *Engine) recoverPublishing(ctx context.Context, t model.Task) error {
 	e.deps.Logger.Info("task left in publishing reruns: no forge write of its revision applied",
 		"key", string(t.Key), "state", string(target))
 	return nil
+}
+
+// adoptOpened stores the open change of a succeeded live open-change intent
+// among intents when t has no current change. A head git cannot read is left
+// to the owner.
+func (e *Engine) adoptOpened(ctx context.Context, t model.Task, intents []model.Intent) error {
+	i := slices.IndexFunc(intents, func(in model.Intent) bool {
+		return in.Operation == model.IntentOperationOpenChange && in.Status == model.IntentStatusSucceeded && !in.DryRun
+	})
+	if i < 0 {
+		return nil
+	}
+	in := intents[i]
+	info, found, err := e.deps.Forge.FindChangeByTaskKey(ctx, t.Key)
+	if err != nil || !found || !info.Open || info.ID != in.ObjectID || info.HeadSHA != in.HeadSHA {
+		return err
+	}
+	if err := e.deps.Git.Fetch(ctx, e.settings.CloneDir); err != nil {
+		return err
+	}
+	err = e.adoptChange(ctx, t, info)
+	if errors.Is(err, errUnreadableCommit) {
+		e.deps.Logger.Warn("opened change cannot be adopted", "key", string(t.Key), "changeId", info.ID, "err", err)
+		return nil
+	}
+	return err
 }
 
 // latestExecutorStart returns the latest StartedAt of the Executor runs of
@@ -83,7 +115,7 @@ func (e *Engine) latestExecutorStart(ctx context.Context, key model.TaskKey) (st
 
 // provenNotWritten reports whether intent in provably changed nothing on
 // the forge or the remote: it is dry-run, or it failed with the error class
-// recovery records for a write proven not applied.
+// reconcile records for a write proven not applied.
 func provenNotWritten(in model.Intent) bool {
 	if in.DryRun {
 		return true

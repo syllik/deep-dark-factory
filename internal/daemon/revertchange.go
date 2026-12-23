@@ -55,6 +55,13 @@ func (e *Engine) driveRevert(ctx context.Context, t model.Task) (model.Task, err
 	if !found || revert.MergeSHA != "" {
 		return t, nil
 	}
+	// A merge DDF made is recorded even on a change left to the owner.
+	if _, adopted, err := e.adoptMerge(ctx, revert); err != nil || adopted {
+		if err != nil {
+			err = fmt.Errorf("revert change %s: %w", revert.ID, err)
+		}
+		return t, err
+	}
 	events, err := e.deps.Store.ListEvents(ctx, t.Key)
 	if err != nil {
 		return t, fmt.Errorf("revert change: %w", err)
@@ -72,8 +79,14 @@ func (e *Engine) driveRevert(ctx context.Context, t model.Task) (model.Task, err
 }
 
 // run takes the parts of the step in order; each part reports whether the
-// next one may run.
+// next one may run. A base sync that DDF made but could not record is the
+// whole step.
 func (s *revertStep) run(ctx context.Context) error {
+	if r, adopted, err := s.e.adoptBaseSync(ctx, s.revert); err != nil {
+		return err
+	} else if adopted {
+		return s.synced(ctx, r)
+	}
 	for _, part := range []func(context.Context) (bool, error){s.untouched, s.exact, s.untried, s.checks, s.review} {
 		if next, err := part(ctx); err != nil || !next {
 			return err
@@ -212,7 +225,7 @@ func (s *revertStep) intents(ctx context.Context, op model.IntentOperation, sha 
 }
 
 // tried reports whether in may have been applied: every intent except one
-// that recovery proved was not.
+// that reconcile proved was not.
 func tried(in model.Intent) bool {
 	return in.Status != model.IntentStatusFailed || in.ErrorClass != string(errorClassNotApplied)
 }
@@ -532,10 +545,8 @@ func (s *revertStep) merge(ctx context.Context) error {
 	if sha == "" {
 		return s.leave(ctx, "the forge returned no merge commit", false, nil)
 	}
-	now := e.deps.Clock.Now()
-	s.revert.MergeSHA, s.revert.MergedAt, s.revert.Open, s.revert.UpdatedAt = sha, &now, false, now
-	if err := e.deps.Store.UpdateChange(ctx, s.revert); err != nil {
-		return fmt.Errorf("record merge: %w", err)
+	if s.revert, err = e.recordMerge(ctx, s.revert, sha); err != nil {
+		return err
 	}
 	s.log("revert change merged by DDF", "mergeSha", sha)
 	return nil
@@ -564,6 +575,11 @@ func (s *revertStep) sync(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	return s.synced(ctx, r)
+}
+
+// synced routes the end r of a base sync of the revert change.
+func (s *revertStep) synced(ctx context.Context, r baseSync) error {
 	if r.owner != "" {
 		return s.leave(ctx, r.owner, false, nil)
 	}

@@ -40,7 +40,8 @@ const (
 // merge evaluates the merge gate for a task in merge and, when the refusal
 // routing allows it, merges the change pinned to the gate's head, records
 // the merge and closes the task. A stored merge SHA of the latest change
-// resumes at the close.
+// resumes at the close. A merge or a base sync that DDF made but could not
+// record is recorded first, before any gate read (adoptMerge, adoptBaseSync).
 // A hard stop or path policy on a head not asked about yet stores one
 // question for that head together with needs-owner and hit_stop.
 func (e *Engine) merge(ctx context.Context, it tickTask) error {
@@ -58,6 +59,16 @@ func (e *Engine) merge(ctx context.Context, it tickTask) error {
 	w := e.intents.Forge(forge)
 	if change.MergeSHA != "" {
 		return e.closeMerged(ctx, t, change.MergeSHA, w)
+	}
+	if c, adopted, err := e.adoptMerge(ctx, change); err != nil {
+		return err
+	} else if adopted {
+		return e.closeMerged(ctx, t, c.MergeSHA, w)
+	}
+	if s, adopted, err := e.adoptBaseSync(ctx, change); err != nil {
+		return err
+	} else if adopted {
+		return e.applyBaseSync(ctx, t, change, s)
 	}
 
 	in, questions, err := e.gateInput(ctx, t, change)
@@ -120,10 +131,8 @@ func (e *Engine) merge(ctx context.Context, it tickTask) error {
 		log.Info("dry-run merge; task stays in merge", "head", d.Head)
 		return nil
 	}
-	now := e.deps.Clock.Now()
-	change.MergeSHA, change.MergedAt, change.Open, change.UpdatedAt = sha, &now, false, now
-	if err := e.deps.Store.UpdateChange(ctx, change); err != nil {
-		return fmt.Errorf("record merge: %w", err)
+	if change, err = e.recordMerge(ctx, change, sha); err != nil {
+		return err
 	}
 	log.Info("change merged", "changeId", change.ID, "head", d.Head, "mergeSha", sha)
 	return e.closeMerged(ctx, t, sha, w)

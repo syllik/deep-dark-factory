@@ -67,6 +67,11 @@ func classifyError(err error) errorClass {
 	}
 }
 
+// errIntentPending is wrapped by every error of Intents.Do that leaves the
+// intent pending: the write may have been applied, and the next reconciliation
+// decides.
+var errIntentPending = errors.New("intent left pending")
+
 // Intents wraps every forge and push write in a store intent: the intent
 // is committed before the call and resolved after it (spec §4.5 SQL rules).
 type Intents struct {
@@ -94,8 +99,8 @@ func NewIntents(s IntentStore, c ports.Clock, ids ports.IDSource, mode ports.Wri
 // the intent was created. Nothing is written when w is invalid, and call is
 // not run when the intent cannot be created. A call error resolves the
 // intent failed and is returned joined with any resolve error. A resolve
-// error after a successful call is returned and leaves the intent pending
-// for recovery. A write is never retried.
+// error leaves the intent pending for reconciliation and wraps
+// errIntentPending. A write is never retried.
 func (in *Intents) Do(ctx context.Context, w Write, call func(ctx context.Context, mode ports.WriteMode) (WriteResult, error)) (WriteResult, string, error) {
 	if call == nil {
 		return WriteResult{}, "", errors.New("intent: nil call")
@@ -134,7 +139,7 @@ func (in *Intents) Do(ctx context.Context, w Write, call func(ctx context.Contex
 		callErr = fmt.Errorf("intent %s %s: %w", op, id, callErr)
 		out := store.IntentOutcome{ErrorClass: string(classifyError(callErr))}
 		if err := in.store.ResolveIntent(rctx, id, model.IntentStatusFailed, out, in.clock.Now()); err != nil {
-			return WriteResult{}, id, errors.Join(callErr, fmt.Errorf("intent %s %s: %w", op, id, err))
+			return WriteResult{}, id, errors.Join(callErr, fmt.Errorf("intent %s %s: %w: %w", op, id, errIntentPending, err))
 		}
 		return WriteResult{}, id, callErr
 	}
@@ -143,7 +148,7 @@ func (in *Intents) Do(ctx context.Context, w Write, call func(ctx context.Contex
 		out = store.IntentOutcome{}
 	}
 	if err := in.store.ResolveIntent(rctx, id, model.IntentStatusSucceeded, out, in.clock.Now()); err != nil {
-		return res, id, fmt.Errorf("intent %s %s: resolve after successful call: %w", op, id, err)
+		return res, id, fmt.Errorf("intent %s %s: resolve after successful call: %w: %w", op, id, errIntentPending, err)
 	}
 	return res, id, nil
 }

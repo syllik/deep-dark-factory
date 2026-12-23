@@ -258,6 +258,34 @@ func (f *Forge) ReadTaskState(ctx context.Context, source model.TaskSource) (por
 	return "", fmt.Errorf("read task state: unknown state %q", state)
 }
 
+// FindTaskByKey returns the source of the task record with the marker of key;
+// only records DDF created carry one.
+func (f *Forge) FindTaskByKey(ctx context.Context, key model.TaskKey) (source model.TaskSource, found bool, err error) {
+	if err := ctx.Err(); err != nil {
+		return model.TaskSource{}, false, err
+	}
+	k, err := model.ParseTaskKey(string(key))
+	if err != nil {
+		return model.TaskSource{}, false, fmt.Errorf("find task by key: %w", err)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	records, err := f.loadTasks(ctx)
+	if err != nil {
+		return model.TaskSource{}, false, fmt.Errorf("find task by key: %w", err)
+	}
+	for _, r := range records {
+		if r.Marker != markerPrefix+string(k) {
+			continue
+		}
+		if found {
+			return model.TaskSource{}, false, fmt.Errorf("find task by key: tasks %s and %d carry key %s", source.SourceID, r.Number, k)
+		}
+		source, found = f.source(r), true
+	}
+	return source, found, nil
+}
+
 // CreateTask writes an open task record carrying the ddf:task-key marker of
 // t.Key, or returns the source of the existing record with that marker
 // (agentDefault 11).

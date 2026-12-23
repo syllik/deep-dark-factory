@@ -229,16 +229,18 @@ func TestRecover_PendingRerunChecks(t *testing.T) {
 			t.Fatalf("pending intents = %+v, want one rerun-checks", pending)
 		}
 		in := pending[0]
-		recoverOK(t, r.restart(t, "ddfd-2", nil))
-		got, err := r.store.GetTask(t.Context(), in.Key)
-		if err != nil {
-			t.Fatal(err)
+		eng := r.restart(t, "ddfd-2", nil)
+		recoverOK(t, eng)
+		if got := getTask(t, r.engEnv, in.Key); got.State != model.TaskStateCI || len(got.Flags) != 0 {
+			t.Errorf("task = %s %v, want ci without flags", got.State, got.Flags)
 		}
-		if got.State != model.TaskStateCI || !slices.Equal(got.Flags, []model.TaskFlag{model.TaskFlagNeedsOwner}) {
-			t.Errorf("task = %s %v, want ci with needs-owner", got.State, got.Flags)
+		if st, out := r.rs.outcome(in.ID); st != model.IntentStatusFailed || out.ErrorClass != "unproven" {
+			t.Errorf("rerun-checks outcome = %s %s, want failed unproven", st, out.ErrorClass)
 		}
-		if p := r.pending(t); len(p) != 1 || p[0].ID != in.ID {
-			t.Errorf("pending intents = %+v, want %s still pending", p, in.ID)
+		// It counts as the one rerun of the head.
+		r.tickEngine(t, eng, 1, model.TaskStateFixing)
+		if reruns := rerunIntents(t, r.engEnv, in.Key, in.HeadSHA); len(reruns) != 1 {
+			t.Errorf("rerun intents on %s = %+v, want only the recovered one", in.HeadSHA, reruns)
 		}
 	})
 }

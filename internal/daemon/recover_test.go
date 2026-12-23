@@ -179,9 +179,13 @@ func newRecEnv(t *testing.T, mode ports.WriteMode) *recEnv {
 }
 
 // restart returns a new engine on the same store, forge and host, as a
-// restarted daemon instance named instance, with the shared Lock.
+// restarted daemon instance named instance, with the shared Lock. The clock
+// moves past the age that ends an unproven intent.
 func (r *recEnv) restart(t *testing.T, instance string, adjust func(*daemon.Deps)) *daemon.Engine {
 	t.Helper()
+	if err := r.clock.Advance(unprovenAfter); err != nil {
+		t.Fatal(err)
+	}
 	d := r.deps
 	d.Sandbox = r.host.Sandbox(instance)
 	d.Lock = r.lock
@@ -602,37 +606,26 @@ func TestRecover_PendingPush(t *testing.T) {
 	})
 }
 
-func TestRecover_PendingPostReviewNeedsOwner(t *testing.T) {
+// An intent without proof waits for its age, then flags the task once.
+func TestRecover_UnprovenIntentNeedsOwner(t *testing.T) {
 	r := newRecEnv(t, ports.WriteModeLive)
 	task := r.intake(t)
-	in := r.pendingIntent(t, model.Intent{Key: task.Key, ID: "review-1", Operation: model.IntentOperationPostReview,
-		HeadSHA: strings.Repeat("c", 40)})
+	in := r.pendingIntent(t, model.Intent{Key: task.Key, ID: "push-1", Operation: model.IntentOperationPush,
+		TargetRef: "refs/heads/" + engBranch, ExpectedOldSHA: strings.Repeat("a", 40), HeadSHA: strings.Repeat("c", 40)})
 	release := recoverOK(t, r.restart(t, "ddfd-2", nil))
-	got, err := r.store.GetTask(t.Context(), task.Key)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !slices.Equal(got.Flags, []model.TaskFlag{model.TaskFlagNeedsOwner}) || got.State != task.State {
-		t.Errorf("task = %s %v, want %s with needs-owner", got.State, got.Flags, task.State)
-	}
+	got := getTask(t, r.engEnv, task.Key)
+	wantOwner(t, got, task.State)
 	if p := r.pending(t); len(p) != 1 || p[0].ID != in.ID {
 		t.Errorf("pending intents = %+v, want %s still pending", p, in.ID)
 	}
-	events, err := r.store.ListEvents(t.Context(), task.Key)
-	if err != nil {
-		t.Fatal(err)
-	}
+	events := eventCount(t, r.engEnv, task.Key)
 	// A second recovery does not set the flag again.
 	if err := release(); err != nil {
 		t.Fatal(err)
 	}
 	recoverOK(t, r.restart(t, "ddfd-3", nil))
-	again, err := r.store.ListEvents(t.Context(), task.Key)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(again) != len(events) {
-		t.Errorf("events after second recovery = %d, want %d", len(again), len(events))
+	if again := eventCount(t, r.engEnv, task.Key); again != events {
+		t.Errorf("events after second recovery = %d, want %d", again, events)
 	}
 }
 
@@ -729,15 +722,15 @@ func TestRecover_OpenChangeAgainstClosedChange(t *testing.T) {
 	}
 }
 
-// A pending merge of a revert change that is not open is held when git does
-// not prove the merge, and so is one that names another change.
+// A merge intent of a revert change that was closed without landing is not
+// applied; one that names another change proves nothing.
 func TestRecover_PendingRevertMergeWithoutProof(t *testing.T) {
 	for _, other := range []bool{false, true} {
 		t.Run(fmt.Sprintf("other change %v", other), func(t *testing.T) {
 			s := newRevertStepEnv(t, nil)
-			id := s.rv.ID
+			id, want := s.rv.ID, "failed not-applied"
 			if other {
-				id = s.changesOf(t, model.ChangeKindChange)[0].ID
+				id, want = s.changesOf(t, model.ChangeKindChange)[0].ID, "pending"
 				s.mergeRevert(t, s.rv)
 			} else {
 				editChangeRecord(t, s.engEnv, s.rv.ID, "state", "closed")
@@ -749,9 +742,9 @@ func TestRecover_PendingRevertMergeWithoutProof(t *testing.T) {
 				t.Fatal(err)
 			}
 			s.restart(t, nil)
-			s.wantPending(t, 1)
+			s.wantIntents(t, model.IntentOperationMerge, "succeeded", want)
 			if rv := s.stored(t); rv.MergeSHA != "" {
-				t.Errorf("stored revert = %+v, want no write by recovery", rv)
+				t.Errorf("stored revert = %+v, want no merge", rv)
 			}
 			wantReadyOwner(t, getTask(t, s.engEnv, s.key))
 		})

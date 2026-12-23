@@ -551,11 +551,11 @@ func TestTick_RevertReplayNoSelfAttribution(t *testing.T) {
 		t.Fatalf("revert intents = %d, want 1", n)
 	}
 	mustTick(t, e.engine)
-	if n := countCreates(e, model.IntentOperationRevert); n != 2 {
-		t.Errorf("revert intents = %d, want 2 (one replay)", n)
+	if n := countCreates(e, model.IntentOperationRevert); n != 1 {
+		t.Errorf("revert intents = %d, want 1 (the open revert is adopted)", n)
 	}
-	if len(cf.revertIDs) != 2 || cf.revertIDs[0] != cf.revertIDs[1] {
-		t.Errorf("revert change ids = %v, want the same id twice", cf.revertIDs)
+	if len(cf.revertIDs) != 1 {
+		t.Fatalf("revert change ids = %v, want one", cf.revertIDs)
 	}
 	rv := revertChanges(t, e, task.Key)
 	if len(rv) != 1 || rv[0].ID != cf.revertIDs[0] {
@@ -591,8 +591,8 @@ func TestTick_RevertedDoneTaskNotClosedAgain(t *testing.T) {
 	if n := countCreates(e, model.IntentOperationCloseTask); n != closes {
 		t.Errorf("close-task intents = %d, want %d", n, closes)
 	}
-	if n := countCreates(e, model.IntentOperationReopenTask); n != 2 {
-		t.Errorf("reopen-task intents = %d, want 2", n)
+	if n := countCreates(e, model.IntentOperationReopenTask); n != 1 {
+		t.Errorf("reopen-task intents = %d, want 1 (no second reopen)", n)
 	}
 	wantReadyOwner(t, getTask(t, e, task.Key))
 	if e.candidateKey(t) != task.Key {
@@ -750,7 +750,8 @@ func TestTick_RevertScanInconsistentChanges(t *testing.T) {
 				t.Fatal(err)
 			}
 			if tc.pending {
-				in := model.Intent{ID: "held", Key: key, Operation: model.IntentOperationPostReview, Status: model.IntentStatusPending,
+				// Without a child key it can never be proven, so it stays pending.
+				in := model.Intent{ID: "held", Key: key, Operation: model.IntentOperationCreateTask, Status: model.IntentStatusPending,
 					Marker: daemon.Marker(key), Args: []byte(`{}`), CreatedAt: e.clock.Now()}
 				if err := e.store.CreateIntent(t.Context(), in); err != nil {
 					t.Fatal(err)
@@ -767,6 +768,15 @@ func TestTick_RevertScanInconsistentChanges(t *testing.T) {
 			}
 			if err != nil {
 				t.Fatalf("tick: %v", err)
+			}
+			if tc.pending {
+				p, err := e.store.PendingIntents(t.Context())
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(p) != 1 || p[0].ID != "held" {
+					t.Errorf("pending intents = %+v, want only the seeded one", p)
+				}
 			}
 			if n := cf.rerunCount(sha); n != 1 {
 				t.Errorf("reruns of the red merge commit = %d, want 1", n)
@@ -826,6 +836,8 @@ func TestTick_RevertResumesAfterWindow(t *testing.T) {
 		inject func(*ciForge, *revertStore)
 		clear  func(*ciForge, *revertStore)
 		fault  string
+		// reopens are the reopen-task intents: a succeeded one is not repeated.
+		reopens int
 	}{
 		{"reopen intent fails",
 			func(cf *ciForge, _ *revertStore) {
@@ -838,7 +850,7 @@ func TestTick_RevertResumesAfterWindow(t *testing.T) {
 				cf.reopenErr = nil
 				cf.mu.Unlock()
 			},
-			"injected reopen fault"},
+			"injected reopen fault", 2},
 		{"task update fails",
 			func(_ *ciForge, rs *revertStore) {
 				rs.mu.Lock()
@@ -850,7 +862,7 @@ func TestTick_RevertResumesAfterWindow(t *testing.T) {
 				rs.failReopenUpdate = 0
 				rs.mu.Unlock()
 			},
-			"injected reopen update fault"},
+			"injected reopen update fault", 1},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -875,8 +887,8 @@ func TestTick_RevertResumesAfterWindow(t *testing.T) {
 			closes, reads := countCreates(e, model.IntentOperationCloseTask), cf.readCount(sha)
 			mustTick(t, e.engine)
 			wantReadyOwner(t, getTask(t, e, task.Key))
-			if n := countCreates(e, model.IntentOperationReopenTask); n != 2 {
-				t.Errorf("reopen-task intents = %d, want 2", n)
+			if n := countCreates(e, model.IntentOperationReopenTask); n != tc.reopens {
+				t.Errorf("reopen-task intents = %d, want %d", n, tc.reopens)
 			}
 			if n := countCreates(e, model.IntentOperationRevert); n != 1 {
 				t.Errorf("revert intents = %d, want 1", n)

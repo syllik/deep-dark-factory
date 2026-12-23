@@ -1022,3 +1022,14 @@ Source: planner result of #251 (https://github.com/syllik/deep-dark-factory/issu
 Source: planner result of #226 (https://github.com/syllik/deep-dark-factory/issues/226#issuecomment-7977537451), part 1.
 
 - 2026-12-23 AGENT-DEFAULT: What does the rule 'only wire.go imports adapters' cover? → Non-test files under internal/daemon. cmd/ddfd is left out, because it will wire the host adapters for secrets, lock, clock and IDs. Task: #253.
+
+## 2026-12-23 Reconciling pending intents in the tick (Issue #254)
+
+Source: planner result of #226 (https://github.com/syllik/deep-dark-factory/issues/226#issuecomment-7977537451), part 2.
+
+- 2026-12-23 AGENT-DEFAULT: How long may an intent stay unproven, and does a 'not applied' reading count at once? → One constant of 5 minutes from the intent's creation, about five ticks. Proof of applied counts at once. Proof of not applied counts, and an unprovable intent goes to needs-owner, only from that age on, because a forge may apply a timed out call late. Task: #254.
+- 2026-12-23 AGENT-DEFAULT: Is a base merge found after a lost update-branch answer recorded as DDF's own base merge? → No. The forge does not prove who updated the branch, and gate rule 4 would carry approvals over. The verified clean merge becomes the stored head without a base-merge record, so the change is fully reviewed again. Only a SHA from the forge's own answer gives a base-merge record. Task: #254.
+- 2026-12-23 AGENT-DEFAULT: What happens to post-review and rerun-checks, whose outcome cannot always be read? → They are resolved as failed with the class unproven and the task goes on. The projection feeds no decision, and an intent of any status already counts as the one rerun of a head, so no write is repeated. Task: #254.
+- 2026-12-23 AGENT-DEFAULT: Does a human merge of the same head while DDF's merge intent is pending count as DDF's own for normal changes too? → Yes, as already accepted for reverts, and it is documented. The gate had passed that head, and the port does not say who merged. The effect is at most one rerun and one revert change that still needs review and the gate, or a revert-red pause. Task: #254.
+- 2026-12-23 AGENT-DEFAULT: Is a revert write repeated after it was proven not applied? → No. The task goes to needs-owner, as a failed revert does today, so there is one revert write per merge commit. Task: #254.
+- 2026-12-23 AGENT-DEFAULT: Does the port get a second task read next to the state read? → Yes, FindTaskByKey. It is the only evidence for create-task. Without it a lost answer would send every DECOMPOSE parent to the owner. Task: #254.

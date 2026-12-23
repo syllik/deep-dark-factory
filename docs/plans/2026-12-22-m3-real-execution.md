@@ -307,7 +307,7 @@ Teardown becomes a **sweep** at each tick ("which finished runs and tasks still 
 | ARM: arm64 images, an arm64 test host, arm64 acceptance | later, no milestone fixed | D1 (decided): M3 is written for x86_64 |
 | Building a project's `image` | M5 design task | M3 refuses a profile with `image` (D12) |
 | VM per run (#149), stronger runtime key, opencode 2.x | after M3 | D6 (decided) |
-| Unknown outcome of a forge write, reconciling in the tick (#226: F2, F8; the merged state in the Forge port is done, #253) | the M4 entry at the latest, before `forge-github` | `forge-local` gives a clear answer in normal operation. Task 43 records today's end of these cases, and Task 42 never guesses one |
+| Unknown outcome of a forge write (#226: F2, F8; done: the merged state in the Forge port, #253, and reconciling in the tick, #254; left: a lost answer, #255) | the M4 entry at the latest, before `forge-github` | `forge-local` gives a clear answer in normal operation. Task 43 records today's end of a lost answer, and Task 42 never guesses one |
 | Steps that wait forever without a flag, two rules for passed checks (#227: F5, F14) | the M4 entry at the latest | a record does not disappear from `forge-local` by itself |
 | Task text stored at intake (#228: F9) | before `forge-github` | on `forge-local` only the local operator writes tasks. Task 14 prepares the place |
 | Documented lifecycle behaviour without code (#229: F11) | per item, decided there | Task 29b passes the Planner's `dependsOn` to the scheduler; children of a DECOMPOSE still get no dependencies |
@@ -339,7 +339,7 @@ These are not owner decisions. Each goes into the task's Planner result as an `A
 | A task is flagged after 5 failed steps in a row, counted in memory. After 5 ticks in which at least two tasks were stepped and all failed, with no successful step in between, one global event is stored and no task is flagged (Task 29a) | about five minutes at a 60 s tick; long enough for a short fault | a restart starts the count again |
 | In M3 the owner requeues with the one-shot command `ddfd requeue <task>`, which takes the instance lock (Task 33) | no control channel into the running daemon before the `ddf` CLI of M4 | the daemon must be stopped for a moment |
 | Attention records go out through the `Notify` port; `ddfd` gives it a printer (Tasks 42, 33) | the port exists and has no caller; `notify-cli` can replace the printer in M4 | after a restart the open flags are printed again |
-| A forge write that recovery could not prove needs the owner's word, applied or not applied, for that one intent; never for a merge (Task 42) | some operations can never be proven by reads (`daemon/recover.go:380-383`) | a wrong statement can repeat or lose one write |
+| A forge write that reconciliation could not prove needs the owner's word, applied or not applied, for that one intent; never for a merge (Task 42) | reads do not always give a proof, for example when a branch is at an unexpected SHA ([lifecycle](../concepts/lifecycle.md#store-and-intents)) | a wrong statement can repeat or lose one write |
 | The DDF instance ID is random, made at the first start and kept in the data directory (Task 33) | it survives restarts and names no host | a copied data directory copies the ID |
 
 ## Branches: what changes the plan
@@ -430,7 +430,7 @@ Audit finding F10. It lands before Task 28a, so that it guards the rewrite of th
 
 - [ ] **Step 1:** Wrappers over `ports.Forge`, `publisher.Pusher` and `daemon.Store`. On the Nth write they do one of: fail with nothing applied; apply the write and return an error (the caller cannot know the outcome); crash before the write; crash after it. The crash is a panic value, as in `test/e2e/recovery_test.go`.
 - [ ] **Step 2:** The matrix. Rows: every value of `model.IntentOperation`, and the one forge write without an intent, the check rerun of a merge commit (`daemon/revert.go:274`). Columns: crash after the intent is stored and before the call; crash after the call and before the intent is resolved; crash after that and before the next store write; call error, not applied; call error, applied; store error while the intent is resolved. After a crash a new engine runs `Recover` on the same store, forge and clone. A cell that cannot occur says why. An operation without a row fails the test.
-- [ ] **Step 3:** Every cell checks: no forge object exists twice; nothing merges that the gate did not pass; the task goes on, or it is flagged. A known gap is written down as today's end, with its Issue in the row: an applied merge of a normal change whose answer is lost ends in `hold` without a merge SHA, and an intent that could not be resolved parks the task until a restart (both #226).
+- [ ] **Step 3:** Every cell checks: no forge object exists twice; nothing merges that the gate did not pass; the task goes on, or it is flagged. A known gap is written down as today's end, with its Issue in the row. Crashes and store errors are closed: every tick reconciles the pending intents (#254). A lost answer (call error, applied) is left for part 3 of #226 (#255): an applied merge of a normal change then ends in `hold` without a merge SHA.
 - [ ] **Step 4:** Every sandbox run in these tests is scripted, so that the strict fake of Task 7 changes nothing here.
 - [ ] **Verify:** verify; a cell whose fault never fired fails; the PR states the hosted time of `internal/daemon` before and after.
 
@@ -785,7 +785,7 @@ Audit finding F1. Today only a task with an unanswered question has a way back (
 | the revision was lost or refused before any forge write (`publish failed`, secrets stop, the flag `failed`) | back to `running`, or to `fixing` with a change that is not merged, by the rule of `recoverPublishing`; the Executor runs again within the budget |
 | the revision was written completely and the stored change is at its head | to `ci`; checks, reviews and the gate judge that head |
 | the revision was written in part | refused; the record names the writes |
-| an intent that recovery could not prove (`daemon/recover.go:311`) | refused, unless the actor states for this intent that it was applied or not; the statement is stored. Never for a merge: its SHA is needed by the revert scan (#226) |
+| an intent that reconciliation could not prove (`holdIntent`) | refused, unless the actor states for this intent that it was applied or not; the statement is stored. Never for a merge: its SHA is needed by the revert scan (#226) |
 | Planner `ASK`, `REJECT` or too many children; Executor `BLOCKED` | needs a text. It is stored as an answered question without entries, so it approves nothing, and goes into the next brief |
 | a limit of runs or batches is reached | refused while the limit is still exceeded. A higher `maxRunsPerTask` of the operator is the way out for runs |
 | the CI wait is over | clears the flag and starts a new wait for the same head, both in the one transaction of Task 10 Step 8 |
@@ -1122,7 +1122,7 @@ Options: (a) report only; (b) pause at the first failure; (c) retry every minute
 15. **A slow local gate blocks the engine** up to its timeout.
 16. **The test VMs are not the production host.** M3 evidence comes from VMs; a real small always-on host is tested first in M5, and ARM is not tested until it is added later.
 17. **Requeue is a way around a stop.** A wrong rule in Task 42 could repeat a forge write or pass over a hard stop. Mitigation: it never touches `hit_stop`, open questions or limits, the merge gate judges again, and Task 42 runs the crash matrix of Task 43 against it.
-18. **A lost answer of a merge stays a gap until #226**, except for a revert change, whose merge is proven by Git (Task 4). With `forge-local` it needs a crash or a store error at that moment; the task then waits for the owner and the revert scan does not see that merge.
+18. **A lost answer of a merge stays a gap until part 3 of #226 (#255)**, except for a revert change, whose merge is proven by Git (Task 4): the call returns an error although the merge was applied, and the revert scan does not see that merge. A crash or a store error at that moment is closed: the next tick or start reconciles the merge (#254).
 19. **The account of a subscription login may be suspended for this use.** Mitigation: the answer condition, a dedicated account, the API key as default.
 20. **A subscription limit stops every entry of the login, for up to days**, and a hostile run can use the limit up before its deadline. Mitigation: cooling per login, an API key entry in another row if the operator lists one, the deadline.
 

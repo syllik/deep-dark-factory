@@ -259,8 +259,8 @@ func TestTick_DecomposeRestartNoDuplicates(t *testing.T) {
 	if n := plannerCalls(e); n != 1 {
 		t.Errorf("planner calls = %d, want 1", n)
 	}
-	if n := len(createTaskIntents(t, e, parentKey)); n != 3 {
-		t.Errorf("create-task intents = %d, want 3 (child 1 twice, child 2 once)", n)
+	if n := len(createTaskIntents(t, e, parentKey)); n != 2 {
+		t.Errorf("create-task intents = %d, want 2 (child 1 is found by its marker)", n)
 	}
 }
 

@@ -433,6 +433,10 @@ func (f *stubForge) ReadTaskState(context.Context, model.TaskSource) (ports.Sour
 	return "", errors.New("not used")
 }
 
+func (f *stubForge) FindTaskByKey(context.Context, model.TaskKey) (model.TaskSource, bool, error) {
+	return model.TaskSource{}, false, errors.New("not used")
+}
+
 func (f *stubForge) CreateTask(_ context.Context, mode ports.WriteMode, _ ports.NewTask) (model.TaskSource, error) {
 	f.record("CreateTask", mode)
 	return model.TaskSource{SourceID: "7"}, nil

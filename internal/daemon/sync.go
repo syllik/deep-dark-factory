@@ -103,9 +103,15 @@ func (e *Engine) applySync(ctx context.Context, t model.Task, r lifecycle.SyncRe
 // fixing for a sync batch, and an owner reason is needs-owner.
 func (e *Engine) syncWithBase(ctx context.Context, t model.Task, change model.Change) error {
 	s, err := e.syncChange(ctx, t.Key, change)
-	switch {
-	case err != nil:
+	if err != nil {
 		return err
+	}
+	return e.applyBaseSync(ctx, t, change, s)
+}
+
+// applyBaseSync applies the end s of a sync of change to t.
+func (e *Engine) applyBaseSync(ctx context.Context, t model.Task, change model.Change, s baseSync) error {
+	switch {
 	case s.owner != "":
 		_, err := e.apply(ctx, t, *ownerOutcome(statusOf(t), s.owner), nil)
 		return err
@@ -188,46 +194,55 @@ func (e *Engine) syncChange(ctx context.Context, key model.TaskKey, change model
 // update-branch intent intentID, as a daemon base merge and as the stored
 // head of change. n must be a two-parent commit whose first parent is the old
 // head and whose second parent is contained in the integration tip; anything
-// else is an owner reason with no record.
+// else is an owner reason with no record. A base merge that already cites
+// intentID is not inserted again. An unreadable n wraps errUnreadableCommit.
 func (e *Engine) recordBaseMerge(ctx context.Context, key model.TaskKey, change model.Change, n, intentID string) (baseSync, error) {
-	clone := e.settings.CloneDir
-	if err := e.deps.Git.Fetch(ctx, clone); err != nil {
+	if err := e.deps.Git.Fetch(ctx, e.settings.CloneDir); err != nil {
 		return baseSync{}, err
 	}
-	tip, err := e.integrationTip(ctx)
+	b, ok, err := e.baseMerged(ctx, change.HeadSHA, n)
 	if err != nil {
-		return baseSync{}, err
-	}
-	out, err := e.deps.Git.Run(ctx, clone, nil, "rev-list", "--parents", "-n", "1", n)
-	if err != nil {
-		return baseSync{}, fmt.Errorf("parents of base merge %s: %w", n, err)
-	}
-	fields := strings.Fields(string(out))
-	notMerge := baseSync{owner: fmt.Sprintf("update-branch head %s is not a merge of the base into %s", n, change.HeadSHA)}
-	if len(fields) != 3 || fields[0] != n || fields[1] != change.HeadSHA {
-		return notMerge, nil
-	}
-	b := fields[2]
-	if ok, err := e.isAncestor(ctx, b, tip); err != nil {
-		return baseSync{}, err
-	} else if !ok {
-		return notMerge, nil
-	}
-	now := e.deps.Clock.Now()
-	if err := e.deps.Store.CreateBaseMerge(ctx, store.BaseMerge{Key: key, ChangeID: change.ID, MergeSHA: n, BaseSHA: b,
-		ParentHeadSHA: change.HeadSHA, IntentID: intentID, CreatedAt: now}); err != nil {
 		return baseSync{}, fmt.Errorf("record base merge: %w", err)
 	}
-	pid, err := e.deps.Git.PatchID(ctx, clone, tip, n)
+	if !ok {
+		return baseSync{owner: fmt.Sprintf("update-branch head %s is not a merge of the base into %s", n, change.HeadSHA)}, nil
+	}
+	bms, err := e.deps.Store.ListBaseMerges(ctx, key, change.ID)
 	if err != nil {
+		return baseSync{}, fmt.Errorf("record base merge: %w", err)
+	}
+	if !slices.ContainsFunc(bms, func(bm store.BaseMerge) bool { return bm.IntentID == intentID }) {
+		if err := e.deps.Store.CreateBaseMerge(ctx, store.BaseMerge{Key: key, ChangeID: change.ID, MergeSHA: n, BaseSHA: b,
+			ParentHeadSHA: change.HeadSHA, IntentID: intentID, CreatedAt: e.deps.Clock.Now()}); err != nil {
+			return baseSync{}, fmt.Errorf("record base merge: %w", err)
+		}
+	}
+	if err := e.storeHead(ctx, change, n); err != nil {
 		return baseSync{}, fmt.Errorf("record base merge: %w", err)
 	}
 	e.deps.Logger.Info("change synced with the base", "key", string(key), "oldHead", change.HeadSHA, "head", n, "baseSha", b)
-	change.HeadSHA, change.PatchID, change.CISince, change.UpdatedAt = n, pid, &now, now
-	if err := e.deps.Store.UpdateChange(ctx, change); err != nil {
-		return baseSync{}, fmt.Errorf("record base merge: %w", err)
-	}
 	return baseSync{result: lifecycle.SyncResultMerged}, nil
+}
+
+// baseMerged returns the second parent of n when n is a two-parent commit on
+// old whose second parent is contained in the fetched integration tip.
+func (e *Engine) baseMerged(ctx context.Context, old, n string) (base string, ok bool, err error) {
+	tip, err := e.integrationTip(ctx)
+	if err != nil {
+		return "", false, err
+	}
+	out, err := e.deps.Git.Run(ctx, e.settings.CloneDir, nil, "rev-list", "--parents", "-n", "1", n)
+	if err != nil {
+		return "", false, unreadable(ctx, "parents of "+n, err)
+	}
+	fields := strings.Fields(string(out))
+	if len(fields) != 3 || fields[0] != n || fields[1] != old {
+		return "", false, nil
+	}
+	if ok, err = e.isAncestor(ctx, fields[2], tip); err != nil {
+		return "", false, unreadable(ctx, "base of "+n, err)
+	}
+	return fields[2], ok, nil
 }
 
 // syncBrief is the brief of a sync batch: the task brief plus the purpose,

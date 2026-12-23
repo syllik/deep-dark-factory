@@ -35,6 +35,11 @@ func (s *forgeStub) ReadTaskState(ctx context.Context, source model.TaskSource) 
 	return filled[ports.SourceState](), s.rec.call("ReadTaskState", ctx, source)
 }
 
+func (s *forgeStub) FindTaskByKey(ctx context.Context, key model.TaskKey) (source model.TaskSource, found bool, err error) {
+	err = s.rec.call("FindTaskByKey", ctx, key)
+	return filled[model.TaskSource](), true, err
+}
+
 func (s *forgeStub) CreateTask(ctx context.Context, mode ports.WriteMode, t ports.NewTask) (model.TaskSource, error) {
 	return filled[model.TaskSource](), s.rec.call("CreateTask", ctx, mode, t)
 }

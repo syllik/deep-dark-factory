@@ -44,13 +44,14 @@ import (
 //   - A repeated reopen comment is documented behaviour (resumeReverted), and
 //     a repeated projection of one reviewer and head replaces the file.
 //     Neither counts as a second object.
-//   - A pending intent of a flagged task stays pending over later restarts.
+//   - An intent that nothing proves stays pending and flags its task. No fault
+//     here leaves one; reconcile_test.go covers it.
 
 // Known gaps the cells pin down until they are fixed.
 const (
-	// A write whose outcome the engine cannot learn. On a revert change also: an
-	// applied rerun with a lost answer records no flake, and the merge commit of
-	// a revert whose merge call returned an error is not watched.
+	// An applied write whose call returned an error: its intent is failed, so an
+	// applied rerun records no flake, and a merge is taken for the change being
+	// closed or, on a revert change, its merge commit is not watched.
 	crashGapParked = "#226"
 	crashGapRerun  = "#229" // the merge-commit rerun has no intent
 )
@@ -93,10 +94,10 @@ type crashCounts struct {
 // crashEnd is a state of a cell. Reason is a part of the logged flag reason;
 // crashUnreconcilable stands for the reason with the row's operation and
 // intent ID. A task that was flagged at the start of the cell has no new
-// reason unless recovery holds an intent. Intents are the row's intents in
-// creation order, as crashIntentString prints them. left is the reason why
-// the revert change was left to the owner, empty when it was not; answered
-// is set when the reverted question has its answer.
+// reason unless an intent is held for the owner. Intents are the row's
+// intents in creation order, as crashIntentString prints them. left is the
+// reason why the revert change was left to the owner, empty when it was not;
+// answered is set when the reverted question has its answer.
 type crashEnd struct {
 	state    model.TaskState
 	flag     model.TaskFlag
@@ -120,23 +121,21 @@ const (
 	crashPending    = "pending"
 	crashError      = "failed error"
 	crashNotApplied = "failed not-applied"
+	crashUnproven   = "failed unproven"
 )
 
-// crashCell is one cell. held is what holds, over two ticks without any
-// change, between the faulted tick and the restart of a C6 cell. ticks is the
-// number of ticks after the fault, or after the restart, that reach end; via
-// are states the task passes through on the way. gap names the Issue of a
-// known gap and skip says why the cell cannot occur.
+// crashCell is one cell. held is what the faulted tick of a C6 cell leaves
+// behind; no restart follows it. ticks is the number of ticks after the fault,
+// or after the restart of a crash, that reach end; via are states the task
+// passes through on the way. gap names the Issue of a known gap and skip says
+// why the cell cannot occur.
 type crashCell struct {
-	held *crashEnd
-	// settle is the number of ticks between the faulted tick and held: the
-	// answer step, which the fault cut off, still asks or records.
-	settle int
-	ticks  int
-	via    []model.TaskState
-	end    crashEnd
-	gap    string
-	skip   string
+	held  *crashEnd
+	ticks int
+	via   []model.TaskState
+	end   crashEnd
+	gap   string
+	skip  string
 	// fault replaces the fault derived from the row and the column.
 	fault *faults.Fault
 	// answer is an owner answer given before the fault.
@@ -229,11 +228,11 @@ func crashRows() []crashRow {
 	in := func(s ...string) []string { return s }
 	held := func(e crashEnd) *crashEnd { return &e }
 	const (
-		unrec    = crashUnreconcilable
 		reverted = "reverted: merge commit"
 		revertOf = "revert of merge commit"
 		moved    = "change head moved outside DDF"
 		redTwice = "checks red after one rerun"
+		refused  = "merge refused: review-stale"
 	)
 
 	hold := func(intent string) crashEnd {
@@ -282,7 +281,7 @@ func crashRows() []crashRow {
 	// "reverted" snapshot also asks the reverted question.
 	var (
 		revertRed      = crashCounts{ChecksDone: 1, Questions: 1}
-		revertRerun    = crashCounts{ChecksDone: 1, Questions: 1, Reruns: 1}
+		revertRerun    = crashCounts{ChecksDone: 1, Reruns: 1} // before the question
 		revertGreen    = crashCounts{ChecksDone: 2, Questions: 1, Reruns: 1, Flakes: 1, Runs: 1, Reviews: 1, Projections: 1}
 		revertNoFlake  = crashCounts{ChecksDone: 2, Questions: 1, Reruns: 1, Runs: 1, Reviews: 1, Projections: 1}
 		revertReviewed = crashCounts{ChecksDone: 1, Questions: 1, Runs: 1, Reviews: 1}
@@ -290,12 +289,12 @@ func crashRows() []crashRow {
 		revertMerged   = crashCounts{Merges: 1, StoredMerges: 1}
 		revertWatched  = crashCounts{Merges: 1, StoredMerges: 1, ChecksDone: 1}
 		revertMoved    = crashCounts{ForgeHead: 1}
+		revertAdopted  = crashCounts{ForgeHead: 1, StoredHead: 1, ChecksDone: 1}
 	)
 	mergedToo := func(c crashCounts) crashCounts {
 		c.Merges, c.StoredMerges = 1, 1
 		return c
 	}
-	parked := func(e crashEnd) crashEnd { e.reason = unrec; return e }
 	approve := func(a *fakes.Agent) { a.Script(model.RoleR1, fakes.AgentStep{Result: []byte(reviewerApprove)}) }
 
 	return []crashRow{
@@ -303,12 +302,13 @@ func crashRows() []crashRow {
 			name: "create-task", op: model.IntentOperationCreateTask, snapshot: string(planning), port: faults.PortForge, method: "CreateTask",
 			script: func(a *fakes.Agent) { a.Script(model.RolePlanner, fakes.AgentStep{Result: plannerDecompose(2)}) },
 			cells: [6]crashCell{
-				{end: crashOwner(planning, unrec, in(crashPending), crashCounts{Runs: 1})},
-				{end: crashOwner(planning, unrec, in(crashPending), child)},
-				{ticks: 1, end: crashGoes(planning, in(crashOK, crashOK, crashOK), children)},
+				{ticks: 1, end: crashGoes(planning, in(crashNotApplied, crashOK, crashOK), children)},
+				{ticks: 1, end: crashGoes(planning, in(crashOK, crashOK), children)},
+				{ticks: 1, end: crashGoes(planning, in(crashOK, crashOK), children)},
 				{ticks: 1, end: crashGoes(planning, in(crashError, crashOK, crashOK), children)},
-				{ticks: 1, end: crashGoes(planning, in(crashError, crashOK, crashOK), children)},
-				{held: held(crashGoes(planning, in(crashPending), child)), end: crashOwner(planning, unrec, in(crashPending), child), gap: crashGapParked},
+				// Child 1 is found by its marker.
+				{ticks: 1, end: crashGoes(planning, in(crashError, crashOK), children)},
+				{held: held(crashGoes(planning, in(crashPending), child)), ticks: 1, end: crashGoes(planning, in(crashOK, crashOK), children)},
 			},
 		},
 		{
@@ -322,7 +322,7 @@ func crashRows() []crashRow {
 				{end: crashOwner(publishing, crashPublishFailed, in(crashError), crashCounts{Runs: 1})},
 				{end: crashOwner(publishing, crashPublishFailed, in(crashError), pushed)},
 				{held: held(crashOwner(publishing, crashPublishFailed, in(crashPending), pushed)),
-					end: crashOwner(publishing, crashPublishFailed, in(crashOK), pushed)},
+					ticks: 1, end: crashOwner(publishing, crashPublishFailed, in(crashOK), pushed)},
 			},
 		},
 		{
@@ -331,11 +331,11 @@ func crashRows() []crashRow {
 			cells: [6]crashCell{
 				{ticks: 1, end: crashOwner(publishing, crashWithoutPatch, in(crashNotApplied), pushed)},
 				{ticks: 1, end: crashOwner(publishing, crashWithoutPatch, in(crashOK), adopted)},
-				{ticks: 1, end: crashOwner(publishing, crashWithoutPatch, in(crashOK), opened)},
+				{ticks: 1, end: crashOwner(publishing, crashWithoutPatch, in(crashOK), adopted)},
 				{end: crashOwner(publishing, crashPublishFailed, in(crashError), pushed)},
 				{end: crashOwner(publishing, crashPublishFailed, in(crashError), opened)},
 				{held: held(crashOwner(publishing, crashPublishFailed, in(crashPending), opened)),
-					end: crashOwner(publishing, crashPublishFailed, in(crashOK), adopted)},
+					ticks: 1, end: crashOwner(publishing, crashPublishFailed, in(crashOK), adopted)},
 			},
 		},
 		{
@@ -348,7 +348,7 @@ func crashRows() []crashRow {
 				{end: crashOwner(publishing, crashPublishFailed, in(crashError), crashCounts{Runs: 1})},
 				{end: crashOwner(publishing, crashPublishFailed, in(crashError), updated)},
 				{held: held(crashOwner(publishing, crashPublishFailed, in(crashPending), updated)),
-					end: crashOwner(publishing, crashPublishFailed, in(crashOK), updated)},
+					ticks: 1, end: crashOwner(publishing, crashPublishFailed, in(crashOK), updated)},
 			},
 		},
 		{
@@ -358,12 +358,12 @@ func crashRows() []crashRow {
 				a.Script(model.RoleR1, approve, approve)
 			},
 			cells: [6]crashCell{
-				{end: crashOwner(review, unrec, in(crashPending), crashCounts{Runs: 1, Reviews: 1})},
-				{end: crashOwner(review, unrec, in(crashPending), reviewed)},
+				{ticks: 1, end: crashGoes(merge, in(crashUnproven, crashOK), again)},
+				{ticks: 1, end: crashGoes(merge, in(crashUnproven, crashOK), again)},
 				{ticks: 1, end: crashGoes(merge, in(crashOK, crashOK), again)},
 				{ticks: 1, end: crashGoes(merge, in(crashError, crashOK), again)},
 				{ticks: 1, end: crashGoes(merge, in(crashError, crashOK), again)},
-				{held: held(crashGoes(review, in(crashPending), reviewed)), end: crashOwner(review, unrec, in(crashPending), reviewed), gap: crashGapParked},
+				{held: held(crashGoes(review, in(crashPending), reviewed)), ticks: 1, end: crashGoes(merge, in(crashUnproven, crashOK), again)},
 			},
 		},
 		{
@@ -371,63 +371,63 @@ func crashRows() []crashRow {
 			human: map[string]string{"other.txt": "human\n"}, exits: []int{0},
 			cells: [6]crashCell{
 				{ticks: 1, end: crashGoes(ci, in(crashNotApplied, crashOK), synced)},
-				{end: crashOwner(merge, unrec, in(crashPending), crashCounts{ForgeHead: 1})},
-				{ticks: 2, via: []model.TaskState{ci}, end: crashOwner(ci, moved, in(crashOK), crashCounts{ForgeHead: 1})},
+				// Nothing proves that DDF made the merge: no base merge is stored.
+				{ticks: 1, end: crashGoes(ci, in(crashOK), crashCounts{ForgeHead: 1, StoredHead: 1})},
+				{ticks: 1, end: crashGoes(ci, in(crashOK), synced)},
 				{ticks: 1, end: crashGoes(ci, in(crashError, crashOK), synced)},
 				{ticks: 2, via: []model.TaskState{ci}, end: crashOwner(ci, moved, in(crashError), crashCounts{ForgeHead: 1})},
 				{held: held(crashGoes(merge, in(crashPending), crashCounts{ForgeHead: 1})),
-					end: crashOwner(merge, unrec, in(crashPending), crashCounts{ForgeHead: 1}), gap: crashGapParked},
+					ticks: 1, end: crashGoes(ci, in(crashOK), crashCounts{ForgeHead: 1, StoredHead: 1})},
 			},
 		},
 		{
 			name: "rerun-checks", op: model.IntentOperationRerunChecks, snapshot: string(ci), port: faults.PortForge, method: "RerunChecks",
 			exits: []int{1, 0},
 			cells: [6]crashCell{
-				{end: crashOwner(ci, unrec, in(crashPending), crashCounts{ChecksDone: 1})},
+				{ticks: 1, end: crashGoes(fixing, in(crashUnproven), crashCounts{ChecksDone: 1})},
 				{ticks: 1, end: crashGoes(review, in(crashOK), flaked)},
 				{ticks: 1, end: crashGoes(review, in(crashOK), flaked)},
 				// The failed intent counts as the one rerun of the head.
 				{ticks: 1, end: crashGoes(fixing, in(crashError), crashCounts{ChecksDone: 1})},
 				{ticks: 1, end: crashGoes(review, in(crashError), crashCounts{Reruns: 1, ChecksDone: 2}), gap: crashGapParked},
 				{held: held(crashGoes(ci, in(crashPending), crashCounts{Reruns: 1, ChecksDone: 1})),
-					ticks: 1, end: crashGoes(review, in(crashOK), flaked), gap: crashGapParked},
+					ticks: 1, end: crashGoes(review, in(crashOK), flaked)},
 			},
 		},
 		{
 			name: "merge", op: model.IntentOperationMerge, snapshot: string(merge), port: faults.PortForge, method: "Merge",
 			cells: [6]crashCell{
 				{ticks: 1, end: crashGoes(done, in(crashNotApplied, crashOK+" sha"), merged)},
-				{end: crashOwner(merge, unrec, in(crashPending), crashCounts{Merges: 1}), gap: crashGapParked},
-				{ticks: 1, end: hold(crashOK + " sha"), gap: crashGapParked},
+				{ticks: 1, end: crashGoes(done, in(crashOK+" sha"), merged)},
+				{ticks: 1, end: crashGoes(done, in(crashOK+" sha"), merged)},
 				{ticks: 1, end: crashGoes(done, in(crashError, crashOK+" sha"), merged)},
 				{ticks: 1, end: hold(crashError), gap: crashGapParked},
 				{held: held(crashGoes(merge, in(crashPending), crashCounts{Merges: 1})),
-					end: crashOwner(merge, unrec, in(crashPending), crashCounts{Merges: 1}), gap: crashGapParked},
+					ticks: 1, end: crashGoes(done, in(crashOK+" sha"), merged)},
 			},
 		},
 		{
 			name: "revert", op: model.IntentOperationRevert, snapshot: crashSnapshotRed, port: faults.PortForge, method: "Revert",
 			exits: redRevert, logged: true,
 			cells: [6]crashCell{
-				{end: crashOwner(done, unrec, in(crashPending), crashCounts{ChecksDone: 1})},
-				{end: crashOwner(done, unrec, in(crashPending), revertUp)},
-				{ticks: 2, end: crashLeft(asked(revertLeft, 1, crashOK, crashOK), redTwice)},
+				{end: crashOwner(done, revertOf, in(crashNotApplied), crashCounts{ChecksDone: 1})},
+				{ticks: 2, end: crashLeft(asked(revertLeft, 1, crashOK), redTwice)},
+				{ticks: 2, end: crashLeft(asked(revertLeft, 1, crashOK), redTwice)},
 				{end: crashOwner(done, revertOf, in(crashError), crashCounts{ChecksDone: 1})},
 				{end: crashOwner(done, revertOf, in(crashError), revertUp)},
-				{held: held(crashOwner(done, revertOf, in(crashPending), revertUp)),
-					end: crashOwner(done, revertOf, in(crashPending), revertUp)},
+				{held: held(crashGoes(done, in(crashPending), revertUp)), ticks: 2, end: crashLeft(asked(revertLeft, 1, crashOK), redTwice)},
 			},
 		},
 		{
 			name: "reopen-task", op: model.IntentOperationReopenTask, snapshot: crashSnapshotRed, port: faults.PortForge, method: "ReopenTask",
 			exits: redRevert,
 			cells: [6]crashCell{
-				{end: crashOwner(done, unrec, in(crashPending), stored)},
-				{end: crashOwner(done, unrec, in(crashPending), reopened)},
-				{ticks: 2, end: crashLeft(asked(revertLeft, 2, crashOK, crashOK), redTwice)},
+				{ticks: 2, end: crashLeft(asked(revertLeft, 1, crashNotApplied, crashOK), redTwice)},
+				{ticks: 2, end: crashLeft(asked(revertLeft, 1, crashOK), redTwice)},
+				{ticks: 2, end: crashLeft(asked(revertLeft, 1, crashOK), redTwice)},
 				{ticks: 2, end: crashLeft(asked(revertLeft, 1, crashError, crashOK), redTwice)},
 				{ticks: 2, end: crashLeft(asked(revertLeft, 2, crashError, crashOK), redTwice)},
-				{held: held(crashGoes(done, in(crashPending), reopened)), end: crashOwner(done, unrec, in(crashPending), reopened), gap: crashGapParked},
+				{held: held(crashGoes(done, in(crashPending), reopened)), ticks: 2, end: crashLeft(asked(revertLeft, 1, crashOK), redTwice)},
 			},
 		},
 		{
@@ -439,8 +439,7 @@ func crashRows() []crashRow {
 				{ticks: 1, end: crashGoes(done, in(crashOK), closed)},
 				{ticks: 1, end: crashGoes(done, in(crashError, crashOK), closed)},
 				{ticks: 1, end: crashGoes(done, in(crashError), closed)},
-				// Until the restart the merge commit gets no check run.
-				{held: held(crashGoes(done, in(crashPending), merged)), ticks: 1, end: crashGoes(done, in(crashOK), closed), gap: crashGapParked},
+				{held: held(crashGoes(done, in(crashPending), merged)), ticks: 1, end: crashGoes(done, in(crashOK), closed)},
 			},
 		},
 		{
@@ -465,15 +464,15 @@ func crashRows() []crashRow {
 			name: "rerun-checks of a revert", op: model.IntentOperationRerunChecks, snapshot: crashSnapshotReverted, port: faults.PortForge, method: "RerunChecks",
 			script: approve, exits: []int{1, 0},
 			cells: [6]crashCell{
-				{ticks: 1, end: parked(crashWaits(in(crashPending), revertRed))},
+				{ticks: 1, end: crashLeft(crashWaits(in(crashUnproven), revertRed), redTwice)},
 				{ticks: 1, end: crashWaits(in(crashOK), revertGreen)},
 				{ticks: 1, end: crashWaits(in(crashOK), revertGreen)},
 				// The failed intent counts as the one rerun of the head.
 				{ticks: 1, end: crashLeft(crashWaits(in(crashError), revertRed), redTwice)},
 				// The applied rerun turned the head green, but no flake is recorded.
 				{ticks: 1, end: crashWaits(in(crashError), revertNoFlake), gap: crashGapParked},
-				{settle: 1, held: held(crashWaits(in(crashPending), revertRerun)),
-					ticks: 1, end: crashWaits(in(crashOK), revertGreen), gap: crashGapParked},
+				{held: held(crashWaits(in(crashPending), revertRerun)),
+					ticks: 1, end: crashWaits(in(crashOK), revertGreen)},
 			},
 		},
 		{
@@ -481,13 +480,13 @@ func crashRows() []crashRow {
 			name: "post-review of a revert", op: model.IntentOperationPostReview, snapshot: crashSnapshotReverted, port: faults.PortForge, method: "PostReview",
 			script: approve, exits: []int{0},
 			cells: [6]crashCell{
-				{ticks: 1, end: parked(crashWaits(in(crashPending), revertReviewed))},
-				{ticks: 1, end: parked(crashWaits(in(crashPending), revertPosted))},
+				{ticks: 1, end: crashWaits(in(crashUnproven), mergedToo(revertReviewed))},
+				{ticks: 1, end: crashWaits(in(crashUnproven), mergedToo(revertPosted))},
 				{ticks: 1, end: crashWaits(in(crashOK), mergedToo(revertPosted))},
 				{ticks: 1, end: crashWaits(in(crashError), mergedToo(revertReviewed))},
 				{ticks: 1, end: crashWaits(in(crashError), mergedToo(revertPosted))},
-				{settle: 1, held: held(crashWaits(in(crashPending), revertPosted)),
-					end: parked(crashWaits(in(crashPending), revertPosted)), gap: crashGapParked},
+				{held: held(crashWaits(in(crashPending), crashCounts{ChecksDone: 1, Runs: 1, Reviews: 1, Projections: 1})),
+					ticks: 1, end: crashWaits(in(crashUnproven), mergedToo(revertPosted))},
 			},
 		},
 		{
@@ -495,11 +494,13 @@ func crashRows() []crashRow {
 			human: map[string]string{"other.txt": "human\n"},
 			cells: [6]crashCell{
 				{ticks: 1, end: crashWaits(in(crashNotApplied, crashOK), synced)},
-				{end: parked(crashWaits(in(crashPending), revertMoved))},
-				{ticks: 1, end: crashLeft(crashWaits(in(crashOK), revertMoved), moved)},
+				// No base merge is stored, so the gate refuses the review of the old head.
+				{exits: []int{0}, ticks: 1, end: crashLeft(crashWaits(in(crashOK), revertAdopted), refused)},
+				{ticks: 1, end: crashWaits(in(crashOK), synced)},
 				{ticks: 1, end: crashLeft(crashWaits(in(crashError), crashCounts{}), "a base sync of this head failed")},
 				{ticks: 1, end: crashLeft(crashWaits(in(crashError), revertMoved), moved)},
-				{held: held(crashWaits(in(crashPending), revertMoved)), end: parked(crashWaits(in(crashPending), revertMoved)), gap: crashGapParked},
+				{held: held(crashWaits(in(crashPending), revertMoved)),
+					exits: []int{0}, ticks: 1, end: crashLeft(crashWaits(in(crashOK), revertAdopted), refused)},
 			},
 		},
 		{
@@ -507,18 +508,17 @@ func crashRows() []crashRow {
 			exits: []int{0},
 			cells: [6]crashCell{
 				{ticks: 1, end: crashWaits(in(crashNotApplied, crashOK+" sha"), revertMerged)},
-				{ticks: 1, end: crashWaits(in(crashOK+" sha"), revertMerged)},
-				// The second tick checks the merge commit of the revert.
+				// Recovery records the merge, so the next tick checks its commit. In C3
+				// the first tick records it and the second one checks.
+				{ticks: 1, end: crashWaits(in(crashOK+" sha"), revertWatched)},
 				{ticks: 2, end: crashWaits(in(crashOK+" sha"), revertWatched)},
 				{ticks: 1, end: crashLeft(crashWaits(in(crashError), crashCounts{}), "a merge of this head was tried and the change is still open")},
 				// Without a succeeded intent the merge commit is not watched: the
 				// second tick checks nothing.
 				{ticks: 2, end: crashWaits(in(crashError), revertMerged), gap: crashGapParked},
-				// The merge is recorded, but the answer waits for the intent, which
-				// the restart resolves; the next tick accepts it.
-				{answer: "again", settle: 1, held: held(crashWaits(in(crashPending), revertMerged)),
-					end:   crashWaits(in(crashOK+" sha"), revertMerged),
-					again: &crashEnd{state: ready, intents: in(crashOK + " sha"), counts: revertWatched, answered: true}},
+				// The tick that records the merge also accepts the answer.
+				{answer: "again", held: held(crashWaits(in(crashPending), crashCounts{Merges: 1})),
+					ticks: 1, end: crashEnd{state: ready, intents: in(crashOK + " sha"), counts: revertWatched, answered: true}},
 			},
 		},
 	}
@@ -590,12 +590,14 @@ func crashCheckShape(t *testing.T, rows []crashRow) {
 				continue
 			case c.end.state == "":
 				t.Errorf("%s: empty cell", name)
+			case r.op != "" && (c.held != nil) != (i == 5):
+				t.Errorf("%s: C6, and no other cell, needs what the faulted tick leaves", name)
 			case c.end.flag == "" && slices.Contains(c.end.intents, crashPending):
 				t.Errorf("%s: a task that goes on may not end with a pending intent", name)
-			case r.onRevert() && (c.end.state != model.TaskStateReady || c.end.flag != model.TaskFlagNeedsOwner):
-				t.Errorf("%s: the task must stay in ready with needs-owner", name)
+			case r.onRevert() && (c.end.state != model.TaskStateReady || (c.end.flag != model.TaskFlagNeedsOwner) != c.end.answered):
+				t.Errorf("%s: the task must stay in ready, with needs-owner until its question is answered", name)
 			case r.onRevert() && slices.Contains(c.end.intents, crashPending) != (c.end.reason == crashUnreconcilable):
-				t.Errorf("%s: a pending intent, and nothing else, needs the reason of recovery", name)
+				t.Errorf("%s: a pending intent, and nothing else, needs the reason of a held intent", name)
 			case !r.onRevert() && (c.end.flag == "") != (c.end.reason == ""):
 				t.Errorf("%s: a flag needs its reason", name)
 			}
@@ -735,9 +737,13 @@ func (e *crashEnv) build(t *testing.T) {
 }
 
 // restart replaces the engine by a new one on the same store, forge and
-// clone, with a new instance lock, and recovers it.
+// clone, with a new instance lock, and recovers it. The clock moves past the
+// age that ends an unproven intent.
 func (e *crashEnv) restart(t *testing.T) {
 	t.Helper()
+	if err := e.clock.Advance(unprovenAfter); err != nil {
+		t.Fatal(err)
+	}
 	e.deps.Sandbox = e.host.Sandbox("ddfd-2")
 	e.deps.Lock = fakes.NewLock()
 	e.build(t)
@@ -813,6 +819,10 @@ func crashSnapshots(t *testing.T, tools crashTools) map[string]string {
 		t.Fatalf("merge-ci-rerun events = %d, want 1", n)
 	}
 	take(e, crashSnapshotRed)
+	// The forge orders the changes of a task by creation time.
+	if err := e.clock.Advance(time.Second); err != nil {
+		t.Fatal(err)
+	}
 	// Red again: the scan opens and stores the revert and moves the task. The
 	// failed ingest ends the tick before the step on the revert change.
 	e.scriptExits([]int{1})
@@ -1111,7 +1121,7 @@ func (e *crashEnv) check(t *testing.T, row crashRow, scripted int, base crashVie
 	already := want.flag != "" && slices.Contains(base.task.Flags, want.flag)
 	switch {
 	case already:
-		// Recovery holds an intent of a flagged task with a log line only.
+		// An intent of a flagged task is held with a log line only.
 		parked, lines := 0, logLines(e.logs, "pending intent left for the owner")
 		if want.reason != "" {
 			parked = 1
@@ -1273,12 +1283,7 @@ func crashRunCell(t *testing.T, tools crashTools, snapshot string, row crashRow,
 		mustTick(t, e.engine)
 	}
 	if cell.held != nil {
-		for range cell.settle {
-			next()
-		}
-		e.still(t)
 		e.check(t, row, len(exits), base, *cell.held)
-		e.restart(t)
 	}
 
 	var passed []model.TaskState

@@ -181,6 +181,10 @@ type Forge interface {
 	// ReadTaskState reads the current state of the object source names. An
 	// unreadable or ambiguous answer is an error, never SourceStateMissing.
 	ReadTaskState(ctx context.Context, source model.TaskSource) (SourceState, error)
+	// FindTaskByKey returns the task DDF itself created with the marker of key
+	// (CreateTask), open or closed. found=false comes only after a complete
+	// read; an incomplete or ambiguous one is an error.
+	FindTaskByKey(ctx context.Context, key model.TaskKey) (source model.TaskSource, found bool, err error)
 
 	CreateTask(ctx context.Context, mode WriteMode, t NewTask) (model.TaskSource, error)
 	PublishChange(ctx context.Context, mode WriteMode, r PublishRequest) (ChangeInfo, error)

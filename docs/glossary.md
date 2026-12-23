@@ -23,7 +23,7 @@ The current head commit of a change. Reviewers run on the same head, required ch
 See [policy.md#merge-gate](concepts/policy.md#merge-gate), [lifecycle.md#review](concepts/lifecycle.md#review), [spec §6.6](specs/2026-11-03-ddf-v1-design.md#66-merge-gate).
 
 **intent**
-A store record written before every forge write and completed with its outcome after the call. On start the daemon reconciles unresolved intents by task-key marker and never blindly retries a forge write; model runs are not intents.
+A store record written before every forge write and completed with its outcome after the call. At start and in every tick the daemon reconciles pending intents from reads of the forge and Git and never blindly retries a forge write; model runs are not intents.
 See [spec §4.5](specs/2026-11-03-ddf-v1-design.md#45-store-and-intents), [spec §9](specs/2026-11-03-ddf-v1-design.md#9-notifications-failures-and-recovery).
 
 **lease**
