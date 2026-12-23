@@ -1052,6 +1052,17 @@ Source: planner result of #226 (https://github.com/syllik/deep-dark-factory/issu
 
 - 2026-12-23 AGENT-DEFAULT: What does the rule 'only wire.go imports adapters' cover? → Non-test files under internal/daemon. cmd/ddfd is left out, because it will wire the host adapters for secrets, lock, clock and IDs. Task: #253.
 
+## 2026-12-24 Recorded documentation minors (Issue #278)
+
+Source: planner result of #278 (https://github.com/syllik/deep-dark-factory/issues/278#issuecomment-8008191630).
+
+- 2026-12-24 AGENT-DEFAULT: Is the rule on what section 14.2 leaves out changed in section 14.2 too? → Yes. Its introduction names only the M3 plan, so it would disagree with the corrected sentence of section 5. It now names the M4 row of section 14 as well; no row is added or moved to another milestone. Task: #278.
+- 2026-12-24 AGENT-DEFAULT: Is the second place with the imprecise mode of the secrets path, in security-model.md, corrected here? → Yes. The finding names only setup.md, but the Secrets table of security-model.md gives the same directory the mode 0600, and the Issue asks that documents which repeat a corrected statement agree with it. Task: #278.
+- 2026-12-24 AGENT-DEFAULT: Are points kept whose lines or behaviour a later M3 task also touches? → Yes, when the plan does not name the wording itself. The sentences are true today and cost one fragment each. Task 28b has to check the sentences on a raised class, a repeated review and a restart in publishing when it changes that behaviour. Task: #278.
+- 2026-12-24 AGENT-DEFAULT: Is the text inside the documented context-budget hook script changed as well? → Yes, only the words of the message. The finding names that line, and the message must give the same rule as handoff.md. No program logic changes; a copy that an operator has already installed keeps the old words until it is copied again. Task: #278.
+- 2026-12-24 AGENT-DEFAULT: Does the corrected host risk name an architecture or the workstation case? → No. It says that DDF is available only while its one host is on and that the reference host is an always-on Linux host. M3 Task 2 changes the architecture, and no document says that the macOS profile is a workstation. Task: #278.
+- 2026-12-24 AGENT-DEFAULT: Are older entries of the decision log and the Changelog that repeat the old wordings corrected? → No. Both are history; the corrected documents and the new Changelog line hold the current wording. Task: #278.
+
 ## 2026-12-24 Redaction of cut keys, memory of patch-id, tiny deltas, raw # in a remote (Issue #274)
 
 Source: planner result of #274 (https://github.com/syllik/deep-dark-factory/issues/274#issuecomment-8004327564).
