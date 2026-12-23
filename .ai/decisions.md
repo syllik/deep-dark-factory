@@ -1037,6 +1037,16 @@ Source: planner result of #226 (https://github.com/syllik/deep-dark-factory/issu
 
 - 2026-12-23 AGENT-DEFAULT: What does the rule 'only wire.go imports adapters' cover? → Non-test files under internal/daemon. cmd/ddfd is left out, because it will wire the host adapters for secrets, lock, clock and IDs. Task: #253.
 
+## 2026-12-23 Bound on inflated binary hunks (Issue #108)
+
+Source: planner result of #108 (https://github.com/syllik/deep-dark-factory/issues/108#issuecomment-7990363190).
+
+- 2026-12-23 AGENT-DEFAULT: What exactly is bounded, and what is not? → MaxBinaryBytes bounds the sum over all binary hunks, forward and reverse, of the declared inflated size plus the result size of each delta, before any git call. This corrects the entry of Task #105, which said that MaxPatchBytes bounds host memory and object writes: MaxPatchBytes bounds only the patch bytes. The total memory of the git process is still not bounded: git keeps the result of every patch entry, so many small text, mode or copy entries for one large base file, or binary entries whose index line names a large existing blob, multiply that blob. Task: #108.
+- 2026-12-23 AGENT-DEFAULT: Which way of bounding is used? → A scan in Go of the hunk headers, plus reading the two size numbers at the start of each inflated delta. A header scan alone cannot see the result of a delta. Refusing deltas would refuse ordinary edits of binary files, because git diff writes a delta whenever it is smaller. A process limit such as RLIMIT_AS is not enforced reliably on macOS, where ddfd runs natively in one profile, and on Linux it also counts mapped pack files. GIT_ALLOC_LIMIT limits one allocation, not the sum, is undocumented, and needs a change in the git runner. Task: #108.
+- 2026-12-23 AGENT-DEFAULT: How large is the bound, and is there a separate one per hunk? → 256 MiB for the whole patch, four times MaxPatchBytes, and no separate bound per hunk, because the sum also bounds each hunk. It leaves room for one modified file at the scan limit of 64 MiB, old and new side with their results, and for well compressible files. Larger binary changes are made by a human. Task: #108.
+- 2026-12-23 AGENT-DEFAULT: Which reason does a malformed header or delta get? → does-not-apply, as for any patch git cannot read. too-large is used only when a size, also one that does not fit 64 bits, exceeds the bound. No new reason is added, so the Publisher and the daemon stay unchanged. Task: #108.
+- 2026-12-23 AGENT-DEFAULT: Does the scan follow git's patch grammar? → No. It checks every line that starts at column 0 with 'literal ' or 'delta '. That is a superset of the hunks git reads and needs no parser state. The trusted wrapper never writes such a line outside a binary hunk, so only a crafted patch can be refused by this. Task: #108.
+
 ## 2026-12-23 Reconciling pending intents in the tick (Issue #254)
 
 Source: planner result of #226 (https://github.com/syllik/deep-dark-factory/issues/226#issuecomment-7977537451), part 2.
