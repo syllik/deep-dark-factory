@@ -3,6 +3,7 @@ package gate_test
 import (
 	"crypto/ed25519"
 	"encoding/base64"
+	"slices"
 	"strings"
 	"testing"
 
@@ -208,6 +209,13 @@ func TestChecks(t *testing.T) {
 		"duplicate required entry failing": {func(in *gate.Input) {
 			in.Checks = append(in.Checks, ports.Check{Name: "verify", HeadSHA: head, Completed: true})
 		}, []gate.Refusal{{Reason: gate.ReasonChecksFailed, Detail: "verify"}}},
+		"required passed and pending": {func(in *gate.Input) {
+			in.Checks = append(in.Checks, ports.Check{Name: "verify", HeadSHA: head})
+		}, []gate.Refusal{{Reason: gate.ReasonChecksPending, Detail: "verify"}}},
+		"required failed twice": {func(in *gate.Input) {
+			failed := ports.Check{Name: "verify", HeadSHA: head, Completed: true}
+			in.Checks = []ports.Check{failed, failed}
+		}, []gate.Refusal{{Reason: gate.ReasonChecksFailed, Detail: "verify"}}},
 		"two required, one missing": {func(in *gate.Input) {
 			in.Profile.RequiredChecks = []string{"verify", "build"}
 		}, []gate.Refusal{{Reason: gate.ReasonChecksMissing, Detail: "build"}}},
@@ -217,6 +225,45 @@ func TestChecks(t *testing.T) {
 			in := f.baseline()
 			tc.edit(&in)
 			want(t, eval(f, in), tc.want...)
+		})
+	}
+}
+
+func TestCheckRefusals(t *testing.T) {
+	passed := func(name string) ports.Check {
+		return ports.Check{Name: name, HeadSHA: head, Completed: true, Passed: true}
+	}
+	failed := func(name string) ports.Check { return ports.Check{Name: name, HeadSHA: head, Completed: true} }
+	pending := func(name string) ports.Check { return ports.Check{Name: name, HeadSHA: head} }
+	other := passed("a")
+	other.HeadSHA = h0
+	missing := func(name string) gate.Refusal { return gate.Refusal{Reason: gate.ReasonChecksMissing, Detail: name} }
+	isPending := func(name string) gate.Refusal { return gate.Refusal{Reason: gate.ReasonChecksPending, Detail: name} }
+	isFailed := func(name string) gate.Refusal { return gate.Refusal{Reason: gate.ReasonChecksFailed, Detail: name} }
+	for _, tc := range []struct {
+		name     string
+		required []string
+		checks   []ports.Check
+		want     []gate.Refusal
+	}{
+		{"no list, all pass", nil, []ports.Check{passed("a"), passed("b")}, nil},
+		{"no list, no check", nil, nil, []gate.Refusal{missing("")}},
+		{"no list, every check counts", nil, []ports.Check{passed("a"), failed("b")}, []gate.Refusal{isFailed("b")}},
+		{"empty list is no list", []string{}, nil, []gate.Refusal{missing("")}},
+		{"empty list judges every check", []string{}, []ports.Check{failed("b")}, []gate.Refusal{isFailed("b")}},
+		{"required passes", []string{"a"}, []ports.Check{passed("a"), failed("b")}, nil},
+		{"required name missing", []string{"a", "b"}, []ports.Check{passed("a")}, []gate.Refusal{missing("b")}},
+		{"another head", []string{"a"}, []ports.Check{other}, []gate.Refusal{missing("a")}},
+		{"failed next to passed", []string{"a"}, []ports.Check{passed("a"), failed("a")}, []gate.Refusal{isFailed("a")}},
+		{"pending next to passed", []string{"a"}, []ports.Check{passed("a"), pending("a")}, []gate.Refusal{isPending("a")}},
+		{"sorted without duplicates", []string{"d", "c", "b", "a"},
+			[]ports.Check{failed("d"), failed("b"), pending("c"), failed("d"), pending("c"), pending("b")},
+			[]gate.Refusal{missing("a"), isPending("b"), isPending("c"), isFailed("b"), isFailed("d")}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := gate.CheckRefusals(tc.required, head, tc.checks); !slices.Equal(got, tc.want) {
+				t.Errorf("CheckRefusals = %v, want %v", got, tc.want)
+			}
 		})
 	}
 }

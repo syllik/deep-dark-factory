@@ -68,15 +68,15 @@ func (e *Engine) review(ctx context.Context, it tickTask) error {
 		return err
 	}
 	if !found {
-		log.Info("task in review has no stored change")
-		return nil
+		_, err := e.apply(ctx, t, *ownerOutcome(statusOf(t), "task in review has no stored change"), nil)
+		return err
 	}
 	info, found, err := e.forgeChange(ctx, t.Key, change)
 	if err != nil {
 		return err
 	}
 	if !found {
-		return nil
+		return e.changeMissing(ctx, t, change)
 	}
 	status := statusOf(t)
 	if !info.Open {

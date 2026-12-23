@@ -1037,6 +1037,19 @@ Source: planner result of #226 (https://github.com/syllik/deep-dark-factory/issu
 - 2026-12-23 AGENT-DEFAULT: Is a revert write repeated after it was proven not applied? → No. The task goes to needs-owner, as a failed revert does today, so there is one revert write per merge commit. Task: #254.
 - 2026-12-23 AGENT-DEFAULT: Does the port get a second task read next to the state read? → Yes, FindTaskByKey. It is the only evidence for create-task. Without it a lost answer would send every DECOMPOSE parent to the owner. Task: #254.
 
+## 2026-12-23 Missing change and one rule for checks (Issue #227)
+
+Source: planner result of #227 (https://github.com/syllik/deep-dark-factory/issues/227#issuecomment-7986462014).
+
+- 2026-12-23 AGENT-DEFAULT: Is a change that the forge does not return flagged at once or after a bound? → After the existing CI wait of its head (2 h from CISince), in ci, review, fixing and merge alike. A stale answer right after a write then flags no healthy task, and a needs-owner without a question has no way back before Task 42 of the M3 plan. No new bound is added. Task: #227.
+- 2026-12-23 AGENT-DEFAULT: Does fixing keep its immediate flag for a change that is not on the forge? → No. It uses the same helper and the same bound, so there is one rule for one condition. A change missing in the store is still flagged at once. Task: #227.
+- 2026-12-23 AGENT-DEFAULT: What happens to a task in ci without a stored change? → Live mode: needs-owner at once, because publish stores the change before the task enters ci. Dry-run: it stays in ci without a flag, because no change exists there. A task left in ci by a dry-run is therefore flagged when the daemon changes to live mode. Task: #227.
+- 2026-12-23 AGENT-DEFAULT: What happens to a revert change that the forge does not return? → It is left to the owner after the CI wait of its head, as when its checks give no result. The answer step stays unchanged, because its task already has needs-owner and it still finds a revert landed by a human on the integration branch. Task: #227.
+- 2026-12-23 AGENT-DEFAULT: Where does the shared rule for checks live? → In package gate as an exported pure function that returns refusals. The gate owns the rule and the daemon already imports the package. checksPass and failedChecks stay as thin wrappers with their signatures, so the files of PR #262 are not touched. Task: #227.
+- 2026-12-23 AGENT-DEFAULT: Does the strict rule also apply to a DDF merge commit? → Yes. A failed required check next to a passed one is red there too: one rerun, then the revert change. Pending next to passed takes no action. This follows the decision of #251 that F14 covers merge commits. Task: #227.
+- 2026-12-23 AGENT-DEFAULT: What if a forge keeps an old failed check next to the passed rerun? → The adapter must return only the latest attempt of each check. The core has no time or ID to tell attempts apart, so it treats two checks of one name as two checks and both must pass. How cancelled and skipped results are mapped is left to the forge-github work in M4. Task: #227.
+- 2026-12-23 AGENT-DEFAULT: Is the rule for adapters also written into the comment of the Forge port? → Not here, because internal/core/ports/forge.go is changed by the open PR #262. The rule is stated in lifecycle.md, the V1 spec and forge-github.md. Task: #227.
+
 ## 2026-12-23 Unknown outcome of a forge write (Issue #255)
 
 Source: planner result of #226 (https://github.com/syllik/deep-dark-factory/issues/226#issuecomment-7977537451), part 3.
