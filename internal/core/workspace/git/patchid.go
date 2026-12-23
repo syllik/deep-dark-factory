@@ -12,7 +12,8 @@ var ErrEmptyChange = errors.New("change is empty against its merge base")
 
 // PatchID is the 'git patch-id --verbatim' of the whole change from the
 // merge base of base and head to head in the clean clone dir, so a clean base
-// merge touching other files leaves it unchanged (spec §6.6 rule 4).
+// merge touching other files leaves it unchanged (spec §6.6 rule 4). Both git
+// calls that read contents are limited to MaxMemory (ErrMemoryLimit).
 func (r *Runner) PatchID(ctx context.Context, dir, base, head string) (string, error) {
 	if !validSHA(base) || !validSHA(head) {
 		return "", fmt.Errorf("patch-id of %q..%q: %w", base, head, ErrInvalidSHA)
@@ -21,7 +22,7 @@ func (r *Runner) PatchID(ctx context.Context, dir, base, head string) (string, e
 	if err != nil {
 		return "", fmt.Errorf("patch-id: %w", err)
 	}
-	diff, err := r.Run(ctx, dir, nil,
+	diff, err := r.RunLimited(ctx, dir, MaxMemory, nil,
 		"diff", "--binary", "--full-index", "--no-renames", "--no-ext-diff", "--no-textconv", "--no-color", mb, head)
 	if err != nil {
 		return "", fmt.Errorf("patch-id: %w", err)
@@ -29,7 +30,7 @@ func (r *Runner) PatchID(ctx context.Context, dir, base, head string) (string, e
 	if len(diff) == 0 {
 		return "", fmt.Errorf("patch-id of %s: %w", head, ErrEmptyChange)
 	}
-	out, err := r.Run(ctx, dir, diff, "patch-id", "--verbatim")
+	out, err := r.RunLimited(ctx, dir, MaxMemory, diff, "patch-id", "--verbatim")
 	if err != nil {
 		return "", fmt.Errorf("patch-id: %w", err)
 	}

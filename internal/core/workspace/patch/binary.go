@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"compress/zlib"
+	"context"
 	"encoding/binary"
 	"io"
 	"math"
@@ -15,8 +16,10 @@ import (
 // MaxBinaryBytes must hold before git sees the patch.
 //
 // Every line that starts like a hunk header counts, a superset of the hunks
-// git reads: no other line git diff writes starts like that.
-func binaryRefusal(p []byte) Reason {
+// git reads: no other line git diff writes starts like that. A cancelled ctx is
+// an error, checked at each of these lines.
+func binaryRefusal(ctx context.Context, p []byte) (Reason, error) {
+	var deltas deltaScanner
 	var total uint64
 	fits := func(n uint64) bool {
 		if n > MaxBinaryBytes-total {
@@ -35,25 +38,28 @@ func binaryRefusal(p []byte) Reason {
 				continue
 			}
 		}
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
 		n, reason := hunkSize(size)
 		if reason != "" {
-			return reason
+			return reason, nil
 		}
 		if !fits(n) {
-			return ReasonTooLarge
+			return ReasonTooLarge, nil
 		}
 		if !isDelta {
 			continue
 		}
-		result, ok := deltaResultSize(p, n)
+		result, ok := deltas.resultSize(p, n)
 		if !ok {
-			return ReasonDoesNotApply
+			return ReasonDoesNotApply, nil
 		}
 		if !fits(result) {
-			return ReasonTooLarge
+			return ReasonTooLarge, nil
 		}
 	}
-	return ""
+	return "", nil
 }
 
 // hunkSize reads the number of a hunk header. Only the form git diff writes
@@ -75,35 +81,54 @@ func hunkSize(s []byte) (uint64, Reason) {
 	return n, ""
 }
 
-// deltaResultSize returns the size of the result of the delta hunk whose data
+// deltaScanner reads the result sizes of delta hunks. It reuses its buffers and
+// readers, so many tiny deltas cost no memory each. It is not used again after
+// a failed resultSize.
+type deltaScanner struct {
+	data    []byte // decoded base-85 lines
+	src     bytes.Reader
+	inflate io.ReadCloser // nil before the first delta; also a zlib.Resetter
+	limit   io.LimitedReader
+	buf     *bufio.Reader
+}
+
+// resultSize returns the size of the result of the delta hunk whose data
 // starts p and inflates to n bytes. The size is in no header: it is the
 // second number of the inflated data, after the source size.
-func deltaResultSize(p []byte, n uint64) (uint64, bool) {
-	data, ok := decodeBinaryLines(p)
-	if !ok {
+func (d *deltaScanner) resultSize(p []byte, n uint64) (uint64, bool) {
+	var ok bool
+	if d.data, ok = decodeBinaryLines(d.data[:0], p); !ok {
 		return 0, false
 	}
-	zr, err := zlib.NewReader(bytes.NewReader(data))
-	if err != nil {
-		return 0, false
+	d.src.Reset(d.data)
+	if zr, ok := d.inflate.(zlib.Resetter); ok {
+		if err := zr.Reset(&d.src, nil); err != nil {
+			return 0, false
+		}
+	} else {
+		var err error
+		if d.inflate, err = zlib.NewReader(&d.src); err != nil {
+			return 0, false
+		}
+		d.buf = bufio.NewReader(nil)
 	}
 	// n is at most MaxBinaryBytes here.
-	r := bufio.NewReader(io.LimitReader(zr, int64(n)))
-	if _, err := binary.ReadUvarint(r); err != nil {
+	d.limit = io.LimitedReader{R: d.inflate, N: int64(n)}
+	d.buf.Reset(&d.limit)
+	if _, err := binary.ReadUvarint(d.buf); err != nil {
 		return 0, false
 	}
-	result, err := binary.ReadUvarint(r)
+	result, err := binary.ReadUvarint(d.buf)
 	return result, err == nil
 }
 
 // base85 is git's alphabet, which differs from encoding/ascii85.
 var base85 = []byte("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz!#$%&()*+-;<=>?@^_`{|}~")
 
-// decodeBinaryLines decodes the base-85 lines at the start of p up to the
-// empty line that ends a hunk. A line is one length character and groups of 5
+// decodeBinaryLines appends to out the base-85 lines at the start of p, decoded,
+// up to the empty line that ends a hunk. A line is one length character and groups of 5
 // characters for 4 bytes.
-func decodeBinaryLines(p []byte) ([]byte, bool) {
-	var out []byte
+func decodeBinaryLines(out, p []byte) ([]byte, bool) {
 	for {
 		line, rest, found := bytes.Cut(p, []byte{'\n'})
 		if !found {

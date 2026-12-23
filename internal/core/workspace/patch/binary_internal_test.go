@@ -3,8 +3,12 @@ package patch
 import (
 	"bytes"
 	"compress/zlib"
+	"context"
 	"encoding/binary"
+	"errors"
 	"math/rand/v2"
+	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -142,8 +146,8 @@ func TestBinaryRefusal(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			if got := binaryRefusal([]byte(c.patch)); got != c.want {
-				t.Errorf("binaryRefusal = %q, want %q", got, c.want)
+			if got, err := binaryRefusal(t.Context(), []byte(c.patch)); got != c.want || err != nil {
+				t.Errorf("binaryRefusal = %q, %v; want %q", got, err, c.want)
 			}
 		})
 	}
@@ -151,8 +155,52 @@ func TestBinaryRefusal(t *testing.T) {
 
 // The largest group is valid; the test above refuses the next one.
 func TestDecodeBinaryLines(t *testing.T) {
-	got, ok := decodeBinaryLines([]byte("D|NsC0\nA0RR91\n\nrest"))
+	got, ok := decodeBinaryLines(nil, []byte("D|NsC0\nA0RR91\n\nrest"))
 	if want := []byte{0xff, 0xff, 0xff, 0xff, 1}; !ok || !bytes.Equal(got, want) {
 		t.Errorf("decodeBinaryLines = %x, %v; want %x", got, ok, want)
+	}
+}
+
+func TestBinaryRefusal_ReusesReaders(t *testing.T) {
+	small := deltaData(5, 0x90, 5)
+	p := []byte(strings.Repeat(deltaHunk(t, len(small), small), 10000))
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	reason, err := binaryRefusal(t.Context(), p)
+	runtime.ReadMemStats(&after)
+	if reason != "" || err != nil {
+		t.Errorf("binaryRefusal = %q, %v; want no refusal", reason, err)
+	}
+	if n := after.TotalAlloc - before.TotalAlloc; n >= 16<<20 {
+		t.Errorf("binaryRefusal allocated %d bytes, want less than 16 MiB", n)
+	}
+}
+
+// countingContext is cancelled from call number left+1 of Err on.
+type countingContext struct {
+	context.Context
+	left int
+}
+
+func (c *countingContext) Err() error {
+	if c.left--; c.left < 0 {
+		return context.Canceled
+	}
+	return nil
+}
+
+func TestBinaryRefusal_Cancelled(t *testing.T) {
+	small := deltaData(5, 0x90, 5)
+	p := strings.Repeat(deltaHunk(t, len(small), small), 5) + "delta x\n"
+	reason, err := binaryRefusal(&countingContext{Context: t.Context(), left: 3}, []byte(p))
+	if reason != "" || !errors.Is(err, context.Canceled) {
+		t.Errorf("binaryRefusal = %q, %v; want context.Canceled", reason, err)
+	}
+
+	in := Input{Base: oidA, ChangedFrom: oidA, Patch: []byte(p)}
+	dir := t.TempDir()
+	out, err := Apply(&countingContext{Context: t.Context(), left: 3}, nil, dir, filepath.Join(dir, "scratch"), in)
+	if out != nil || !errors.Is(err, context.Canceled) || !strings.HasPrefix(err.Error(), "apply: ") {
+		t.Errorf("Apply = %v, %v; want no outcome and a wrapped context.Canceled", out, err)
 	}
 }

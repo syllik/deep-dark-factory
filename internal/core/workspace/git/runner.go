@@ -87,6 +87,10 @@ func (r *Runner) Run(ctx context.Context, dir string, stdin []byte, args ...stri
 	return out, nil
 }
 
+// MaxMemory bounds the data memory of each git process that reads untrusted
+// content. It is enforced on Linux only.
+const MaxMemory = 512 << 20
+
 // ErrMemoryLimit is a RunLimited git that failed because it was out of memory.
 var ErrMemoryLimit = errors.New("git is out of memory")
 

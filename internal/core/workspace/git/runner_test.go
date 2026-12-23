@@ -223,3 +223,27 @@ func TestRunLimited_OutOfMemoryMessage(t *testing.T) {
 		})
 	}
 }
+
+func TestPatchID_OutOfMemory(t *testing.T) {
+	const oom = "echo 'fatal: Out of memory, malloc failed' >&2; exit 128"
+	sha := strings.Repeat("a", 40)
+	for _, c := range []struct{ name, diff, patchID string }{
+		{"diff", oom, "echo unreachable"},
+		{"patch-id", "echo diff", oom},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			p := filepath.Join(t.TempDir(), "git")
+			writeFile(t, p, "#!/bin/sh\ncase \"$*\" in\n*' version') echo 'git version 2.56.0';;\n*' merge-base '*) echo "+sha+
+				";;\n*' diff --binary '*) "+c.diff+";;\n*' patch-id '*) "+c.patchID+";;\nesac\n", 0o755)
+			r, err := git.NewRunner(t.Context(), p, filepath.Join(t.TempDir(), "state"))
+			if err != nil {
+				t.Fatalf("NewRunner: %v", err)
+			}
+			id, err := r.PatchID(t.Context(), t.TempDir(), sha, strings.Repeat("b", 40))
+			var ce *git.CommandError
+			if id != "" || !errors.Is(err, git.ErrMemoryLimit) || !errors.As(err, &ce) {
+				t.Errorf("PatchID = %q, %v; want no id, ErrMemoryLimit and a CommandError", id, err)
+			}
+		})
+	}
+}

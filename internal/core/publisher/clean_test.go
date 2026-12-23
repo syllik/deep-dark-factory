@@ -55,6 +55,28 @@ func TestClean_Withheld(t *testing.T) {
 	}
 }
 
+func TestClean_UnterminatedKey(t *testing.T) {
+	r := publisher.NewRedactor(nil)
+	line := fakeKeyLine()
+	in := "log:\n" + fakeKeyHeader + "\n" + line + "\n" + line + "\nZz9x\nThe build failed."
+	for _, tc := range []struct {
+		name string
+		f    func(string) string
+		want string
+	}{
+		{"Clean", r.Clean, "log:\n[redacted]\nThe build failed."},
+		{"CleanLine", r.CleanLine, "log: [redacted] The build failed."},
+	} {
+		if got := tc.f(in); got != tc.want {
+			t.Errorf("%s = %q, want %q", tc.name, got, tc.want)
+		}
+		split := strings.Replace(in, line, splitAt(line, 20, zwsp), 1)
+		if got := tc.f(split); got != publisher.Withheld {
+			t.Errorf("%s of split data = %q, want %q", tc.name, got, publisher.Withheld)
+		}
+	}
+}
+
 // TestClean_SplitAnywhere splits a value at every byte: no position leaves a
 // part of it.
 func TestClean_SplitAnywhere(t *testing.T) {

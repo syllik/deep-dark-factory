@@ -130,6 +130,35 @@ func TestOpen_RefusesUnsupportedRemote(t *testing.T) {
 	}
 }
 
+// Git takes a raw ? or # as part of the path, url.Parse does not.
+func TestOpen_RefusesRawQueryOrFragment(t *testing.T) {
+	for _, suffix := range []string{"#", "#x", "?", "?x=1", "??", "?#", "#?"} {
+		t.Run(suffix, func(t *testing.T) {
+			e := newEnv(t)
+			e.cfg.RemoteURL += suffix
+			if _, err := local.Open(t.Context(), e.cfg); !errors.Is(err, local.ErrUnsupportedRemote) {
+				t.Errorf("err = %v, want ErrUnsupportedRemote", err)
+			}
+			if _, err := os.Lstat(e.cfg.CloneDir); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("clone dir: %v, want none", err)
+			}
+		})
+	}
+}
+
+func TestOpen_AcceptsEscapedQueryAndFragment(t *testing.T) {
+	e := newEnv(t)
+	dir := t.TempDir()
+	if err := os.Rename(e.remote, filepath.Join(dir, "a#b?c.git")); err != nil {
+		t.Fatal(err)
+	}
+	e.cfg.RemoteURL = fileURL(dir) + "/a%23b%3Fc.git"
+	e.open(t)
+	if got := gitOut(t, e.git, e.cfg.CloneDir, "rev-parse", "refs/heads/main"); got != e.mainSHA {
+		t.Errorf("clone main = %s, want %s", got, e.mainSHA)
+	}
+}
+
 func TestOpen_AcceptsBareRemote(t *testing.T) {
 	e := newEnv(t)
 	if _, err := local.Open(context.Background(), e.cfg); err != nil {

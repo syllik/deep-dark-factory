@@ -1052,6 +1052,27 @@ Source: planner result of #226 (https://github.com/syllik/deep-dark-factory/issu
 
 - 2026-12-23 AGENT-DEFAULT: What does the rule 'only wire.go imports adapters' cover? → Non-test files under internal/daemon. cmd/ddfd is left out, because it will wire the host adapters for secrets, lock, clock and IDs. Task: #253.
 
+## 2026-12-24 Redaction of cut keys, memory of patch-id, tiny deltas, raw # in a remote (Issue #274)
+
+Source: planner result of #274 (https://github.com/syllik/deep-dark-factory/issues/274#issuecomment-8004327564).
+
+This section replaces two statements of the #269 section: that only the git calls of Apply and ChangedPaths have the memory limit, and, for PatchID only, that later git calls on content that already passed Apply are unbounded. merge-tree is still unbounded. The rest of the #269 section still holds.
+
+- 2026-12-24 AGENT-DEFAULT: Which text counts as key data after a private-key header without an END line? → Base-64 tokens that directly follow the header, separated by whitespace, escapes, quotes or quoting prefixes: the first of at least 16 characters, further ones of at least 16, and one last token of 4 to 15. A token must look random (a digit, an = or a lower-case letter before an upper-case one) and must end at a delimiter. Tokens instead of lines give the same result before and after newlines become spaces, so the split-secret check does not withhold the field. Task: #274.
+- 2026-12-24 AGENT-DEFAULT: Does an unterminated key block stop at the next header when a later block has an END line? → No. As before, everything up to the first END line is removed. Ordinary text between the two blocks is lost, but nothing that is redacted today becomes visible. Task: #274.
+- 2026-12-24 AGENT-DEFAULT: Why must a key-data token end at a delimiter? → The private-key pattern runs first. Without this rule it would take the first part of a JWT, a bot token or a URL with credentials after the key, and the rest would no longer match its own pattern. Task: #274.
+- 2026-12-24 AGENT-DEFAULT: Are armor lines such as Proc-Type, DEK-Info, Version and Comment removed when no key data follows them? → Yes, when they directly follow the header. They belong to the key block, and taking them always keeps the scan linear. Task: #274.
+- 2026-12-24 AGENT-DEFAULT: Is the quadratic running time of the old private-key expression fixed here? → Yes. The expression is replaced anyway, and a file of many headers without an END line could hold the Publisher for a very long time. After one search without an END line the search is not repeated. Task: #274.
+- 2026-12-24 AGENT-DEFAULT: Where does the memory limit constant live, so that package git can use it? → As git.MaxMemory. patch.MaxGitMemory becomes an alias with the same value, so there is no import cycle and no signature changes. Task: #274.
+- 2026-12-24 AGENT-DEFAULT: Does the patch-id of the reverse of a merge commit get the same limit? → Yes. reversePatchID makes the same git calls on the same kind of content, and its result is compared with a PatchID, so both must run under the same limit. Task: #274.
+- 2026-12-24 AGENT-DEFAULT: What does the merge gate do when git runs out of memory on a change? → It refuses, and the task gets needs-owner at once instead of backoff. The failure depends on the content and would repeat on every tick without an end. This also covers ChangedPaths. Other read errors back off as before. Task: #274.
+- 2026-12-24 AGENT-DEFAULT: What does the revert step do when git runs out of memory? → It leaves the revert to the owner, as in every other case of doubt, instead of waiting on every tick. Other unreadable commits still wait. Task: #274.
+- 2026-12-24 AGENT-DEFAULT: Does a commit on which git runs out of memory count as 'not the revert' in the search on the integration branch? → No, it stays unreadable. The same function proves that a merge was not applied, so a guess could repeat a write. A reverted task that already waits for the owner reads that commit again on each tick; this is one limited git process and no write. Task: #274.
+- 2026-12-24 AGENT-DEFAULT: Is PatchID skipped after ChangedPaths has failed? → No. The call is bounded now, the log names each failed read, the gate refuses in both cases, and a memory failure goes to the owner, so it does not repeat. Task: #274.
+- 2026-12-24 AGENT-DEFAULT: Do merge-tree, cat-file and the reviewer diff get the limit too? → No. cat-file reads a blob only after a size check of 64 MiB, and the reviewer diff repeats the line diff that ChangedPaths already made under the limit. merge-tree stays without a limit: its exit code is an answer, and a limit needs new routes in the sync step and in forge-local. It is recorded as open. Task: #274.
+- 2026-12-24 AGENT-DEFAULT: Where does the scan of binary hunks check the context? → At every hunk header line, not at every line. The longest work between two checks is one pass over a patch of at most 64 MiB, and an ordinary patch pays nothing. Task: #274.
+- 2026-12-24 AGENT-DEFAULT: Where is a raw # in a local remote refused? → In forge-local when it opens the project, together with every raw ?, with the same test that the duplicate check uses. The config loader still accepts the value and compares it as written, so its behaviour does not change. Task: #274.
+
 ## 2026-12-23 Memory limit of git on an untrusted patch (Issue #269)
 
 Source: planner result of #269 (https://github.com/syllik/deep-dark-factory/issues/269#issuecomment-7998093056).
