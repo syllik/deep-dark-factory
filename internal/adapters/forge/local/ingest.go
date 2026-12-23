@@ -26,10 +26,15 @@ const (
 	reasonSuffix  = ".reason"
 )
 
+// maxRejectedNameBytes bounds an entry's own name in inbox/rejected/: it
+// leaves room for ".<k>" and ".reason" in a file name of 255 bytes.
+const maxRejectedNameBytes = 240
+
 // Rejection reasons: fixed texts that never contain file content.
 const (
 	ReasonNotRegular    = "not a regular file"
 	ReasonUnknownSuffix = "unknown suffix: want .task.md or .request.md"
+	ReasonBadName       = "file name contains a backslash or is not valid UTF-8"
 	ReasonTooLarge      = "larger than 64 KiB"
 	ReasonBadEncoding   = "not valid UTF-8"
 	ReasonNoTitle       = "first line is not a '# ' title line"
@@ -43,15 +48,22 @@ type Rejection struct {
 	Name, RejectedName, Reason string
 }
 
-// inboxKind returns the task kind a task file name's suffix stands for.
-func inboxKind(name string) (taskKind, bool) {
+// sourceFileKind returns the task kind the name of an inbox file stands for,
+// or the reason the name is refused. It is the one rule for Ingest and for the
+// source file of a stored record.
+func sourceFileKind(name string) (kind taskKind, reason string) {
 	switch {
 	case strings.HasSuffix(name, taskSuffix) && len(name) > len(taskSuffix):
-		return kindTask, true
+		kind = kindTask
 	case strings.HasSuffix(name, requestSuffix) && len(name) > len(requestSuffix):
-		return kindRequest, true
+		kind = kindRequest
+	default:
+		return "", ReasonUnknownSuffix
 	}
-	return "", false
+	if strings.HasPrefix(name, ".") || strings.ContainsAny(name, `/\`) || !utf8.ValidString(name) {
+		return "", ReasonBadName
+	}
+	return kind, ""
 }
 
 // taskFile is a parsed inbox task file.
@@ -67,9 +79,9 @@ func (f *Forge) readTaskFile(name string, info os.FileInfo) (tf taskFile, reason
 	if !info.Mode().IsRegular() {
 		return taskFile{}, ReasonNotRegular, nil
 	}
-	kind, ok := inboxKind(name)
-	if !ok {
-		return taskFile{}, ReasonUnknownSuffix, nil
+	kind, reason := sourceFileKind(name)
+	if reason != "" {
+		return taskFile{}, reason, nil
 	}
 	file, err := os.Open(f.path(inboxDir, name))
 	if err != nil {
@@ -258,14 +270,19 @@ func (f *Forge) removeInbox(name, digest string) error {
 }
 
 // reject moves inbox/name to inbox/rejected/ under the first free name and
-// writes its reason file; nothing is overwritten (agentDefault 4).
+// writes its reason file; nothing is overwritten (agentDefault 4). A name
+// over maxRejectedNameBytes is shortened there.
 func (f *Forge) reject(name, reason string) (Rejection, error) {
 	dir := f.path(inboxDir, rejectedDir)
+	base := name
+	if len(base) > maxRejectedNameBytes {
+		base = strings.ToValidUTF8(base[:maxRejectedNameBytes], "_")
+	}
 	target := ""
 	for k := 0; ; k++ {
-		cand := name
+		cand := base
 		if k > 0 {
-			cand = name + "." + strconv.Itoa(k)
+			cand = base + "." + strconv.Itoa(k)
 		}
 		free, err := freeName(dir, cand)
 		if err != nil {

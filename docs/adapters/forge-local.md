@@ -79,7 +79,7 @@ A forge-local task source ([spec §4.5](../specs/2026-11-03-ddf-v1-design.md#45-
 - **`ddf ask`:** writes `<unique>.request.md` into `inbox/` with the same format; the title is the first line of the text, truncated.
 - **Ingestion:** only the daemon ingests inbox files. It writes the numbered task record with the source file name and content digest, then deletes the file.
 - **Crash safety:** on start, an inbox file whose name and digest already have a record is deleted, never ingested twice.
-- **Rejection:** an invalid file (bad encoding, no title line, too large, unknown suffix) moves to `inbox/rejected/` with a reason file, and the operator is notified.
+- **Rejection:** an invalid file (bad encoding, no title line, too large, unknown suffix, a file name with a backslash or not valid UTF-8) moves to `inbox/rejected/` with a reason file, and the operator is notified. A name longer than 240 bytes is shortened in `inbox/rejected/`.
 - **Intake actor:** the local operator for inbox files: only `ddf` or root can write the 0700 directory, so a file's presence is the operator's intake mark. For tasks DDF creates (children, follow-ups) the intake actor is the daemon.
 - **`ddf answer`:** writes a uniquely named answer file under `answers/<n>/` with author = local operator. Read answers returns these files.
 - List candidate tasks returns the open task records.

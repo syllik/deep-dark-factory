@@ -8,7 +8,11 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
+	"syscall"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/syllik/deep-dark-factory/internal/adapters/forge/local"
 )
@@ -36,6 +40,10 @@ func TestIngest_Rules(t *testing.T) {
 		{name: "bare suffix name", file: "x.task", content: taskText("T", "B"), reason: local.ReasonUnknownSuffix},
 		{name: "symlink entry", file: "j.task.md", symlink: true, reason: local.ReasonNotRegular},
 		{name: "dot file", file: ".k.task.md", content: taskText("T", "B"), ignored: true},
+		{name: "backslash in task name", file: `a\b.task.md`, content: taskText("T", "B"), reason: local.ReasonBadName},
+		{name: "backslash in request name", file: `a\b.request.md`, content: taskText("T", "B"), reason: local.ReasonBadName},
+		{name: "backslash and unknown suffix", file: `a\b.md`, content: taskText("T", "B"), reason: local.ReasonUnknownSuffix},
+		{name: "newline in name", file: "a\nb.task.md", content: taskText("T", "B"), kind: "task"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e := newEnv(t)
@@ -208,5 +216,126 @@ func TestIngest_SameNameNewContentIsNewTask(t *testing.T) {
 	e.ingest(t, f)
 	if got := e.taskFiles(t); len(got) != 2 {
 		t.Fatalf("records = %v, want two", got)
+	}
+}
+
+// checkCounter compares the stored task counter with want.
+func checkCounter(t *testing.T, e *env, want string) {
+	t.Helper()
+	b, err := os.ReadFile(e.path("counter"))
+	if err != nil || string(b) != want+"\n" {
+		t.Errorf("counter = %q, %v; want %s", b, err, want)
+	}
+}
+
+// checkRejected compares a rejected entry and its reason file.
+func checkRejected(t *testing.T, e *env, name, content, reason string) {
+	t.Helper()
+	for n, want := range map[string]string{name: content, name + ".reason": reason + "\n"} {
+		b, err := os.ReadFile(e.path("inbox", "rejected", n))
+		if err != nil || string(b) != want {
+			t.Errorf("rejected/%q = %q, %v; want %q", n, b, err, want)
+		}
+	}
+}
+
+func TestIngest_BadNameDoesNotBlock(t *testing.T) {
+	const bad = `a\b.task.md`
+	e := newEnv(t)
+	e.open(t)
+	e.writeFile(t, "counter", []byte("5\n"))
+	content := taskText("Bad", "name")
+	e.drop(t, bad, content)
+	e.drop(t, "b.task.md", taskText("Good", "name"))
+
+	f := e.open(t)
+	for _, name := range []string{bad, "b.task.md"} {
+		if _, err := os.Lstat(e.path("inbox", name)); err != nil {
+			t.Errorf("after open: %v", err)
+		}
+	}
+	rej := e.ingest(t, f)
+	want := local.Rejection{Name: bad, RejectedName: bad, Reason: local.ReasonBadName}
+	if len(rej) != 1 || rej[0] != want {
+		t.Fatalf("rejections = %v, want %v", rej, want)
+	}
+	checkRejected(t, e, bad, string(content), local.ReasonBadName)
+	if got := e.taskFiles(t); len(got) != 1 {
+		t.Errorf("records = %v, want one", got)
+	}
+	if got := rawString(t, e.record(t, 6), "sourceFile"); got != "b.task.md" {
+		t.Errorf("record 6 source file = %q", got)
+	}
+	checkCounter(t, e, "6")
+
+	if rej := e.ingest(t, f); len(rej) != 0 {
+		t.Errorf("second ingest: rejections = %v", rej)
+	}
+	checkCounter(t, e, "6")
+}
+
+func TestIngest_LongNameRejected(t *testing.T) {
+	t.Run("same start", func(t *testing.T) {
+		e := newEnv(t)
+		f := e.open(t)
+		short := strings.Repeat("a", 240)
+		first, second := short+strings.Repeat("b", 15), short+strings.Repeat("c", 15)
+		e.drop(t, first, []byte("first"))
+		e.drop(t, second, []byte("second"))
+		e.drop(t, "z.task.md", taskText("Good", "name"))
+		rej := e.ingest(t, f)
+		want := []local.Rejection{
+			{Name: first, RejectedName: short, Reason: local.ReasonUnknownSuffix},
+			{Name: second, RejectedName: short + ".1", Reason: local.ReasonUnknownSuffix},
+		}
+		if !slices.Equal(rej, want) {
+			t.Fatalf("rejections = %v, want %v", rej, want)
+		}
+		checkRejected(t, e, short, "first", local.ReasonUnknownSuffix)
+		checkRejected(t, e, short+".1", "second", local.ReasonUnknownSuffix)
+		if got := rawString(t, e.record(t, 1), "sourceFile"); got != "z.task.md" {
+			t.Errorf("record 1 source file = %q", got)
+		}
+	})
+	for _, tc := range []struct{ name, file, rejected string }{
+		{"exactly 240 bytes", strings.Repeat("a", 240), strings.Repeat("a", 240)},
+		{"cut inside a character", strings.Repeat("a", 239) + "\u00e9" + "bcd", strings.Repeat("a", 239) + "_"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(t)
+			f := e.open(t)
+			e.drop(t, tc.file, []byte("x"))
+			rej := e.ingest(t, f)
+			want := local.Rejection{Name: tc.file, RejectedName: tc.rejected, Reason: local.ReasonUnknownSuffix}
+			if len(rej) != 1 || rej[0] != want {
+				t.Fatalf("rejections = %v, want %v", rej, want)
+			}
+			if !utf8.ValidString(rej[0].RejectedName) {
+				t.Errorf("rejected name is not valid UTF-8: %q", rej[0].RejectedName)
+			}
+			checkRejected(t, e, tc.rejected, "x", local.ReasonUnknownSuffix)
+		})
+	}
+}
+
+func TestIngest_InvalidUTF8Name(t *testing.T) {
+	const name = "a\xff.task.md"
+	e := newEnv(t)
+	f := e.open(t)
+	content := taskText("Bad", "name")
+	if err := os.WriteFile(e.path("inbox", name), content, 0o600); err != nil {
+		if errors.Is(err, syscall.EILSEQ) {
+			t.Skip("the file system refuses names that are not valid UTF-8")
+		}
+		t.Fatal(err)
+	}
+	rej := e.ingest(t, f)
+	want := local.Rejection{Name: name, RejectedName: name, Reason: local.ReasonBadName}
+	if len(rej) != 1 || rej[0] != want {
+		t.Fatalf("rejections = %q, want %q", rej, want)
+	}
+	checkRejected(t, e, name, string(content), local.ReasonBadName)
+	if got := e.taskFiles(t); len(got) != 0 {
+		t.Errorf("records written: %v", got)
 	}
 }
