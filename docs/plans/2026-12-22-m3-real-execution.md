@@ -2,7 +2,7 @@
 
 Purpose: the task-by-task plan for milestone M3: real agents in real, isolated containers, driven by the daemon through `forge-local`.
 
-Status: accepted (Issue #207, PR #213); extended by Issue #223 with the findings of the M2 milestone audit and by Issue #232 with review points and owner decision D4; made more precise on limits, requeue and provider rows by Issue #238, and on credential failures, limit events and closed reverts by Issue #245, on the repeated review of Task 28b by Issue #251, on the merged state of a change by Issue #253, on the audit before the first real run by Issue #258, and on the outcomes of a forge write by Issue #226; 13 of the 16 owner decisions are made, D19, D21 and D24 are open ([Owner decisions](#owner-decisions))
+Status: accepted (Issue #207, PR #213); extended by Issue #223 with the findings of the M2 milestone audit and by Issue #232 with review points and owner decision D4; made more precise on limits, requeue and provider rows by Issue #238, and on credential failures, limit events and closed reverts by Issue #245, on the repeated review of Task 28b by Issue #251, on the merged state of a change by Issue #253, on the audit before the first real run by Issue #258, on the outcomes of a forge write by Issue #226, and on dependencies between tasks by Issue #229; 13 of the 16 owner decisions are made, D19, D21 and D24 are open ([Owner decisions](#owner-decisions))
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking. Subagents never commit, push or change GitHub; the orchestrator session commits, opens PRs and closes Issues. Every task runs by [manual mode](../orchestrator/manual-mode.md) and the owner merges. Code follows the [code conventions](../development/code-conventions.md).
 
@@ -66,7 +66,8 @@ Re-adoption, drain and internal events are M3 content by owner decision (`.ai/de
 | F10: the fakes are kinder than reality | 7 (strict `Run`), 43 (failing fakes, crash matrix), 36 (test time limit) | 7, 43, 36 |
 | F12, scratch part | 31 | 31 |
 | F2, F8 | done in #226, before `forge-github`; not M3 work | - |
-| F5, F14 (#227); F11 (#229); F13 and the rest of F12 (#50) | not M3 work, see [point 4](#4-what-moves-out-of-m3) | - |
+| F5, F14 (#227); F13 and the rest of F12 (#50) | not M3 work, see [point 4](#4-what-moves-out-of-m3) | - |
+| F11 (#229) | decided per item in [spec §14.2](../specs/2026-11-03-ddf-v1-design.md#142-documented-behaviour-without-code): dependencies in 29b, the rest in M4 | 29b |
 
 ## Global Constraints
 
@@ -311,7 +312,7 @@ Teardown becomes a **sweep** at each tick ("which finished runs and tasks still 
 | Unknown outcome of a forge write (F2, F8) | done in #226, before `forge-github` | a write is applied, proven not applied or unknown; every tick reconciles an unknown one. Task 42 never guesses one |
 | Steps that wait forever without a flag, two rules for passed checks (#227: F5, F14) | the M4 entry at the latest | a record does not disappear from `forge-local` by itself |
 | Task text stored at intake (#228: F9) | before `forge-github` | on `forge-local` only the local operator writes tasks. Task 14 prepares the place |
-| Documented lifecycle behaviour without code (#229: F11) | per item, decided there | Task 29b passes the Planner's `dependsOn` to the scheduler; children of a DECOMPOSE still get no dependencies |
+| Documented lifecycle behaviour without code (#229: F11) | M4, except dependencies (Task 29b) | decided per item in [spec §14.2](../specs/2026-11-03-ddf-v1-design.md#142-documented-behaviour-without-code) |
 | One store for several projects (F7) | M5, a question to settle before a second project is connected | `ListTasks` has no project filter (`daemon/closed.go:19-36`, `daemon/revert.go:78`), so two engines on one store would meet each other's tasks: with `forge-local` the read of a foreign task's state is an error and ends the tick (#253). M3 runs one project |
 
 Kept, because an exit criterion or a named M3 probe needs them: the hermetic CLI probes, the run log (opencode `UnknownError` needs its stderr, `spec:491`).
@@ -558,7 +559,7 @@ The failing forge and store fakes and the crash matrix of F10 are Task 43, to ke
 **Risk class:** `sensitive` with D16, else **raise** (the injection boundary). **Depends on:** 13.
 
 - [ ] **Step 1:** One typed input per role; output is the text plus a manifest (section, source, bytes, truncated).
-- [ ] **Step 2:** Sections: task, profile, `AGENTS.md`, referenced files, open tasks, agent defaults, diff and checks, findings, owner answers, limits. Repository content comes through a small reader at one integration commit.
+- [ ] **Step 2:** Sections: task, profile, `AGENTS.md`, referenced files, open tasks with title and task key (the keys are what `dependsOn` names, Task 29b), agent defaults, diff and checks, findings, owner answers, limits. Repository content comes through a small reader at one integration commit.
 - [ ] **Step 3:** Untrusted blocks with fixed markers; look-alikes inside content are neutralised.
 - [ ] **Step 4:** Referenced files without a model: paths named in the task or spec, regular files only, sorted. Byte budgets. A diff that does not fit is a refusal, never a silent cut.
 - [ ] **Step 5:** The task text (title and body) is an input value; the builder never reads the forge, and the manifest holds the digest of the text. Today the body is read again on every tick and goes into every brief (`daemon/tick.go:343`, `fixing.go:74`, `review.go:343`, `sync.go:225`, `81bf3b1`; `publishstop.go:182`). In M3 the caller still passes the text it has just read. #228 can later pass a copy stored at intake without a change here (audit F9).
@@ -759,13 +760,14 @@ The local gate and `forge-local` checks still block the engine (`publisher.go:22
 
 ### Task 29b: Daemon: admission for every agent run
 
-**Files:** Modify `internal/daemon/{tick,loop,inflight}.go`. Tests.
+**Files:** Modify `internal/daemon/{tick,loop,inflight,children}.go`. Tests.
 **Risk class:** `standard`; **raise**. **Depends on:** 29a, 41.
 
-- [ ] **Step 1:** Every agent run asks for admission: planning, initial, correction, CI-fix, sync, review, and a task already in `running` that must run again. Today only `ready` tasks ask (`daemon/tick.go:218-234`). A task that waits because every entry cools asks for no admission until the earliest reset, so it takes no run place for days.
-- [ ] **Step 2:** Pass dependencies to the scheduler. The field exists (`scheduler/scheduler.go:24-25`), but `schedule` never fills it; `dependsOn` is stored at `daemon/tick.go:385` and never read. Unknown keys hold the task and are reported. This is one item of #229; children of a DECOMPOSE still get no dependencies.
-- [ ] **Step 3:** Pass the number of runs in flight, so that more than one can run.
-- [ ] **Verify:** verify; one test per purpose; a dependent task waits until the other is done; two tasks never exceed the cap; a task whose entries all cool takes no run place, and asks again after the earliest reset.
+- [ ] **Step 1:** Every agent run asks for admission: planning, initial, correction, CI-fix, sync, review, and a task already in `running` that must run again. Today only `ready` tasks ask (`daemon/tick.go:218-234`). A task that waits because every entry cools asks for no admission until the earliest reset, so it takes no run place for days. A parent with a stored children plan starts no agent run, so it asks for no admission.
+- [ ] **Step 2:** Pass dependencies to the scheduler. The field exists (`scheduler/scheduler.go:24-25`), but `schedule` never fills it; `dependsOn` is stored at `daemon/tick.go:385` and never read. The entries are the task keys that the brief lists (Task 14). The state of a dependency is read from the store, not from the candidates of the tick: `Decide` counts only tasks of its input as done, and a done task leaves the list when its forge task closes, so its dependents would wait forever. An unknown key, a cycle, a dependency on the task itself and a dependency that left the conveyor hold the task and are reported. So does a dependency on a decomposed parent, which is never done before M4 (spec §14.2).
+- [ ] **Step 3:** Children of a DECOMPOSE form a chain. `createChildren` stores on each child a dependency on the key of the child before it in the plan, on a repaired child too; the first child has none. No schema and no prompt changes.
+- [ ] **Step 4:** Pass the number of runs in flight, so that more than one can run.
+- [ ] **Verify:** verify; one test per purpose; a dependent task waits until the other is done; a dependency that is done and whose forge task is closed releases the dependent task; each held case of Step 2 (an unknown key, a cycle, the task itself, a dependency that left the conveyor, a decomposed parent) is reported; the second child starts only after the first is done, also after a restart between the creation of the two; a parent with a children plan takes no run place; two tasks never exceed the cap; a task whose entries all cool takes no run place, and asks again after the earliest reset.
 
 ### Task 42: Daemon: requeue a flagged task, attention records
 

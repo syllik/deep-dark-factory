@@ -159,7 +159,7 @@ planning:
 
 ### `change`
 
-- `branch`: branch name pattern for changes. `{type}` is the Conventional Commits type of the change (`feat`, `fix`, `docs`, `refactor`, `test`, `ci`, `chore`), `{n}` the task number, `{slug}` a short kebab-case slug.
+- `branch`: branch name pattern for changes. `{type}` is the Conventional Commits type of the change (`feat`, `fix`, `docs`, `refactor`, `test`, `ci`, `chore`), `{n}` the task number, `{slug}` a short kebab-case slug. Until M4 only the revert branches of `forge-local` use the pattern, and `forge-local` refuses to start without it; a normal change uses the branch name in [lifecycle.md](../concepts/lifecycle.md#revert) ([spec §14.2](../specs/2026-11-03-ddf-v1-design.md#142-documented-behaviour-without-code)).
 - `merge`: merge method; only `squash` (default).
 - `template`: optional change (PR/MR) body template, e.g. `.ddf/change-template.md`. The Publisher fills it; agent text goes only into the sanitized section.
 
