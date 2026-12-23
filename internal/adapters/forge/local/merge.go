@@ -18,7 +18,9 @@ import (
 // for the merge commit and its SHA is returned. A merged change named with
 // its head returns the stored merge SHA with no write. The check order is
 // Task 10c agentDefault 7.
-func (f *Forge) Merge(ctx context.Context, mode ports.WriteMode, changeID, headSHA string) (string, error) {
+func (f *Forge) Merge(ctx context.Context, mode ports.WriteMode, changeID, headSHA string) (_ string, err error) {
+	var w writeOutcome
+	defer w.classify(&err)
 	live, err := f.guard(mode, "Merge", "changeId", changeID, "headSha", headSHA)
 	if err != nil || !live {
 		return "", err
@@ -96,8 +98,12 @@ func (f *Forge) Merge(ctx context.Context, mode ports.WriteMode, changeID, headS
 	if err := f.checkChangeTipLocked(ctx, r.Branch, headSHA); err != nil {
 		return "", fmt.Errorf("merge: %w", err)
 	}
+	w.begin()
 	if err := f.pushLease(ctx, merge, f.cfg.IntegrationBranch, base); err != nil {
-		return "", fmt.Errorf("merge: %w", f.classifyMergePushLocked(ctx, err, r.Branch, headSHA, base))
+		if err := f.classifyMergePushLocked(ctx, err, merge, base); err != nil {
+			return "", fmt.Errorf("merge: %w", err)
+		}
+		f.cfg.Logger.Warn("forge-local push landed without an answer", "changeId", r.ID, "sha", merge)
 	}
 	r.State, r.MergeSHA = changeMerged, merge
 	if err := f.storeChange(r); err != nil {
@@ -161,12 +167,13 @@ func (f *Forge) checkMergeableLocked(ctx context.Context, base, head string) err
 }
 
 // classifyMergePushLocked attributes a failed merge push (Task 10c
-// agentDefault 8). An error that is not a git exit is returned as is. A
-// refused push is classified by a fetch and a re-read of the tips: a moved
-// integration branch wraps ports.ErrBehindBase, else a moved change head wraps
-// ports.ErrHeadMoved, else the push error is returned. The caller holds
-// f.mu.
-func (f *Forge) classifyMergePushLocked(ctx context.Context, pushErr error, branch, head, base string) error {
+// agentDefault 8); nil means that the push landed and only its answer was
+// lost. An error that is not a git exit is returned as is. Otherwise a fetch
+// and the integration tip decide: a tip that is or contains merge is a landed
+// push, any other moved tip wraps ports.ErrBehindBase. A tip still at base
+// proves nothing about a push whose answer was lost, so the push error is
+// returned, also when the change head moved. The caller holds f.mu.
+func (f *Forge) classifyMergePushLocked(ctx context.Context, pushErr error, merge, base string) error {
 	if !isCommandError(pushErr) {
 		return pushErr
 	}
@@ -177,14 +184,15 @@ func (f *Forge) classifyMergePushLocked(ctx context.Context, pushErr error, bran
 	if err != nil {
 		return errors.Join(pushErr, err)
 	}
-	if tip != base {
-		return fmt.Errorf("integration branch moved from %s to %s: %w", base, tip, ports.ErrBehindBase)
+	if tip == base {
+		return pushErr
 	}
-	if err := f.checkChangeTipLocked(ctx, branch, head); err != nil {
-		if errors.Is(err, ports.ErrHeadMoved) {
-			return err
-		}
+	landed, err := f.containsCommit(ctx, tip, merge)
+	if err != nil {
 		return errors.Join(pushErr, err)
 	}
-	return pushErr
+	if !landed {
+		return fmt.Errorf("integration branch moved from %s to %s: %w", base, tip, ports.ErrBehindBase)
+	}
+	return nil
 }

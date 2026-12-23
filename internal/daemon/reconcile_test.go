@@ -99,6 +99,10 @@ func TestTick_UnrecordedMerge(t *testing.T) {
 			r.failTick(t)
 			r.cs.failResolve = ""
 		}},
+		{"lost answer", func(t *testing.T, r *rerunEnv) {
+			r.fault.loseMerge = true
+			r.failTick(t)
+		}},
 		{"record error", func(t *testing.T, r *rerunEnv) {
 			r.cs.failChange = true
 			r.failTick(t)
@@ -302,6 +306,17 @@ func TestTick_PendingUpdateBranch(t *testing.T) {
 			t.Errorf("stored change = %+v, want the old head and no base merge", c)
 		}
 	})
+	t.Run("branch moved, record still at the old head", func(t *testing.T) {
+		r := atMerge(t)
+		old := storedChange(t, r.engEnv, r.key)
+		pushBase(t, r.engEnv, map[string]string{"other.txt": "other\n"})
+		r.crash(t, "after create update-branch")
+		humanSync(t, r, nil)
+		editChangeRecord(t, r.engEnv, old.ID, "headSha", old.HeadSHA)
+		r.restart(t, nil)
+		wantOwner(t, r.next(t), model.TaskStateMerge)
+		r.wantIntents(t, model.IntentOperationUpdateBranch, "pending")
+	})
 }
 
 // A base merge the forge answered but the store lost is recorded as DDF's own.
@@ -462,9 +477,9 @@ func TestTick_RevertIntentEnds(t *testing.T) {
 			t.Errorf("flag lines = %d, want 1", n)
 		}
 	})
-	t.Run("another open change", func(t *testing.T) {
-		r := redOnce(t)
-		r.crash(t, "before resolve revert")
+	// moveRevert adds a commit to the open revert change on the forge.
+	moveRevert := func(t *testing.T, r *rerunEnv) {
+		t.Helper()
 		info, found, err := r.forge.FindChangeByTaskKey(t.Context(), r.key)
 		if err != nil || !found {
 			t.Fatalf("forge change: %v, %v", found, err)
@@ -477,6 +492,26 @@ func TestTick_RevertIntentEnds(t *testing.T) {
 		engGit(t, r.git, work, "commit", "-q", "-m", "more")
 		engGit(t, r.git, work, "push", "-q", "origin", "HEAD:refs/heads/"+info.Branch)
 		editChangeRecord(t, r.engEnv, info.ID, "headSha", engGit(t, r.git, work, "rev-parse", "HEAD"))
+	}
+	t.Run("moved after the resolve", func(t *testing.T) {
+		r := redOnce(t)
+		sha := r.lastMerge(t)
+		r.crash(t, "after resolve revert")
+		moveRevert(t, r)
+		r.restartNow(t, nil)
+		wantOwner(t, r.next(t), model.TaskStateDone)
+		r.wantIntents(t, op, "succeeded")
+		if n := r.forgeWrites(op); n != 1 {
+			t.Errorf("revert calls = %d, want 1", n)
+		}
+		if n := len(logLines(r.logs, "task flagged", sha)); n != 1 {
+			t.Errorf("flag lines naming the merge commit = %d, want 1; logs:\n%s", n, r.logs.String())
+		}
+	})
+	t.Run("another open change", func(t *testing.T) {
+		r := redOnce(t)
+		r.crash(t, "before resolve revert")
+		moveRevert(t, r)
 		r.restart(t, nil)
 		wantOwner(t, r.next(t), model.TaskStateDone)
 		r.wantIntents(t, op, "pending")

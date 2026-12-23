@@ -129,3 +129,30 @@ func TestAgentFailure_ErrorsAs(t *testing.T) {
 		t.Fatalf("errors.As did not find *AgentFailure in %v", err)
 	}
 }
+
+func TestErrNotApplied_TypedRefusals(t *testing.T) {
+	refusals := map[string]error{
+		"head moved":       ports.ErrHeadMoved,
+		"behind base":      ports.ErrBehindBase,
+		"workflow changed": ports.ErrWorkflowChanged,
+		"revert conflict":  ports.ErrRevertConflict,
+		"sync conflict":    &ports.SyncConflictError{Paths: []string{"a"}},
+	}
+	for name, err := range refusals {
+		t.Run(name, func(t *testing.T) {
+			if !errors.Is(fmt.Errorf("write: %w", err), ports.ErrNotApplied) {
+				t.Errorf("%v is not ErrNotApplied", err)
+			}
+			for other, o := range refusals {
+				if other != name && errors.Is(err, o) {
+					t.Errorf("%v also matches %q", err, other)
+				}
+			}
+		})
+	}
+	for _, err := range []error{context.Canceled, context.DeadlineExceeded, errors.New("boom")} {
+		if errors.Is(err, ports.ErrNotApplied) {
+			t.Errorf("%v is ErrNotApplied, want unknown", err)
+		}
+	}
+}

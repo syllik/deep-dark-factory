@@ -21,7 +21,9 @@ import (
 // write. A conflict returns *ports.SyncConflictError and a changed project
 // profile wraps ports.ErrWorkflowChanged, both with no write. The check order is
 // Task 10c agentDefault 13.
-func (f *Forge) UpdateBranchFromBase(ctx context.Context, mode ports.WriteMode, changeID string) (string, error) {
+func (f *Forge) UpdateBranchFromBase(ctx context.Context, mode ports.WriteMode, changeID string) (_ string, err error) {
+	var w writeOutcome
+	defer w.classify(&err)
 	live, err := f.guard(mode, "UpdateBranchFromBase", "changeId", changeID)
 	if err != nil || !live {
 		return "", err
@@ -88,8 +90,12 @@ func (f *Forge) UpdateBranchFromBase(ctx context.Context, mode ports.WriteMode, 
 	default:
 		return "", fmt.Errorf("update branch from base: unexpected sync outcome %T", outcome)
 	}
+	w.begin()
 	if err := f.pushLease(ctx, merge, r.Branch, oldHead); err != nil {
-		return "", fmt.Errorf("update branch from base: %w", f.classifySyncPushLocked(ctx, err, r.Branch, oldHead))
+		if err := f.classifySyncPushLocked(ctx, err, r.Branch, merge, oldHead); err != nil {
+			return "", fmt.Errorf("update branch from base: %w", err)
+		}
+		f.cfg.Logger.Warn("forge-local push landed without an answer", "changeId", r.ID, "sha", merge)
 	}
 	r.HeadSHA = merge
 	if err := f.storeChange(r); err != nil {
@@ -113,22 +119,34 @@ func (f *Forge) UpdateBranchFromBase(ctx context.Context, mode ports.WriteMode, 
 }
 
 // classifySyncPushLocked attributes a failed base-sync push (Task 10c
-// agentDefault 8). An error that is not a git exit is returned as is. A
-// refused push is classified by a fetch and a re-read of the change tip: a
-// tip other than the old head wraps ports.ErrHeadMoved, else the push
-// error is returned. The caller holds f.mu.
-func (f *Forge) classifySyncPushLocked(ctx context.Context, pushErr error, branch, oldHead string) error {
+// agentDefault 8); nil means that the push landed and only its answer was
+// lost. An error that is not a git exit is returned as is. Otherwise a fetch
+// and the change tip decide: a tip at merge is a landed push; a tip still at
+// oldHead, or one that contains merge, returns the push error; any other tip
+// wraps ports.ErrHeadMoved. The caller holds f.mu.
+func (f *Forge) classifySyncPushLocked(ctx context.Context, pushErr error, branch, merge, oldHead string) error {
 	if !isCommandError(pushErr) {
 		return pushErr
 	}
 	if err := f.cfg.Git.Fetch(ctx, f.cfg.CloneDir); err != nil {
 		return errors.Join(pushErr, err)
 	}
-	if err := f.checkChangeTipLocked(ctx, branch, oldHead); err != nil {
-		if errors.Is(err, ports.ErrHeadMoved) {
-			return err
-		}
+	tip, err := f.branchTipLocked(ctx, branch)
+	if err != nil {
 		return errors.Join(pushErr, err)
 	}
-	return pushErr
+	switch tip {
+	case merge:
+		return nil
+	case oldHead:
+		return pushErr
+	}
+	landed, err := f.containsCommit(ctx, tip, merge)
+	if err != nil {
+		return errors.Join(pushErr, err)
+	}
+	if landed {
+		return fmt.Errorf("branch %q moved on from the merge %s to %s: %w", branch, merge, tip, pushErr)
+	}
+	return fmt.Errorf("branch %q moved from %s to %s: %w", branch, oldHead, tip, ports.ErrHeadMoved)
 }

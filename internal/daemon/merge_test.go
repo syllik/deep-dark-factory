@@ -28,12 +28,20 @@ type faultForge struct {
 	ports.Forge
 	mu         sync.Mutex
 	mergeErr   error // returned by every Merge when set
+	loseMerge  bool  // the next Merge is applied, but its answer is lost
 	closeFails int   // CloseTask calls still to fail
 }
 
 func (f *faultForge) Merge(ctx context.Context, mode ports.WriteMode, changeID, headSHA string) (string, error) {
 	if f.mergeErr != nil {
 		return "", f.mergeErr
+	}
+	if f.loseMerge {
+		f.loseMerge = false
+		if _, err := f.Forge.Merge(ctx, mode, changeID, headSHA); err != nil {
+			return "", err
+		}
+		return "", errors.New("injected lost answer")
 	}
 	return f.Forge.Merge(ctx, mode, changeID, headSHA)
 }
@@ -265,17 +273,23 @@ func TestTick_MergeResumesCloseAfterError(t *testing.T) {
 	if c.MergeSHA == "" || c.MergedAt == nil || c.Open {
 		t.Fatalf("stored change = %+v, want merged", c)
 	}
-	if pending, err := e.store.PendingIntents(t.Context()); err != nil || len(pending) != 0 {
-		t.Fatalf("pending intents = %v, %v; want none (the failed close is resolved)", pending, err)
+	if pending, err := e.store.PendingIntents(t.Context()); err != nil || len(pending) != 1 {
+		t.Fatalf("pending intents = %v, %v; want the close with an unknown outcome", pending, err)
 	}
 	if cands, err := e.forge.ListCandidateTasks(t.Context()); err != nil || len(cands) != 1 {
 		t.Fatalf("candidates = %v, %v; want the still open forge task", cands, err)
 	}
 
-	// The next tick closes the forge task of the done task.
-	if err := e.engine.Tick(t.Context()); err != nil {
+	// The forge task is closed again only once the first close is proven not
+	// applied.
+	mustTick(t, e.engine)
+	if n := countCreates(e, model.IntentOperationCloseTask); n != 1 {
+		t.Errorf("close-task intents of a young intent = %d, want 1", n)
+	}
+	if err := e.clock.Advance(unprovenAfter); err != nil {
 		t.Fatal(err)
 	}
+	mustTick(t, e.engine)
 	if task, err = e.store.GetTask(t.Context(), task.Key); err != nil {
 		t.Fatal(err)
 	}
@@ -298,6 +312,56 @@ func TestTick_MergeResumesCloseAfterError(t *testing.T) {
 	if tip := mainTip(t, e); tip != c.MergeSHA {
 		t.Errorf("bare main = %s, want merge sha %s", tip, c.MergeSHA)
 	}
+}
+
+// A merge whose error has no class is made again only after it is proven not
+// applied and the gate judged the change again.
+func TestTick_MergeUnknownOutcome(t *testing.T) {
+	const op = model.IntentOperationMerge
+	failed := func(t *testing.T) *rerunEnv {
+		t.Helper()
+		r := atMerge(t)
+		r.fault.mergeErr = errors.New("injected merge fault")
+		r.failTick(t)
+		r.fault.mergeErr = nil
+		for range 4 {
+			r.next(t)
+			r.wantState(t, model.TaskStateMerge)
+			r.wantIntents(t, op, "pending")
+		}
+		return r
+	}
+	t.Run("merged again", func(t *testing.T) {
+		r := failed(t)
+		r.next(t)
+		r.wantState(t, model.TaskStateDone)
+		r.wantIntents(t, op, "failed not-applied", "succeeded")
+		if c := storedChange(t, r.engEnv, r.key); c.MergeSHA != mainTip(t, r.engEnv) {
+			t.Errorf("stored change = %+v, want merged", c)
+		}
+	})
+	t.Run("paused", func(t *testing.T) {
+		r := failed(t)
+		if err := r.engine.Pause(t.Context(), "test"); err != nil {
+			t.Fatal(err)
+		}
+		for range 3 {
+			r.next(t)
+		}
+		r.wantState(t, model.TaskStateMerge)
+		r.wantIntents(t, op, "failed not-applied")
+	})
+	t.Run("refused by the gate", func(t *testing.T) {
+		r := failed(t)
+		editChangeRecord(t, r.engEnv, storedChange(t, r.engEnv, r.key).ID, "draft", true)
+		for range 3 {
+			r.next(t)
+		}
+		if got := getTask(t, r.engEnv, r.key); !slices.Equal(got.Flags, []model.TaskFlag{model.TaskFlagHold}) {
+			t.Errorf("flags = %v, want hold", got.Flags)
+		}
+		r.wantIntents(t, op, "failed not-applied")
+	})
 }
 
 // stateAtClose records the stored task state at every CloseTask call.
@@ -423,6 +487,9 @@ func TestTick_SecondMergeResumesCloseAfterError(t *testing.T) {
 	}
 	if task := getTask(t, r.engEnv, r.key); task.State != model.TaskStateDone {
 		t.Fatalf("task = %s, want done", task.State)
+	}
+	if err := r.clock.Advance(unprovenAfter); err != nil {
+		t.Fatal(err)
 	}
 	r.next(t)
 	r.wantSecondDone(t)

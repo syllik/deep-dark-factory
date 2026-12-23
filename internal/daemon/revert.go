@@ -73,11 +73,12 @@ type mergeCommit struct {
 // paused is the tick's pause read: while paused no check run starts, but an
 // in-flight revert still converges. Commits DDF did not merge are never read,
 // so a human merge is never attributed, with the one exception in
-// daemonMerged. Any error ends the tick, except a failed revert, which flags
-// the task for the owner, and inconsistent stored changes of a parked task: one
-// that is not in done, has needs-owner or has a pending intent. Those are
-// logged and skipped, so the merge of its revert is not watched until the rows
-// are repaired.
+// daemonMerged. Any error ends the tick, except a refused revert, which flags
+// the task for the owner, a revert with an unknown outcome, which waits for
+// reconcile, and inconsistent stored changes of a parked task: one that is not
+// in done, has needs-owner or has a pending intent. Those are logged and
+// skipped, so the merge of its revert is not watched until the rows are
+// repaired.
 func (e *Engine) revertScan(ctx context.Context, paused bool) error {
 	if e.settings.Mode != ports.WriteModeLive {
 		return nil
@@ -215,32 +216,40 @@ func (e *Engine) mergeCIReruns(ctx context.Context) (map[string]bool, error) {
 // within the window. It reports whether the task was flagged.
 func (e *Engine) flagOrphanRevert(ctx context.Context, mc mergeCommit) (bool, error) {
 	sha := mc.change.MergeSHA
-	intents, err := e.deps.Store.ListIntents(ctx, mc.task.Key)
-	if err != nil {
+	in, found, err := e.succeededRevert(ctx, mc.task.Key, sha)
+	if err != nil || !found || in.CreatedAt.Before(*mc.change.MergedAt) {
 		return false, err
 	}
-	for _, in := range intents {
-		if in.Operation != model.IntentOperationRevert || in.Status != model.IntentStatusSucceeded || in.DryRun ||
-			in.CreatedAt.Before(*mc.change.MergedAt) {
+	reason := fmt.Sprintf("revert change %s of merge commit %s opened on the forge but not recorded within the 24 h window",
+		in.ObjectID, sha)
+	e.deps.Logger.Warn("unrecorded revert change; task needs the owner", "key", string(mc.task.Key),
+		"mergeSha", sha, "changeId", in.ObjectID)
+	if _, err := e.apply(ctx, mc.task, *ownerOutcome(statusOf(mc.task), reason), nil); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// succeededRevert returns the last succeeded live revert intent of merge commit
+// sha of the task of key.
+func (e *Engine) succeededRevert(ctx context.Context, key model.TaskKey, sha string) (model.Intent, bool, error) {
+	intents, err := e.deps.Store.ListIntents(ctx, key)
+	if err != nil {
+		return model.Intent{}, false, err
+	}
+	for _, in := range slices.Backward(intents) {
+		if in.Operation != model.IntentOperationRevert || in.Status != model.IntentStatusSucceeded || in.DryRun {
 			continue
 		}
 		var args revertArgs
 		if err := json.Unmarshal(in.Args, &args); err != nil {
-			return false, fmt.Errorf("revert intent %s args: %w", in.ID, err)
+			return model.Intent{}, false, fmt.Errorf("revert intent %s args: %w", in.ID, err)
 		}
-		if args.MergeSHA != sha {
-			continue
+		if args.MergeSHA == sha {
+			return in, true, nil
 		}
-		reason := fmt.Sprintf("revert change %s of merge commit %s opened on the forge but not recorded within the 24 h window",
-			in.ObjectID, sha)
-		e.deps.Logger.Warn("unrecorded revert change; task needs the owner", "key", string(mc.task.Key),
-			"mergeSha", sha, "changeId", in.ObjectID)
-		if _, err := e.apply(ctx, mc.task, *ownerOutcome(statusOf(mc.task), reason), nil); err != nil {
-			return false, err
-		}
-		return true, nil
 	}
-	return false, nil
+	return model.Intent{}, false, nil
 }
 
 // daemonMerged reports whether DDF itself merged change c: a succeeded live
@@ -388,16 +397,17 @@ func (e *Engine) pauseRevertRed(ctx context.Context, sha, detail string, now tim
 // openRevert opens the revert change of merge commit sha of t through the
 // revert intent, stores it as a change of kind revert and resumes at the
 // reopen step. A revert change that is already open but not stored is adopted
-// without a write (adoptRevert). A failed revert flags t for the owner, stores
-// no change and reports done false with no error, so the scan goes on; so does,
-// without a flag, a revert whose intent stays pending.
+// without a write (adoptRevert); when an earlier revert write succeeded but its
+// change cannot be adopted, t goes to the owner without a second write. A
+// refused revert flags t for the owner, stores no change and reports done false
+// with no error, so the scan goes on; so does, without a flag, a revert whose
+// intent stays pending: reconcile decides it.
 func (e *Engine) openRevert(ctx context.Context, t model.Task, sha string) (done bool, err error) {
 	v, err := e.adoptRevert(ctx, t.Key, sha)
 	if err != nil && !errors.Is(err, errUnreadableCommit) {
 		return false, err
 	}
 	if err != nil {
-		// The forge decides about the revert write below.
 		e.deps.Logger.Warn("open change of the task cannot be read", "key", string(t.Key), "mergeSha", sha, "err", err)
 	}
 	if err == nil && v.status == model.IntentStatusSucceeded {
@@ -406,9 +416,16 @@ func (e *Engine) openRevert(ctx context.Context, t model.Task, sha string) (done
 		}
 		return true, nil
 	}
+	if in, found, err := e.succeededRevert(ctx, t.Key, sha); err != nil {
+		return false, err
+	} else if found {
+		reason := fmt.Sprintf("revert change %s of merge commit %s was opened but cannot be adopted", in.ObjectID, sha)
+		_, err := e.apply(ctx, t, *ownerOutcome(statusOf(t), reason), nil)
+		return false, err
+	}
 	info, err := e.intents.Forge(e.deps.Forge).Revert(ctx, t.Key, sha)
 	if errors.Is(err, errIntentPending) {
-		e.deps.Logger.Warn("the outcome of the revert is not recorded; its intent is reconciled later", "key", string(t.Key), "mergeSha", sha, "err", err)
+		e.deps.Logger.Warn("the outcome of the revert is unknown or not recorded; its intent is reconciled later", "key", string(t.Key), "mergeSha", sha, "err", err)
 		return false, nil
 	}
 	if err != nil {

@@ -2,6 +2,7 @@ package daemon_test
 
 import (
 	"bytes"
+	"errors"
 	"log/slog"
 	"path/filepath"
 	"strings"
@@ -74,6 +75,10 @@ func TestGitPusher_LeasedPush(t *testing.T) {
 		if (err != nil) != s.wantErr {
 			t.Errorf("%s: err = %v, want error %v", s.name, err, s.wantErr)
 		}
+		// The branch may be at the pushed commit, so git push proves nothing.
+		if errors.Is(err, ports.ErrNotApplied) {
+			t.Errorf("%s: err = %v is ErrNotApplied, want unknown", s.name, err)
+		}
 		if got := p.tip(t, branch); got != s.wantTip {
 			t.Errorf("%s: remote tip = %q, want %q", s.name, got, s.wantTip)
 		}
@@ -120,8 +125,8 @@ func TestGitPusher_RefusesInvalidRequests(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			r := ok
 			c.mut(&r)
-			if err := pu.Push(t.Context(), c.mode, r); err == nil {
-				t.Error("Push succeeded, want error")
+			if err := pu.Push(t.Context(), c.mode, r); !errors.Is(err, ports.ErrNotApplied) {
+				t.Errorf("Push error = %v, want ErrNotApplied", err)
 			}
 		})
 	}

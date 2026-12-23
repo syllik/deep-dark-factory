@@ -289,7 +289,9 @@ func (f *Forge) FindTaskByKey(ctx context.Context, key model.TaskKey) (source mo
 // CreateTask writes an open task record carrying the ddf:task-key marker of
 // t.Key, or returns the source of the existing record with that marker
 // (agentDefault 11).
-func (f *Forge) CreateTask(ctx context.Context, mode ports.WriteMode, t ports.NewTask) (model.TaskSource, error) {
+func (f *Forge) CreateTask(ctx context.Context, mode ports.WriteMode, t ports.NewTask) (_ model.TaskSource, err error) {
+	var w writeOutcome
+	defer w.classify(&err)
 	live, err := f.guard(mode, "CreateTask", "key", string(t.Key))
 	if err != nil || !live {
 		return model.TaskSource{}, err
@@ -319,6 +321,11 @@ func (f *Forge) CreateTask(ctx context.Context, mode ports.WriteMode, t ports.Ne
 			return f.source(r), nil
 		}
 	}
+	// A bad counter is a refusal, so it is read before the write begins.
+	if _, err := f.readCounter(); err != nil {
+		return model.TaskSource{}, fmt.Errorf("create task: %w", err)
+	}
+	w.begin()
 	r, err := f.createRecord(taskRecord{
 		Kind:      string(kindTask),
 		Title:     t.Title,
@@ -347,7 +354,9 @@ func (f *Forge) ReopenTask(ctx context.Context, mode ports.WriteMode, source mod
 	return f.setState(ctx, mode, "ReopenTask", source, stateOpen, comment)
 }
 
-func (f *Forge) setState(ctx context.Context, mode ports.WriteMode, method string, source model.TaskSource, state taskState, body string) error {
+func (f *Forge) setState(ctx context.Context, mode ports.WriteMode, method string, source model.TaskSource, state taskState, body string) (err error) {
+	var w writeOutcome
+	defer w.classify(&err)
 	live, err := f.guard(mode, method, "sourceKind", source.SourceKind, "sourceId", source.SourceID)
 	if err != nil || !live {
 		return err
@@ -365,6 +374,7 @@ func (f *Forge) setState(ctx context.Context, mode ports.WriteMode, method strin
 	if body != "" {
 		r.Comments = append(r.Comments, comment{Body: body, Author: string(actorDaemon), Time: f.cfg.Clock.Now()})
 	}
+	w.begin()
 	if err := f.storeTask(r); err != nil {
 		return fmt.Errorf("%s: %w", method, err)
 	}
@@ -373,7 +383,9 @@ func (f *Forge) setState(ctx context.Context, mode ports.WriteMode, method strin
 
 // SetProjectionLabels replaces the DDF-owned labels of a task record,
 // stored sorted and de-duplicated.
-func (f *Forge) SetProjectionLabels(ctx context.Context, mode ports.WriteMode, source model.TaskSource, labels []string) error {
+func (f *Forge) SetProjectionLabels(ctx context.Context, mode ports.WriteMode, source model.TaskSource, labels []string) (err error) {
+	var w writeOutcome
+	defer w.classify(&err)
 	live, err := f.guard(mode, "SetProjectionLabels", "sourceKind", source.SourceKind, "sourceId", source.SourceID)
 	if err != nil || !live {
 		return err
@@ -391,6 +403,7 @@ func (f *Forge) SetProjectionLabels(ctx context.Context, mode ports.WriteMode, s
 		return fmt.Errorf("set projection labels: %w", err)
 	}
 	r.Labels = normLabels(labels)
+	w.begin()
 	if err := f.storeTask(r); err != nil {
 		return fmt.Errorf("set projection labels: %w", err)
 	}

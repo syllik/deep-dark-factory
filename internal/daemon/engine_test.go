@@ -774,12 +774,21 @@ func TestTick_PublishFailureSetsNeedsOwner(t *testing.T) {
 	if task.State != model.TaskStatePublishing || !slices.Equal(task.Flags, []model.TaskFlag{model.TaskFlagNeedsOwner}) {
 		t.Errorf("task = %s %v, want publishing with needs-owner", task.State, task.Flags)
 	}
-	// The flagged task gets no further step.
-	if err := e.engine.Tick(t.Context()); err != nil {
+	// The flagged task gets no further step; its intent waits for the
+	// reconciliation.
+	mustTick(t, e.engine)
+	if pending, err := e.store.PendingIntents(t.Context()); err != nil || len(pending) != 1 {
+		t.Errorf("pending intents = %v, %v; want the open-change", pending, err)
+	}
+	if err := e.clock.Advance(unprovenAfter); err != nil {
 		t.Fatal(err)
 	}
+	mustTick(t, e.engine)
 	if pending, err := e.store.PendingIntents(t.Context()); err != nil || len(pending) != 0 {
 		t.Errorf("pending intents = %v, %v; want none", pending, err)
+	}
+	if n := countCreates(e, model.IntentOperationOpenChange); n != 1 {
+		t.Errorf("open-change intents = %d, want 1", n)
 	}
 }
 

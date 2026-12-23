@@ -10,13 +10,16 @@ GitHub is the first forge adapter, not the core abstraction. Rationale: [spec §
 
 Every forge adapter implements these operations ([spec §4.2](../specs/2026-11-03-ddf-v1-design.md#42-ports-and-v1-adapters)):
 
-- list candidate tasks; read intake actor; create task (with task-key marker); find change by task key (with its head, open and draft state);
+- list candidate tasks; read intake actor; read a task's state (open, closed, or missing only when the forge positively says that the task does not exist; an unclear answer is an error); create task (with task-key marker); find a task DDF created by its task-key marker (not found only after a complete read);
+- find change by task key (with its head, open, draft and merged state; merged only when the forge itself reports the merge, and never without the full merge SHA);
 - publish change; update change body; update branch from base;
 - read checks for a head; rerun checks;
 - post review; read answers and their authors;
 - merge pinned to a head SHA; revert; close/reopen task; set projection labels.
 
 Every write supports **dry-run** (logged, not performed); `ddfd --dry-run` routes all writes through it. Every write is preceded by an intent in the store and followed by its outcome; every object DDF creates carries the hidden marker `ddf:task-key=<key>` ([spec §4.5](../specs/2026-11-03-ddf-v1-design.md#45-store-and-intents)).
+
+A live write has three outcomes: applied, proven not applied, or unknown ([lifecycle.md](../concepts/lifecycle.md#store-and-intents)). For this adapter an HTTP timeout, a lost connection or a 5xx answer to a write is unknown.
 
 ## Concept mapping
 

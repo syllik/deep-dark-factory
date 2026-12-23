@@ -49,23 +49,28 @@ func (wm *WriteMode) UnmarshalText(b []byte) error {
 	return unmarshalEnum(wm, b, ParseWriteMode)
 }
 
+// ErrNotApplied marks the error of a live write that is proven not applied: no
+// part of it reached the forge or the remote. Every other error of a live
+// write leaves its outcome unknown.
+var ErrNotApplied = errors.New("write not applied")
+
 // ErrHeadMoved is returned by Forge.Merge when the change head no longer
 // equals the pinned SHA (spec §5.2, head moved during merge).
-var ErrHeadMoved = errors.New("change head moved")
+var ErrHeadMoved = fmt.Errorf("change head moved: %w", ErrNotApplied)
 
 // ErrBehindBase is returned, wrapped, by Forge.Merge when the integration
 // branch is not an ancestor of the pinned head, or moved during the merge. An
 // error never matches both ErrBehindBase and ErrHeadMoved.
-var ErrBehindBase = errors.New("change is behind its base")
+var ErrBehindBase = fmt.Errorf("change is behind its base: %w", ErrNotApplied)
 
 // ErrWorkflowChanged is returned, wrapped, by Forge.UpdateBranchFromBase when
 // the base changed the CI configuration, so it is not merged in.
-var ErrWorkflowChanged = errors.New("base changed the workflow configuration")
+var ErrWorkflowChanged = fmt.Errorf("base changed the workflow configuration: %w", ErrNotApplied)
 
 // ErrRevertConflict is returned, wrapped, by Forge.Revert when undoing the
 // merge on the current integration tip conflicts. Nothing is pushed or
 // recorded.
-var ErrRevertConflict = errors.New("revert conflicts with the integration branch")
+var ErrRevertConflict = fmt.Errorf("revert conflicts with the integration branch: %w", ErrNotApplied)
 
 // SyncConflictError is returned by Forge.UpdateBranchFromBase when merging the
 // integration branch into the change head conflicts. Nothing is pushed.
@@ -77,6 +82,9 @@ type SyncConflictError struct {
 func (e *SyncConflictError) Error() string {
 	return "merging the base conflicts on " + strings.Join(e.Paths, ", ")
 }
+
+// Unwrap makes the conflict match ErrNotApplied.
+func (e *SyncConflictError) Unwrap() error { return ErrNotApplied }
 
 // SourceState is the state of the forge object a task came from.
 type SourceState string
@@ -171,6 +179,13 @@ type ReviewPost struct {
 // mutation and returns the zero result and a nil error. For any other
 // value than WriteModeLive, including the zero value, it returns an error
 // and writes nothing.
+//
+// A live write has three outcomes. A nil error: applied. An error for which
+// errors.Is(err, ErrNotApplied) holds: proven not applied, no part of the
+// write reached the forge or the remote. Every other error: unknown, the
+// write may have been applied; this includes a canceled or timed out context
+// and any error an adapter does not classify. An adapter must not join a
+// refusal with an error of a write that may have landed.
 type Forge interface {
 	ListCandidateTasks(ctx context.Context) ([]CandidateTask, error)
 	ReadIntakeActor(ctx context.Context, source model.TaskSource) (Identity, error)

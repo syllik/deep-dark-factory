@@ -51,17 +51,19 @@ type errorClass string
 // errorClass values.
 const (
 	errorClassHeadMoved errorClass = "head-moved"
-	errorClassCanceled  errorClass = "canceled"
-	errorClassError     errorClass = "error"
+	// errorClassRefused: a write proven not applied by its own error.
+	errorClassRefused errorClass = "refused"
+	errorClassError   errorClass = "error"
 )
 
-// classifyError returns the errorClass of a failed write.
+// classifyError returns the errorClass of a dry-run error or of a refused
+// write (ports.ErrNotApplied).
 func classifyError(err error) errorClass {
 	switch {
 	case errors.Is(err, ports.ErrHeadMoved):
 		return errorClassHeadMoved
-	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
-		return errorClassCanceled
+	case errors.Is(err, ports.ErrNotApplied):
+		return errorClassRefused
 	default:
 		return errorClassError
 	}
@@ -98,9 +100,10 @@ func NewIntents(s IntentStore, c ports.Clock, ids ports.IDSource, mode ports.Wri
 // resolves the intent with its outcome. It returns the intent ID whenever
 // the intent was created. Nothing is written when w is invalid, and call is
 // not run when the intent cannot be created. A call error resolves the
-// intent failed and is returned joined with any resolve error. A resolve
-// error leaves the intent pending for reconciliation and wraps
-// errIntentPending. A write is never retried.
+// intent failed when it wraps ports.ErrNotApplied or the mode is dry-run, and
+// is returned joined with any resolve error. Any other call error leaves the
+// outcome unknown: the intent stays pending for reconciliation and the error
+// wraps errIntentPending, as a resolve error does. A write is never retried.
 func (in *Intents) Do(ctx context.Context, w Write, call func(ctx context.Context, mode ports.WriteMode) (WriteResult, error)) (WriteResult, string, error) {
 	if call == nil {
 		return WriteResult{}, "", errors.New("intent: nil call")
@@ -132,9 +135,11 @@ func (in *Intents) Do(ctx context.Context, w Write, call func(ctx context.Contex
 		return WriteResult{}, "", fmt.Errorf("intent %s %s: %w", op, id, err)
 	}
 	res, callErr := call(ctx, in.mode)
-	// The outcome is recorded even when ctx was canceled during the call,
-	// so a canceled write is not left pending without need.
+	// A known outcome is recorded even when ctx was canceled during the call.
 	rctx := context.WithoutCancel(ctx)
+	if callErr != nil && !intent.DryRun && !errors.Is(callErr, ports.ErrNotApplied) {
+		return WriteResult{}, id, fmt.Errorf("intent %s %s: outcome unknown: %w: %w", op, id, errIntentPending, callErr)
+	}
 	if callErr != nil {
 		callErr = fmt.Errorf("intent %s %s: %w", op, id, callErr)
 		out := store.IntentOutcome{ErrorClass: string(classifyError(callErr))}

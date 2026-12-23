@@ -10,7 +10,9 @@ Status: implemented in M2, tested only with `sandbox-fake`. Not implemented yet:
 
 `forge-local` implements the same forge port as [forge-github](forge-github.md#forge-port-contract): list candidate tasks, read intake actor, read a task's state, create task, find a task DDF created by its task-key marker, find change by task key, publish change, update change body, update branch from base, read checks, rerun checks, post review, read answers, merge pinned to a head SHA, revert, close/reopen task, set projection labels. Every write supports dry-run.
 
-The typed refusals belong to the port package `internal/core/ports`, not to this adapter: `ErrHeadMoved` and `ErrBehindBase` (merge), `ErrWorkflowChanged` and `SyncConflictError` (update branch from base), `ErrRevertConflict` (revert).
+The typed refusals belong to the port package `internal/core/ports`, not to this adapter: `ErrHeadMoved` and `ErrBehindBase` (merge), `ErrWorkflowChanged` and `SyncConflictError` (update branch from base), `ErrRevertConflict` (revert). All of them match `ErrNotApplied`: nothing of the write reached the storage or the remote.
+
+A live write has three outcomes ([lifecycle.md](../concepts/lifecycle.md#store-and-intents)): no error is applied, `ErrNotApplied` is proven not applied, and every other error is unknown. forge-local marks an error with `ErrNotApplied` when the write ends before its first push or record write. From then on an error stays unmarked, for example a failed record write after a push that landed; the one exception is a push that is [proven refused](#failed-push).
 
 ## Mapping
 
@@ -106,6 +108,18 @@ A forge-local task source ([spec §4.5](../specs/2026-11-03-ddf-v1-design.md#45-
 - The squash commit has the change head's tree and the integration tip as its only parent; its message is the change title and body as stored.
 - The push carries a compare-and-swap lease on the integration branch's old SHA, after checking that the change head equals the evaluated head. A moved head → `ErrHeadMoved`.
 - Merge returns the merge commit SHA, records the change as `merged` and starts a check attempt for the merge commit.
+
+## Failed push
+
+After a push that reports an error, forge-local fetches and looks for its own commit first:
+
+| Write | Landed: go on as after a successful push | Proven refused | Unknown: the plain push error |
+|---|---|---|---|
+| merge | the integration tip is the squash commit or contains it | the tip moved and does not contain it: `ErrBehindBase` | the tip is still the old base, also when the change head moved meanwhile |
+| update branch from base | the branch tip is the new merge commit | any other moved tip: `ErrHeadMoved` | the tip is still the old head, or another commit that contains the merge commit |
+| revert | the new branch is at the revert commit | - | everything else |
+
+When the fetch itself fails, the outcome is unknown too.
 
 ## Revert
 

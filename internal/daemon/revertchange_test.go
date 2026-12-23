@@ -1079,8 +1079,8 @@ func TestTick_RevertCrashes(t *testing.T) {
 	}{
 		{model.IntentOperationRerunChecks, [6]string{left, merged, merged, left, merged, merged}},
 		{model.IntentOperationPostReview, [6]string{merged, merged, merged, merged, merged, merged}},
-		{model.IntentOperationUpdateBranch, [6]string{merged, left, merged, left, left, left}},
-		{model.IntentOperationMerge, [6]string{merged, merged, merged, left, merged, merged}},
+		{model.IntentOperationUpdateBranch, [6]string{merged, left, merged, merged, left, left}},
+		{model.IntentOperationMerge, [6]string{merged, merged, merged, merged, merged, merged}},
 	} {
 		for i, end := range tc.ends {
 			column := []string{"C1 before the call", "C2 after the call", "C3 after the resolve", "C4 error not applied",
@@ -1111,6 +1111,11 @@ func TestTick_RevertCrashes(t *testing.T) {
 				case 3, 4:
 					wf.op, wf.applied = tc.op, i == 4
 					s.failTick(t)
+					if i == 3 {
+						if err := s.clock.Advance(unprovenAfter); err != nil {
+							t.Fatal(err)
+						}
+					}
 				case 5:
 					s.cs.failResolve = tc.op
 					s.failTick(t)
@@ -1143,7 +1148,7 @@ func TestTick_RevertCrashes(t *testing.T) {
 					if err != nil {
 						t.Fatal(err)
 					}
-					if want := end == merged && i != 4; (len(flakes) == 1) != want {
+					if want := end == merged; (len(flakes) == 1) != want {
 						t.Errorf("flakes = %+v, want one: %v", flakes, want)
 					}
 					if n := len(rerunIntents(t, s.engEnv, s.key, s.rv.HeadSHA)); n != 1 {
@@ -1154,11 +1159,11 @@ func TestTick_RevertCrashes(t *testing.T) {
 					s.wantR1Runs(t, 1)
 				case string(model.IntentOperationMerge):
 					want := 1
-					if i == 0 {
+					if i == 0 || i == 3 {
 						want = 2 // the first one is resolved as not applied
 					}
 					s.wantMergeIntents(t, want)
-					if sha := s.stored(t).MergeSHA; end == merged && i != 4 && (in.Status != model.IntentStatusSucceeded || in.NewSHA != sha) {
+					if sha := s.stored(t).MergeSHA; end == merged && (in.Status != model.IntentStatusSucceeded || in.NewSHA != sha) {
 						t.Errorf("merge intent = %+v, want succeeded with %s", in, sha)
 					}
 				default:
