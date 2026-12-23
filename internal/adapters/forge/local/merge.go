@@ -14,10 +14,11 @@ import (
 // squash commit has the head's tree, the integration tip as its only
 // parent, Config.Identity at the Config.Clock time and the stored title and
 // body as message. It is pushed with a compare-and-swap lease on the old
-// tip. On success the change is recorded merged, a check attempt is started
-// for the merge commit and its SHA is returned. A merged change named with
-// its head returns the stored merge SHA with no write. The check order is
-// Task 10c agentDefault 7.
+// tip. After the landed push a check attempt is started for the merge commit,
+// and only then the change is recorded merged and the SHA returned: a change
+// recorded merged always has an attempt, so its commit is never left
+// unwatched. A merged change named with its head returns the stored merge SHA
+// with no write. The check order is Task 10c agentDefault 7.
 func (f *Forge) Merge(ctx context.Context, mode ports.WriteMode, changeID, headSHA string) (_ string, err error) {
 	var w writeOutcome
 	defer w.classify(&err)
@@ -34,8 +35,7 @@ func (f *Forge) Merge(ctx context.Context, mode ports.WriteMode, changeID, headS
 	if !validSHA(headSHA) {
 		return "", fmt.Errorf("merge: head sha %q is not a full lowercase sha", headSHA)
 	}
-	// f.mu is held from the record read to the attempt start (Task 10c
-	// agentDefault 7).
+	// f.mu is held from the record read to the record write.
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	r, err := f.loadChange(changeID)
@@ -105,10 +105,6 @@ func (f *Forge) Merge(ctx context.Context, mode ports.WriteMode, changeID, headS
 		}
 		f.cfg.Logger.Warn("forge-local push landed without an answer", "changeId", r.ID, "sha", merge)
 	}
-	r.State, r.MergeSHA = changeMerged, merge
-	if err := f.storeChange(r); err != nil {
-		return "", fmt.Errorf("merge: %w", err)
-	}
 	attempts, err := f.listAttempts(ctx, merge)
 	if err != nil {
 		return "", fmt.Errorf("merge: %w", err)
@@ -120,6 +116,10 @@ func (f *Forge) Merge(ctx context.Context, mode ports.WriteMode, changeID, headS
 		}
 		f.cfg.Logger.Info("forge-local check attempt started",
 			"changeId", r.ID, "head", a.HeadSHA, "attempt", a.Attempt, "runId", a.RunID)
+	}
+	r.State, r.MergeSHA = changeMerged, merge
+	if err := f.storeChange(r); err != nil {
+		return "", fmt.Errorf("merge: %w", err)
 	}
 	f.cfg.Logger.Info("forge-local change merged", "changeId", r.ID, "headSha", headSHA, "mergeSha", merge)
 	return merge, nil

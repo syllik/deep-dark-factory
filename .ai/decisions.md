@@ -1042,3 +1042,14 @@ Source: planner result of #226 (https://github.com/syllik/deep-dark-factory/issu
 Source: planner result of #226 (https://github.com/syllik/deep-dark-factory/issues/226#issuecomment-7977537451), part 3.
 
 - 2026-12-23 AGENT-DEFAULT: Is the number of repeated writes that were each proven not applied limited here? → No. The rate is at most one write in 5 minutes per task and every one is logged as a tick error. The limit for failing steps belongs to Task 29a of the M3 plan. Task: #255.
+
+## 2026-12-23 Check attempt of a merge commit (Issue #261)
+
+Source: planner result of #261 (https://github.com/syllik/deep-dark-factory/issues/261#issuecomment-7983732611).
+
+- 2026-12-23 AGENT-DEFAULT: Which of the two fixes of the Issue is built? → The order in forge-local: push, check attempt, record. A change recorded as merged then always has a check attempt, and a failure ends in needs-owner through the existing reconciliation. This replaces the order of the last two writes, and the extent of the lock, in the Merge entry of Task #128. Task: #261.
+- 2026-12-23 AGENT-DEFAULT: What happens on a later forge that runs its own CI and never starts a check for a merge commit? → It is not handled here. No existing adapter can produce that state, and a missing check is normal right after a merge, so a flag needs its own time limit. The port comment states the rule for adapters that start checks themselves, lifecycle.md names the limit, and the forge-github work in M4 has to close it. Task: #261.
+- 2026-12-23 AGENT-DEFAULT: Do publish, update branch and revert get the same order? → No. Their head belongs to an open change, so a missing check blocks the gate and ends in the CI wait bound. With the reversed order a failure would leave a head that reconciliation cannot adopt. Task: #261.
+- 2026-12-23 AGENT-DEFAULT: How long may a revert change that was opened but cannot be read wait without a flag? → Until the 24 h window of its merge commit ends. It is read again on every tick, and then the existing orphan check sets needs-owner. No new limit is added. Task: #261.
+- 2026-12-23 AGENT-DEFAULT: Is an unrecorded revert branch found by reconciliation, or only named in the reason? → Only named in the reason and in the lifecycle table. The branch name is known to the adapter, not to the daemon. The end is the same: needs-owner and no second revert. Task: #261.
+- 2026-12-23 AGENT-DEFAULT: How does a test stop Merge between its two writes? → The record write fails on a read-only directory and the project is opened again. This leaves the same files as a stop at that point and needs no new hook in production code. Task: #261.

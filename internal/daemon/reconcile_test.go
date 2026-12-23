@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/syllik/deep-dark-factory/internal/core/lifecycle"
 	"github.com/syllik/deep-dark-factory/internal/core/model"
 	"github.com/syllik/deep-dark-factory/internal/core/store"
 	"github.com/syllik/deep-dark-factory/internal/daemon"
@@ -172,6 +173,8 @@ func TestTick_YoungMergeIntentStaysPending(t *testing.T) {
 
 // A squash commit on the integration branch whose forge record still says open
 // is never merged again; the owner is asked once, and a later proof records it.
+// forge-local leaves this state when it stops between its check attempt and its
+// change record.
 func TestTick_LandedMergeWithOpenRecord(t *testing.T) {
 	r := atMerge(t)
 	r.crash(t, "before resolve merge")
@@ -207,6 +210,44 @@ func TestTick_LandedMergeWithOpenRecord(t *testing.T) {
 	r.wantIntents(t, model.IntentOperationMerge, "succeeded")
 	if got := storedChange(t, r.engEnv, r.key); got.MergeSHA != sha || got.Open {
 		t.Errorf("stored change = %+v, want merged as %s", got, sha)
+	}
+}
+
+// A landed merge whose check attempt could not be written never ends in done,
+// where nobody would watch its commit: the owner gets it.
+func TestTick_MergeWithoutCheckAttempt(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("directory modes do not restrict root")
+	}
+	r := atMerge(t)
+	was := mainTip(t, r.engEnv)
+	checks := filepath.Join(r.dataDir, "forge-local", engProject, "checks")
+	if err := os.Chmod(checks, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(checks, 0o700) }) // lets TempDir remove it
+	if err := r.engine.Tick(t.Context()); err == nil {
+		t.Fatal("tick succeeded, want the error of the attempt write")
+	}
+	if err := os.Chmod(checks, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if mainTip(t, r.engEnv) == was {
+		t.Fatal("the merge did not land")
+	}
+	for range 4 {
+		r.next(t)
+		r.wantState(t, model.TaskStateMerge)
+	}
+	for range 2 {
+		wantOwner(t, r.next(t), model.TaskStateMerge)
+	}
+	r.wantIntents(t, model.IntentOperationMerge, "pending")
+	if n := r.forgeWrites(model.IntentOperationMerge); n != 1 {
+		t.Errorf("merge calls = %d, want 1", n)
+	}
+	if c := storedChange(t, r.engEnv, r.key); c.MergeSHA != "" {
+		t.Errorf("stored change = %+v, want no merge", c)
 	}
 }
 
@@ -476,6 +517,9 @@ func TestTick_RevertIntentEnds(t *testing.T) {
 		if n := len(logLines(r.logs, "task flagged", "revert of merge commit "+sha+" failed")); n != 1 {
 			t.Errorf("flag lines = %d, want 1", n)
 		}
+		if n := len(logLines(r.logs, "task flagged", "a revert branch without a change record may be on the remote")); n != 1 {
+			t.Errorf("flag lines naming the revert branch = %d, want 1; logs:\n%s", n, r.logs.String())
+		}
 	})
 	// moveRevert adds a commit to the open revert change on the forge.
 	moveRevert := func(t *testing.T, r *rerunEnv) {
@@ -507,6 +551,52 @@ func TestTick_RevertIntentEnds(t *testing.T) {
 		if n := len(logLines(r.logs, "task flagged", sha)); n != 1 {
 			t.Errorf("flag lines naming the merge commit = %d, want 1; logs:\n%s", n, r.logs.String())
 		}
+	})
+	// unreadable leaves an opened revert that is not stored and whose head git
+	// cannot read. restore sets the head back.
+	unreadable := func(t *testing.T) (r *rerunEnv, restore func()) {
+		t.Helper()
+		r = redOnce(t)
+		r.crash(t, "after resolve revert")
+		info, found, err := r.forge.FindChangeByTaskKey(t.Context(), r.key)
+		if err != nil || !found {
+			t.Fatalf("forge change: %v, %v", found, err)
+		}
+		editChangeRecord(t, r.engEnv, info.ID, "headSha", strings.Repeat("e", 40))
+		r.restartNow(t, nil)
+		for range 2 {
+			r.next(t)
+			r.wantState(t, model.TaskStateDone)
+		}
+		return r, func() { editChangeRecord(t, r.engEnv, info.ID, "headSha", info.HeadSHA) }
+	}
+	wantOneRevertCall := func(t *testing.T, r *rerunEnv) {
+		t.Helper()
+		r.wantIntents(t, op, "succeeded")
+		if n := r.forgeWrites(op); n != 1 {
+			t.Errorf("revert calls = %d, want 1", n)
+		}
+	}
+	t.Run("unreadable for a while", func(t *testing.T) {
+		r, restore := unreadable(t)
+		wantOneRevertCall(t, r)
+		restore()
+		wantReadyOwner(t, r.next(t))
+		if rv := r.changesOf(t, model.ChangeKindRevert); len(rv) != 1 || !rv[0].Open {
+			t.Errorf("stored reverts = %+v, want one open", rv)
+		}
+		wantOneRevertCall(t, r)
+	})
+	t.Run("unreadable until the window ends", func(t *testing.T) {
+		r, _ := unreadable(t)
+		if err := r.clock.Advance(lifecycle.RevertRedWindow); err != nil {
+			t.Fatal(err)
+		}
+		wantOwner(t, r.next(t), model.TaskStateDone)
+		if rv := r.changesOf(t, model.ChangeKindRevert); len(rv) != 0 {
+			t.Errorf("stored reverts = %+v, want none", rv)
+		}
+		wantOneRevertCall(t, r)
 	})
 	t.Run("another open change", func(t *testing.T) {
 		r := redOnce(t)

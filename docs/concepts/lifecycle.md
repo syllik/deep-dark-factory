@@ -214,18 +214,18 @@ Rationale: [spec §9](../specs/2026-11-03-ddf-v1-design.md#9-notifications-failu
 | rerun checks | the head is no longer completed red | - | still red after 5 minutes: failed as `unproven`; it counts as the one rerun of the head |
 | update branch | the open change's new head is exactly the clean merge of the integration branch into the old head | the change is open at the old head, and so is its branch | the rest |
 | merge | the forge reports the change merged at the intent's head, with a merge SHA on the integration branch | the change is at that head and not merged, and no commit with its patch-id is on the integration branch | the rest |
-| revert | an open change, not stored yet, is the exact reverse of the merge commit; it is stored | no such change. The task gets `needs-owner`: one revert write per merge commit | the rest |
+| revert | an open change, not stored yet, is the exact reverse of the merge commit; it is stored | no such change. The task gets `needs-owner`: one revert write per merge commit. A revert branch without a change record may still be on the remote; the owner reason says so | the rest |
 | close task | closed | open | task missing: failed as `unproven`, no flag |
 | reopen task | open | closed | task missing |
 
-- **Adoption:** an update-branch merge found this way becomes the stored head without a base-merge record, because the forge does not prove who made it: a normal change gets checks and a full re-review, a revert change is left to the owner. When a crash or store error comes between a resolved intent and the store write of its effect, the daemon takes the effect of a merge or base merge, and after a crash also an opened change, from the succeeded intent and does not write again. A base merge then keeps its base-merge record, because the SHA is the forge's own answer. A child task, a revert change and a reopened task are not written twice either.
+- **Adoption:** an update-branch merge found this way becomes the stored head without a base-merge record, because the forge does not prove who made it: a normal change gets checks and a full re-review, a revert change is left to the owner. When a crash or store error comes between a resolved intent and the store write of its effect, the daemon takes the effect of a merge or base merge, and after a crash also an opened change, from the succeeded intent and does not write again. A base merge then keeps its base-merge record, because the SHA is the forge's own answer. A child task, a revert change and a reopened task are not written twice either. An opened revert change whose commit cannot be read is read again on the next tick, until the 24 h window of the merge commit ends; then the task gets `needs-owner`.
 - **Limits:**
   - Every error while a revision is published sets `needs-owner` (`publish failed`), because the patch is not stored (#146). Reconciliation then resolves a pending intent and adopts an opened change, but the flag stays.
   - After `needs-owner` for a merge without proof, a later proof stores the merge SHA, but the CI of that commit is watched only once the owner brings the task to `done`. A store error between a resolved open-change intent and the record of the change leaves the task with `needs-owner` (`publish failed`) and no stored change.
+  - A merge that landed while the forge still reports the change as open is not taken as merged: its merge commit is not watched and the task gets `needs-owner`. For the merge of a revert the task has that flag already, so only the log names the held intent.
+  - A merge commit without any check result is neither rerun nor reverted, and nobody is told. `forge-local` starts the check before it reports the merge, so this can happen only on a forge whose own CI starts none; the adapter for such a forge has to close this gap.
 
-V1 has no run leases: the instance lock and recovery by label cover restarts ([spec §4.5](../specs/2026-11-03-ddf-v1-design.md#45-store-and-intents)).
-
-Rationale: [spec §4.5](../specs/2026-11-03-ddf-v1-design.md#45-store-and-intents), [spec §9](../specs/2026-11-03-ddf-v1-design.md#9-notifications-failures-and-recovery), [spec §4.1](../specs/2026-11-03-ddf-v1-design.md#41-core-no-network-no-forge-no-provider).
+V1 has no run leases: the instance lock and recovery by label cover restarts ([spec §4.5](../specs/2026-11-03-ddf-v1-design.md#45-store-and-intents)). Rationale: [spec §4.5](../specs/2026-11-03-ddf-v1-design.md#45-store-and-intents), [spec §9](../specs/2026-11-03-ddf-v1-design.md#9-notifications-failures-and-recovery), [spec §4.1](../specs/2026-11-03-ddf-v1-design.md#41-core-no-network-no-forge-no-provider).
 
 ## Bounds
 
