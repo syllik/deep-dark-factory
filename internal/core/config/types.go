@@ -2,7 +2,10 @@ package config
 
 import (
 	"fmt"
+	"net/url"
+	"path"
 	"slices"
+	"strings"
 
 	"github.com/syllik/deep-dark-factory/internal/core/policy"
 )
@@ -170,7 +173,8 @@ func defaultProjects() Projects {
 }
 
 // check refuses a duplicate id, a duplicate github repository and a
-// duplicate local remote.
+// duplicate local remote. Repositories and remotes are compared by a
+// normalised key; the stored values keep their spelling.
 func (p Projects) check() error {
 	ids := map[string]int{}
 	locs := map[string]int{}
@@ -182,9 +186,9 @@ func (p Projects) check() error {
 		var loc string
 		switch cp.Forge {
 		case ForgeGitHub:
-			loc = "github:" + cp.Repository
+			loc = "github:" + strings.ToLower(cp.Repository)
 		case ForgeLocal:
-			loc = "local:" + cp.Remote
+			loc = "local:" + remoteKey(cp.Remote)
 		}
 		if j, ok := locs[loc]; ok {
 			return fmt.Errorf("projects[%d]: duplicate repository or remote of projects[%d]", i, j)
@@ -192,6 +196,20 @@ func (p Projects) check() error {
 		locs[loc] = i
 	}
 	return nil
+}
+
+// remoteKey returns the comparison key of a local remote. A path with ".." is
+// not cleaned, because a symlink can make it name another directory. "?" and
+// "#" are part of the path for git but not for url.Parse, so they are looked
+// for in raw.
+func remoteKey(raw string) string {
+	if strings.HasPrefix(raw, "file:///") && !strings.ContainsAny(raw, "?#") {
+		u, err := url.Parse(raw)
+		if err == nil && !slices.Contains(strings.Split(u.Path, "/"), "..") {
+			return path.Clean(u.Path)
+		}
+	}
+	return strings.TrimRight(raw, "/")
 }
 
 // Routing is <operator-config>/routing.yaml (schema ddf.routing/v1).

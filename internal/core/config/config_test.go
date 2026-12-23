@@ -166,28 +166,106 @@ func TestLoader_SchemaBeforeDecode(t *testing.T) {
 	}
 }
 
+// ghProject and loProject return a flow-style entry of projects.yaml.
+func ghProject(id, repository string) string {
+	return "{id: " + id + ", forge: github, repository: \"" + repository + "\", maxAutonomy: propose, allowedActors: [m]}"
+}
+
+func loProject(id, remote string) string {
+	return "{id: " + id + ", forge: local, remote: \"" + remote + "\", maxAutonomy: propose}"
+}
+
+func projectsDoc(entries ...string) []byte {
+	return []byte("projects: [" + strings.Join(entries, ", ") + "]\n")
+}
+
 func TestLoader_Projects_Duplicates(t *testing.T) {
 	l := newLoader(t)
-	gh := func(id string) string {
-		return "{id: " + id + ", forge: github, repository: o/r, maxAutonomy: propose, allowedActors: [m]}"
-	}
-	lo := func(id string) string {
-		return "{id: " + id + ", forge: local, remote: file:///x, maxAutonomy: propose}"
-	}
-	for _, tt := range []struct{ name, a, b string }{
-		{"duplicate id", gh("a"), lo("a")},
-		{"duplicate github repository", gh("a"), gh("b")},
-		{"duplicate local remote", lo("a"), lo("b")},
+	gh, lo := ghProject, loProject
+	const dupID = "projects[1]: duplicate id of projects[0]"
+	const dupLoc = "projects[1]: duplicate repository or remote of projects[0]"
+	for _, tt := range []struct{ name, a, b, want string }{
+		{"duplicate id", gh("a", "o/r"), lo("a", "file:///x"), dupID},
+		{"duplicate github repository", gh("a", "o/r"), gh("b", "o/r"), dupLoc},
+		{"duplicate local remote", lo("a", "file:///x"), lo("b", "file:///x"), dupLoc},
+		{"github owner and name case", gh("a", "Example-Org/App"), gh("b", "example-org/app"), dupLoc},
+		{"github owner case", gh("a", "Example-Org/app"), gh("b", "example-org/app"), dupLoc},
+		{"github name case", gh("a", "example-org/App"), gh("b", "example-org/app"), dupLoc},
+		{"trailing slash", lo("a", "file:///srv/git/x"), lo("b", "file:///srv/git/x/"), dupLoc},
+		{"two trailing slashes", lo("a", "file:///srv/git/x"), lo("b", "file:///srv/git/x//"), dupLoc},
+		{"repeated inner slash", lo("a", "file:///srv/git/x"), lo("b", "file:///srv//git/x"), dupLoc},
+		{"repeated leading slash", lo("a", "file:///srv/git/x"), lo("b", "file:////srv/git/x"), dupLoc},
+		{"dot segment", lo("a", "file:///srv/git/x"), lo("b", "file:///srv/./git/x"), dupLoc},
+		{"percent-encoding", lo("a", "file:///srv/git/x"), lo("b", "file:///srv/git/%78"), dupLoc},
+		{"dot-dot trailing slash", lo("a", "file:///srv/a/../x"), lo("b", "file:///srv/a/../x/"), dupLoc},
+		{"ssh trailing slash", lo("a", "ssh://h/r.git"), lo("b", "ssh://h/r.git/"), dupLoc},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			_, err := l.Projects([]byte("projects: [" + tt.a + ", " + tt.b + "]\n"))
+			_, err := l.Projects(projectsDoc(tt.a, tt.b))
 			if !errors.Is(err, config.ErrInvalidConfig) {
-				t.Errorf("err = %v, want ErrInvalidConfig", err)
+				t.Fatalf("err = %v, want ErrInvalidConfig", err)
+			}
+			if !strings.Contains(err.Error(), tt.want) {
+				t.Errorf("err = %v, want it to contain %q", err, tt.want)
 			}
 		})
 	}
-	if _, err := l.Projects([]byte("projects: [" + gh("a") + ", " + lo("b") + "]\n")); err != nil {
+	t.Run("indexes of three entries", func(t *testing.T) {
+		_, err := l.Projects(projectsDoc(gh("a", "o/r"), gh("b", "Example-Org/App"), gh("c", "example-org/app")))
+		if !errors.Is(err, config.ErrInvalidConfig) {
+			t.Fatalf("err = %v, want ErrInvalidConfig", err)
+		}
+		if want := "projects[2]: duplicate repository or remote of projects[1]"; !strings.Contains(err.Error(), want) {
+			t.Errorf("err = %v, want it to contain %q", err, want)
+		}
+		for _, s := range []string{"Example-Org/App", "example-org/app"} {
+			if strings.Contains(err.Error(), s) {
+				t.Errorf("err = %v, must not contain %q", err, s)
+			}
+		}
+	})
+	if _, err := l.Projects(projectsDoc(gh("a", "o/r"), lo("b", "file:///x"))); err != nil {
 		t.Errorf("distinct projects: %v", err)
+	}
+}
+
+func TestLoader_Projects_DistinctLocations(t *testing.T) {
+	l := newLoader(t)
+	gh, lo := ghProject, loProject
+	for _, tt := range []struct{ name, a, b string }{
+		{"github .git suffix", gh("a", "o/r"), gh("b", "o/r.git")},
+		{"local path case", lo("a", "file:///srv/App"), lo("b", "file:///srv/app")},
+		{"local .git suffix", lo("a", "file:///srv/x"), lo("b", "file:///srv/x.git")},
+		{"dot-dot segment", lo("a", "file:///srv/a/../x"), lo("b", "file:///srv/x")},
+		{"encoded dot-dot segment", lo("a", "file:///srv/a/%2e%2e/x"), lo("b", "file:///srv/x")},
+		{"question mark", lo("a", "file:///srv/x"), lo("b", "file:///srv/x?")},
+		{"number sign", lo("a", "file:///srv/x"), lo("b", "file:///srv/x#")},
+		{"file host", lo("a", "file:///srv/x"), lo("b", "file://localhost/srv/x")},
+		{"decoded once", lo("a", "file:///srv/%2578"), lo("b", "file:///srv/%78")},
+		{"ssh host case", lo("a", "ssh://H/r"), lo("b", "ssh://h/r")},
+		{"ssh user", lo("a", "ssh://git@h/r"), lo("b", "ssh://h/r")},
+		{"ssh inner slash", lo("a", "ssh://h//r"), lo("b", "ssh://h/r")},
+		{"github and local", gh("a", "o/r"), lo("b", "file:///o/r")},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if _, err := l.Projects(projectsDoc(tt.a, tt.b)); err != nil {
+				t.Errorf("distinct projects: %v", err)
+			}
+		})
+	}
+}
+
+func TestLoader_Projects_KeepsSpelling(t *testing.T) {
+	const repository, remote = "Example-Org/App", "file:///srv//git/%78/"
+	p, err := newLoader(t).Projects(projectsDoc(ghProject("a", repository), loProject("b", remote)))
+	if err != nil {
+		t.Fatalf("Projects: %v", err)
+	}
+	if got := p.Projects[0].Repository; got != repository {
+		t.Errorf("Repository = %q, want %q", got, repository)
+	}
+	if got := p.Projects[1].Remote; got != remote {
+		t.Errorf("Remote = %q, want %q", got, remote)
 	}
 }
 
