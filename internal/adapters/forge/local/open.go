@@ -222,14 +222,15 @@ func (f *Forge) path(elem ...string) string {
 
 // checkRemote returns the path of a file: URL naming an existing bare
 // repository, else an error wrapping ErrUnsupportedRemote (agentDefault 1).
+// Git takes a raw ? or # as part of the path, but url.Parse cuts there, so both
+// are looked for in raw.
 func checkRemote(raw string) (string, error) {
 	u, err := url.Parse(raw)
 	if err != nil {
 		return "", fmt.Errorf("%w: unparsable url", ErrUnsupportedRemote)
 	}
-	if u.Scheme != "file" || u.Opaque != "" || u.Host != "" || u.User != nil ||
-		u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.RawFragment != "" {
-		return "", fmt.Errorf("%w: want a file: url with an empty host", ErrUnsupportedRemote)
+	if u.Scheme != "file" || u.Opaque != "" || u.Host != "" || u.User != nil || strings.ContainsAny(raw, "?#") {
+		return "", fmt.Errorf("%w: want a file: url with an empty host and no raw ? or #", ErrUnsupportedRemote)
 	}
 	p := u.Path
 	if !filepath.IsAbs(p) || filepath.Clean(p) != p {

@@ -13,6 +13,7 @@ import (
 	"github.com/syllik/deep-dark-factory/internal/core/policy/gate"
 	"github.com/syllik/deep-dark-factory/internal/core/ports"
 	"github.com/syllik/deep-dark-factory/internal/core/store"
+	"github.com/syllik/deep-dark-factory/internal/core/workspace/git"
 )
 
 // eventRevertLeftToOwner is the task event of a revert change DDF no longer
@@ -129,10 +130,14 @@ func (s *revertStep) stop(ctx context.Context, reason string) (bool, error) {
 }
 
 // wait ends the step without a write when err wraps errUnreadableCommit: the
-// next tick reads again.
-func (s *revertStep) wait(err error) (bool, error) {
+// next tick reads again. A git that ran out of memory would do so again, so it
+// leaves the change to the owner.
+func (s *revertStep) wait(ctx context.Context, err error) (bool, error) {
 	if !errors.Is(err, errUnreadableCommit) {
 		return false, err
+	}
+	if errors.Is(err, git.ErrMemoryLimit) {
+		return s.stop(ctx, "git ran out of memory on a commit of the revert")
 	}
 	s.e.deps.Logger.Warn("revert change waits for an unreadable commit", "key", string(s.task.Key), "revertChangeId", s.revert.ID, "err", err)
 	return false, nil
@@ -166,7 +171,7 @@ func (s *revertStep) untouched(ctx context.Context) (bool, error) {
 	}
 	sha, found, err := s.e.revertCommit(ctx, s.merged, s.revert)
 	if err != nil {
-		return s.wait(err)
+		return s.wait(ctx, err)
 	}
 	if found {
 		return s.stop(ctx, "the revert is already on the integration branch as "+sha+" while its change is open")
@@ -179,7 +184,7 @@ func (s *revertStep) untouched(ctx context.Context) (bool, error) {
 func (s *revertStep) exact(ctx context.Context) (bool, error) {
 	pid, found, err := s.e.reversePatchID(ctx, s.merged.MergeSHA)
 	if err != nil {
-		return s.wait(err)
+		return s.wait(ctx, err)
 	}
 	if !found || pid != s.revert.PatchID {
 		return s.stop(ctx, "revert change is not the exact reverse of merge commit "+s.merged.MergeSHA)
@@ -188,12 +193,13 @@ func (s *revertStep) exact(ctx context.Context) (bool, error) {
 }
 
 // reversePatchID is the 'git patch-id --verbatim' of the diff from commit m to
-// its only parent, with the diff flags of git.Runner.PatchID. found is false
+// its only parent, with the diff flags and the memory limit of
+// git.Runner.PatchID, because the two ids are compared. found is false
 // when m has not exactly one parent or changes nothing. A git error wraps
 // errUnreadableCommit.
 func (e *Engine) reversePatchID(ctx context.Context, m string) (pid string, found bool, err error) {
 	run := func(stdin []byte, args ...string) ([]byte, error) {
-		out, err := e.deps.Git.Run(ctx, e.settings.CloneDir, stdin, args...)
+		out, err := e.deps.Git.RunLimited(ctx, e.settings.CloneDir, git.MaxMemory, stdin, args...)
 		if err != nil {
 			return nil, unreadable(ctx, "reverse of merge commit "+m, err)
 		}
@@ -505,6 +511,9 @@ func (s *revertStep) merge(ctx context.Context) error {
 	case lifecycle.ActionMerge:
 		// Handled below.
 	case lifecycle.ActionBackoff:
+		if in.Change.Open && slices.Contains(in.ReadErrors, readGitMemory) {
+			return s.leave(ctx, "merge refused: git ran out of memory on the change", false, nil)
+		}
 		refused()
 		return nil
 	case lifecycle.ActionSync:

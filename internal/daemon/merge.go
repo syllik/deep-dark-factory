@@ -31,7 +31,14 @@ const (
 	readBaseMerges    = "base-merges"
 	readPauseSet      = "pause"
 	readQuestions     = "questions"
+	// readGitMemory is recorded next to the name of a read that failed because
+	// git was out of memory. That depends on the content, so it would fail
+	// again on every tick.
+	readGitMemory = "git-memory"
 )
+
+// reasonGitMemory is the owner reason of a merge refused for readGitMemory.
+const reasonGitMemory = "git ran out of memory on the change; a human must merge it"
 
 // Question categories of a merge-refusal question.
 const (
@@ -90,6 +97,10 @@ func (e *Engine) merge(ctx context.Context, it tickTask) error {
 	case lifecycle.ActionMerge:
 		// Handled below.
 	case lifecycle.ActionBackoff:
+		if slices.Contains(in.ReadErrors, readGitMemory) {
+			_, err := e.apply(ctx, t, *ownerOutcome(status, reasonGitMemory), nil)
+			return err
+		}
 		log.Info("merge backs off", "reason", o.Reason)
 		return nil
 	case lifecycle.ActionSync:
@@ -287,6 +298,9 @@ func (e *Engine) gateInput(ctx context.Context, t model.Task, change model.Chang
 	failed := func(name string, err error) {
 		e.deps.Logger.Warn("merge gate read failed", "key", string(t.Key), "read", name, "err", err)
 		in.ReadErrors = append(in.ReadErrors, name)
+		if errors.Is(err, git.ErrMemoryLimit) && !slices.Contains(in.ReadErrors, readGitMemory) {
+			in.ReadErrors = append(in.ReadErrors, readGitMemory)
+		}
 	}
 	// The pause is read again at gate time, not taken from the tick's read;
 	// an unreadable pause set counts as paused (fail closed).

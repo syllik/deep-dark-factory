@@ -50,7 +50,7 @@ const MaxBinaryBytes = 256 << 20
 
 // MaxGitMemory bounds the data memory of each git process that reads the
 // patch or the files it leaves behind. It is enforced on Linux only.
-const MaxGitMemory = 512 << 20
+const MaxGitMemory = git.MaxMemory
 
 // Input is one patch to apply.
 type Input struct {
@@ -116,7 +116,11 @@ func applyLimited(ctx context.Context, r *git.Runner, clone, scratch string, in 
 	case len(in.Patch) > MaxPatchBytes:
 		return Refused{Reason: ReasonTooLarge}, nil
 	}
-	if reason := binaryRefusal(in.Patch); reason != "" {
+	reason, err := binaryRefusal(ctx, in.Patch)
+	if err != nil {
+		return nil, fmt.Errorf("apply: %w", err)
+	}
+	if reason != "" {
 		return Refused{Reason: reason}, nil
 	}
 	for _, sha := range []string{in.Base, in.ChangedFrom} {

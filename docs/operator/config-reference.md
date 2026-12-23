@@ -99,7 +99,7 @@ Connected projects with the operator's maximum autonomy and allow-listed humans,
 | `id` | string | yes | none | pattern `^[a-z0-9][a-z0-9-]*$` |
 | `forge` | string | yes | none | `github` \| `local` |
 | `repository` | string | when `forge: github` | none | `<owner>/<repo>`, pattern `^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`; forbidden when `forge: local` |
-| `remote` | string | when `forge: local` | none | plain Git URL, pattern `^(file\|ssh)://`; forbidden when `forge: github` |
+| `remote` | string | when `forge: local` | none | plain Git URL, pattern `^(file\|ssh)://`; forbidden when `forge: github`. A `file://` remote with a raw `?` or `#` is refused at start: write `%3F` or `%23` |
 | `maxAutonomy` | string | yes | none | `propose` \| `merge-integration` |
 | `allowedActors` | list of strings | when `forge: github` (min 1) | none | forge logins whose intake marks and answers are accepted |
 

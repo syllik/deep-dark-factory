@@ -47,6 +47,30 @@ func TestRunLimited_LimitPrecedesStdin(t *testing.T) {
 	}
 }
 
+func TestPatchID_LimitsMemory(t *testing.T) {
+	dir, sha := t.TempDir(), strings.Repeat("a", 40)
+	p := filepath.Join(dir, "git")
+	// The end of stdin comes only after the limit is set.
+	record := func(name string) string { return "cat >/dev/null; ulimit -H -d >'" + filepath.Join(dir, name) + "'; " }
+	script := "#!/bin/sh\ncase \"$*\" in\n*' version') echo 'git version 2.56.0';;\n*' merge-base '*) echo " + sha +
+		";;\n*' diff --binary '*) " + record("diff") + "echo diff;;\n*' patch-id '*) " + record("patch-id") + "echo " + sha + " " + sha + ";;\nesac\n"
+	if err := os.WriteFile(p, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	r, err := NewRunner(t.Context(), p, filepath.Join(t.TempDir(), "state"))
+	if err != nil {
+		t.Fatalf("NewRunner: %v", err)
+	}
+	if id, err := r.PatchID(t.Context(), t.TempDir(), sha, strings.Repeat("b", 40)); err != nil || id != sha {
+		t.Fatalf("PatchID = %q, %v; want %s", id, err, sha)
+	}
+	for _, name := range []string{"diff", "patch-id"} {
+		if got, err := os.ReadFile(filepath.Join(dir, name)); err != nil || string(got) != "524288\n" {
+			t.Errorf("hard limit of %s = %q, %v; want 524288 KiB", name, got, err)
+		}
+	}
+}
+
 func TestRunLimited_LimitNotSet(t *testing.T) {
 	// cat ends only when its stdin does, so a clean exit would show that it
 	// was not killed.

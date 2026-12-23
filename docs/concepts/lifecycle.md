@@ -139,7 +139,7 @@ Rationale: [spec §8.3](../specs/2026-11-03-ddf-v1-design.md#83-workspaces-and-p
 - In every case of doubt DDF **leaves the revert to the owner**: it stores the event `revert-left-to-owner` with the revert head, asks no new question and never acts on that change again. A human merges or closes it. The cases:
   - checks red after the rerun ([ci](#ci)), or no result within the CI wait ([Bounds](#bounds)), or the forge does not return the change and that wait is over;
   - R1 gives anything but a clean APPROVE: a blocking finding, a raised risk, a failed or lost run, a second `unassessed`, an exhausted run budget (P2 and P3 do not block). The reviewer runs again for an `unassessed` item only when the review has at most one blocking finding and that one can be the input gap: category `correctness` or `acceptance`, no security level. Otherwise the revert is left to the owner at once. A real finding reported as that single finding cannot be told from the gap, so the reviewer then runs once more;
-  - the change is not an exact revert, is a draft, has a moved head, or already landed while the forge says that it is open;
+  - the change is not an exact revert, is a draft, has a moved head, or already landed while the forge says that it is open, or git runs out of memory on it or on a commit it is compared with;
   - a base merge has a conflict, workflow files or a changed patch-id, or a third one is needed;
   - the forge refused a merge or base merge. One with an unknown outcome is [reconciled](#store-and-intents) first and may be made again once it is proven not applied;
   - the gate refuses the review, or finds a hard stop or path policy. A hard stop or path policy also sets `hit_stop`; owner approvals of hard-stop entries of the reverted task do not count for its revert.
@@ -175,7 +175,7 @@ Gate refusals map to transitions ([spec §5.2](../specs/2026-11-03-ddf-v1-design
 | flag or global pause | stay |
 | change converted to draft or closed by a human | `hold`, notify |
 | task closed by a human | leaves the conveyor (`hold`, no forge write); open change left for the human. Proven by reading the task's state (`closed` or `missing`), not by its absence from the candidate list: a task that is open but not listed stays on the conveyor and gets no step in that tick, and a read error ends the tick |
-| mergeable state unknown, forge read error | stay, backoff: the next tick tries again; growing waits (not built: M4) |
+| mergeable state unknown, forge read error | stay, backoff: the next tick tries again; growing waits (not built: M4). Exception: git out of memory on the change is `needs-owner` at once, because it would fail again |
 | change not found on the forge | stay, then `needs-owner` once the CI wait of its head is over; the same in `ci`, `review` and `fixing`. An adapter answers not found only after a complete read, otherwise with an error: after the wait, one wrong answer flags a healthy task |
 | head moved during merge | `ci` for the new head |
 
