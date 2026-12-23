@@ -80,8 +80,9 @@ type wontFix struct {
 // listed task without flags and without a pending intent, each on the task
 // re-read from the store right before it. Before the
 // steps, every stored task without flags, not in done and without a pending
-// intent whose key is not among the candidates (its forge task was closed
-// by a human) leaves the conveyor with hold and no forge write. Any error ends
+// intent whose key is not among the candidates and whose forge task reads as
+// closed or missing leaves the conveyor with hold and no forge write (one that
+// reads as open only gets no step). Any error ends
 // the tick (fail closed); the next tick starts from the stored state. With
 // a Lock set, Tick refuses to run until Recover has succeeded on this
 // engine.

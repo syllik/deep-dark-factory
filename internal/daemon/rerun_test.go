@@ -462,6 +462,60 @@ func TestTick_RerunNeedsTheRevertInGit(t *testing.T) {
 	}
 }
 
+// A merge that the forge reports is stored without a search in Git.
+func TestTick_RerunTakesTheMergeOfTheForge(t *testing.T) {
+	r := newRerunEnv(t, nil)
+	rv := r.reverted(t)
+	sha := r.mergeRevert(t, rv)
+	r.answer(t, "again")
+	r.cs.looked()
+	r.accepted(t)
+	if got := r.changesOf(t, model.ChangeKindRevert)[0]; got.MergeSHA != sha || got.MergedAt == nil || got.Open {
+		t.Errorf("stored revert = %+v, want merged as %s", got, sha)
+	}
+	if l := r.cs.looked(); len(l) != 0 {
+		t.Errorf("commits searched = %v, want none", l)
+	}
+}
+
+// A reported merge counts only for the stored head and with a commit on the
+// integration branch.
+func TestTick_RerunRefusesUnprovenForgeMerge(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		edit func(t *testing.T, r *rerunEnv, rv model.Change) (head, mergeSHA string)
+	}{
+		{"merge not on the integration branch", func(_ *testing.T, _ *rerunEnv, rv model.Change) (string, string) {
+			return rv.HeadSHA, rv.HeadSHA
+		}},
+		{"merge commit unreadable", func(_ *testing.T, _ *rerunEnv, rv model.Change) (string, string) {
+			return rv.HeadSHA, strings.Repeat("e", 40)
+		}},
+		{"another head", func(t *testing.T, r *rerunEnv, _ model.Change) (string, string) {
+			return strings.Repeat("d", 40), mainTip(t, r.engEnv)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRerunEnv(t, nil)
+			rv := r.reverted(t)
+			head, sha := tc.edit(t, r, rv)
+			editChangeRecord(t, r.engEnv, rv.ID, "headSha", head)
+			editChangeRecord(t, r.engEnv, rv.ID, "mergeSha", sha)
+			editChangeRecord(t, r.engEnv, rv.ID, "state", "merged")
+			r.answer(t, "again")
+			for range 2 {
+				wantReadyOwner(t, r.next(t))
+			}
+			if got := r.changesOf(t, model.ChangeKindRevert)[0]; got.MergeSHA != "" || !got.Open {
+				t.Errorf("stored revert = %+v, want unchanged", got)
+			}
+			if !strings.Contains(r.logs.String(), "the task stays with the owner") {
+				t.Errorf("logs do not say why the task waits:\n%s", r.logs.String())
+			}
+		})
+	}
+}
+
 // A merge already stored on the revert change needs no forge read (#169).
 func TestTick_RerunAfterStoredRevertMerge(t *testing.T) {
 	r := newRerunEnv(t, nil)

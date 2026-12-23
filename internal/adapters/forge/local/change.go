@@ -72,7 +72,8 @@ func (f *Forge) changeForKeyLocked(ctx context.Context, key model.TaskKey) (chan
 // info is the ports view of a change record.
 func (r changeRecord) info() ports.ChangeInfo {
 	return ports.ChangeInfo{ID: r.ID, Branch: r.Branch, HeadSHA: r.HeadSHA, Body: r.Body,
-		Open: r.State == changeOpen, Draft: r.Draft}
+		Open: r.State == changeOpen, Draft: r.Draft,
+		Merged: r.State == changeMerged, MergeSHA: r.MergeSHA}
 }
 
 // PublishChange creates or updates the change record of r.Key for the

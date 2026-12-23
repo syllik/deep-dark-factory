@@ -20,7 +20,7 @@ var (
 
 func TestForge_MethodSet(t *testing.T) {
 	writes := map[string]bool{
-		"ListCandidateTasks": false, "ReadIntakeActor": false, "FindChangeByTaskKey": false, "ReadChecks": false, "ReadAnswers": false,
+		"ListCandidateTasks": false, "ReadIntakeActor": false, "FindChangeByTaskKey": false, "ReadChecks": false, "ReadAnswers": false, "ReadTaskState": false,
 		"CreateTask": true, "PublishChange": true, "UpdateChangeBody": true, "UpdateBranchFromBase": true, "RerunChecks": true,
 		"PostReview": true, "Merge": true, "Revert": true, "CloseTask": true, "ReopenTask": true, "SetProjectionLabels": true,
 	}
@@ -72,6 +72,7 @@ func TestPorts_ContextFirstErrorLast(t *testing.T) {
 func TestParseEnums(t *testing.T) {
 	parseMode := func(s string) error { _, err := ports.ParseWriteMode(s); return err }
 	parseClass := func(s string) error { _, err := ports.ParseAgentFailureClass(s); return err }
+	parseSource := func(s string) error { _, err := ports.ParseSourceState(s); return err }
 	tests := []struct {
 		name  string
 		parse func(string) error
@@ -82,6 +83,11 @@ func TestParseEnums(t *testing.T) {
 		{"write mode dry-run", parseMode, "dry-run", true},
 		{"write mode unknown", parseMode, "dryrun", false},
 		{"write mode empty fails closed", parseMode, "", false},
+		{"source state open", parseSource, "open", true},
+		{"source state closed", parseSource, "closed", true},
+		{"source state missing", parseSource, "missing", true},
+		{"source state unknown", parseSource, "deleted", false},
+		{"source state empty", parseSource, "", false},
 		{"class credential", parseClass, "credential", true},
 		{"class rate-limited", parseClass, "rate-limited", true},
 		{"class retryable", parseClass, "retryable", true},

@@ -13,7 +13,7 @@ import (
 )
 
 // closedEnv is an engine on an empty forge-local, so every stored task is
-// absent from the candidates, as a task whose forge task a human closed.
+// absent from the candidates and its forge record is missing.
 func closedEnv(t *testing.T, adjust func(*daemon.Settings, *daemon.Deps)) (*engEnv, *syncBuffer) {
 	t.Helper()
 	logs := &syncBuffer{}
@@ -86,6 +86,9 @@ func TestTick_ClosedTaskLeavesConveyor(t *testing.T) {
 			l := logs.String()
 			if !strings.Contains(l, "task closed by a human; left the conveyor") || !strings.Contains(l, string(task.Key)) {
 				t.Errorf("logs do not name the closed task:\n%s", l)
+			}
+			if !strings.Contains(l, "sourceState=missing") {
+				t.Errorf("logs do not give the state of the forge task:\n%s", l)
 			}
 		})
 	}
@@ -176,5 +179,114 @@ func TestTick_ClosedTaskListErrorFailsTick(t *testing.T) {
 	got, _ := storedTask(t, e, task.Key)
 	if len(got.Flags) != 0 {
 		t.Errorf("flags = %v, want none", got.Flags)
+	}
+}
+
+// stateForge hides every candidate while hide is set, as a filtered or partial
+// list does, counts the state reads and fails them with err.
+type stateForge struct {
+	ports.Forge
+	hide  bool
+	reads int
+	err   error
+}
+
+func (f *stateForge) ListCandidateTasks(ctx context.Context) ([]ports.CandidateTask, error) {
+	if f.hide {
+		return nil, nil
+	}
+	return f.Forge.ListCandidateTasks(ctx)
+}
+
+func (f *stateForge) ReadTaskState(ctx context.Context, src model.TaskSource) (ports.SourceState, error) {
+	f.reads++
+	if f.err != nil {
+		return "", f.err
+	}
+	return f.Forge.ReadTaskState(ctx, src)
+}
+
+// stateEnv is closedEnv over a stateForge.
+func stateEnv(t *testing.T) (*engEnv, *stateForge, *syncBuffer) {
+	t.Helper()
+	sf := &stateForge{}
+	e, logs := closedEnv(t, func(_ *daemon.Settings, d *daemon.Deps) {
+		sf.Forge = d.Forge
+		d.Forge = sf
+	})
+	return e, sf, logs
+}
+
+func TestTick_ClosedForgeTaskGetsHold(t *testing.T) {
+	e, _, logs := stateEnv(t)
+	e.addInbox(t)
+	mustTick(t, e.engine)
+	e.key = e.candidateKey(t)
+	before, _ := storedTask(t, e, e.key)
+	src := model.TaskSource{Forge: before.Forge, Repository: before.Repository, SourceKind: before.SourceKind, SourceID: before.SourceID}
+	if err := e.forge.CloseTask(t.Context(), ports.WriteModeLive, src, ""); err != nil {
+		t.Fatal(err)
+	}
+	mustTick(t, e.engine)
+	got, _ := storedTask(t, e, e.key)
+	if got.State != before.State || !slices.Equal(got.Flags, []model.TaskFlag{model.TaskFlagHold}) {
+		t.Fatalf("task = %s %v, want %s [hold]", got.State, got.Flags, before.State)
+	}
+	if !strings.Contains(logs.String(), "sourceState=closed") {
+		t.Errorf("logs do not give the state of the forge task:\n%s", logs.String())
+	}
+}
+
+// Absence from the candidate list does not prove that a task was closed.
+func TestTick_OpenUnlistedTaskStays(t *testing.T) {
+	e, sf, logs := stateEnv(t)
+	e.addInbox(t)
+	mustTick(t, e.engine)
+	e.key = e.candidateKey(t)
+	before, events := storedTask(t, e, e.key)
+
+	sf.hide = true
+	mustTick(t, e.engine)
+	got, types := storedTask(t, e, e.key)
+	if got.State != before.State || len(got.Flags) != 0 || !got.UpdatedAt.Equal(before.UpdatedAt) || !slices.Equal(types, events) {
+		t.Fatalf("task = %+v, events %v; want %+v, %v unchanged", got, types, before, events)
+	}
+	if n := strings.Count(logs.String(), "level=WARN"); n != 1 || !strings.Contains(logs.String(), string(e.key)) {
+		t.Errorf("warn lines = %d, want one naming the task:\n%s", n, logs.String())
+	}
+
+	sf.hide = false
+	mustTick(t, e.engine)
+	if got, _ := storedTask(t, e, e.key); got.State != model.TaskStatePlanning || len(got.Flags) != 0 {
+		t.Errorf("task = %s %v, want planning once listed again", got.State, got.Flags)
+	}
+}
+
+func TestTick_TaskStateReadErrorEndsTick(t *testing.T) {
+	e, sf, _ := stateEnv(t)
+	task := closedTask(t, e, "7", model.TaskStateMerge)
+	sf.err = errors.New("state read fault")
+	if err := e.engine.Tick(t.Context()); !errors.Is(err, sf.err) {
+		t.Fatalf("tick error = %v, want %v", err, sf.err)
+	}
+	if got, types := storedTask(t, e, task.Key); len(got.Flags) != 0 || !slices.Equal(types, []string{"intake"}) {
+		t.Errorf("flags = %v, events = %v; want no flag and no event", got.Flags, types)
+	}
+}
+
+func TestTick_SkippedTasksAreNotRead(t *testing.T) {
+	e, sf, _ := stateEnv(t)
+	closedTask(t, e, "7", model.TaskStateDone)
+	closedTask(t, e, "8", model.TaskStateReview, model.TaskFlagHold)
+	held := closedTask(t, e, "9", model.TaskStateMerge)
+	in := model.Intent{Key: held.Key, ID: "held-intent", Operation: model.IntentOperationMerge,
+		Status: model.IntentStatusPending, Marker: daemon.Marker(held.Key), HeadSHA: strings.Repeat("a", 40),
+		CreatedAt: e.clock.Now()}
+	if err := e.store.CreateIntent(t.Context(), in); err != nil {
+		t.Fatal(err)
+	}
+	mustTick(t, e.engine)
+	if sf.reads != 0 {
+		t.Errorf("state reads = %d, want 0", sf.reads)
 	}
 }

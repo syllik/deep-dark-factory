@@ -10,23 +10,6 @@ import (
 	"github.com/syllik/deep-dark-factory/internal/core/workspace/git"
 )
 
-// ErrWorkflowChanged is returned, wrapped, by UpdateBranchFromBase when the
-// integration branch changed the project profile since the merge base: the
-// profile's verify is forge-local's CI, so the base is not merged in (Task
-// 10c agentDefault 2).
-var ErrWorkflowChanged = errors.New("base changed the workflow configuration")
-
-// SyncConflictError is returned by UpdateBranchFromBase when merging the
-// integration branch into the change head conflicts. Nothing is pushed.
-type SyncConflictError struct {
-	// Paths are the conflicting paths, sorted and unique.
-	Paths []string
-}
-
-func (e *SyncConflictError) Error() string {
-	return "merging the base conflicts on " + strings.Join(e.Paths, ", ")
-}
-
 // UpdateBranchFromBase merges the integration tip into the head of the open
 // change changeID (spec §5.2 "Sync with base",
 // docs/adapters/forge-local.md#other-writes). The merge commit has the old
@@ -35,8 +18,8 @@ func (e *SyncConflictError) Error() string {
 // compare-and-swap lease on the old head; then the record head is updated,
 // a check attempt is started for the new head and the new head is
 // returned. A head that already contains the base is returned with no
-// write. A conflict returns *SyncConflictError and a changed project
-// profile wraps ErrWorkflowChanged, both with no write. The check order is
+// write. A conflict returns *ports.SyncConflictError and a changed project
+// profile wraps ports.ErrWorkflowChanged, both with no write. The check order is
 // Task 10c agentDefault 13.
 func (f *Forge) UpdateBranchFromBase(ctx context.Context, mode ports.WriteMode, changeID string) (string, error) {
 	live, err := f.guard(mode, "UpdateBranchFromBase", "changeId", changeID)
@@ -81,8 +64,8 @@ func (f *Forge) UpdateBranchFromBase(ctx context.Context, mode ports.WriteMode, 
 	if err != nil {
 		return "", fmt.Errorf("update branch from base: %w", err)
 	}
-	// The project profile is the only workflow path (Task 10c agentDefault
-	// 2).
+	// The project profile is the only workflow path: its verify is
+	// forge-local's CI (Task 10c agentDefault 2).
 	outcome, err := f.cfg.Git.SyncWithBase(ctx, f.cfg.CloneDir, git.SyncInput{
 		Head: oldHead, Base: base, WorkflowPaths: []string{".ddf/project.yaml"}, Identity: f.cfg.Identity,
 		When:    f.cfg.Clock.Now(),
@@ -96,10 +79,10 @@ func (f *Forge) UpdateBranchFromBase(ctx context.Context, mode ports.WriteMode, 
 	case git.SyncUpToDate:
 		return oldHead, nil
 	case git.SyncConflict:
-		return "", &SyncConflictError{Paths: o.Paths}
+		return "", &ports.SyncConflictError{Paths: o.Paths}
 	case git.SyncWorkflowChanged:
 		return "", fmt.Errorf("update branch from base: %s changed %s: %w",
-			f.cfg.IntegrationBranch, strings.Join(o.Paths, ", "), ErrWorkflowChanged)
+			f.cfg.IntegrationBranch, strings.Join(o.Paths, ", "), ports.ErrWorkflowChanged)
 	case git.SyncMerged:
 		merge = o.Merge.MergeSHA
 	default:

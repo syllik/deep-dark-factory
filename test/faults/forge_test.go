@@ -31,6 +31,10 @@ func (s *forgeStub) ReadAnswers(ctx context.Context, source model.TaskSource) ([
 	return filled[[]ports.Answer](), s.rec.call("ReadAnswers", ctx, source)
 }
 
+func (s *forgeStub) ReadTaskState(ctx context.Context, source model.TaskSource) (ports.SourceState, error) {
+	return filled[ports.SourceState](), s.rec.call("ReadTaskState", ctx, source)
+}
+
 func (s *forgeStub) CreateTask(ctx context.Context, mode ports.WriteMode, t ports.NewTask) (model.TaskSource, error) {
 	return filled[model.TaskSource](), s.rec.call("CreateTask", ctx, mode, t)
 }

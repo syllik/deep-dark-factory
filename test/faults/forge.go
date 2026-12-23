@@ -58,6 +58,10 @@ func (f *forge) ReadAnswers(ctx context.Context, source model.TaskSource) ([]por
 	return f.inner.ReadAnswers(ctx, source)
 }
 
+func (f *forge) ReadTaskState(ctx context.Context, source model.TaskSource) (ports.SourceState, error) {
+	return f.inner.ReadTaskState(ctx, source)
+}
+
 func (f *forge) CreateTask(ctx context.Context, mode ports.WriteMode, t ports.NewTask) (model.TaskSource, error) {
 	return liveResult(f.in, write{PortForge, "CreateTask"}, mode, func() (model.TaskSource, error) {
 		return f.inner.CreateTask(ctx, mode, t)

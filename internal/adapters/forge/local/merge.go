@@ -9,12 +9,6 @@ import (
 	"github.com/syllik/deep-dark-factory/internal/core/workspace/git"
 )
 
-// ErrBehindBase is returned, wrapped, by Merge when the integration branch
-// is not an ancestor of the pinned head, or moved inside the lease window
-// (Task 10c agentDefault 1). An error never matches both ErrBehindBase and
-// ports.ErrHeadMoved.
-var ErrBehindBase = errors.New("change is behind its base")
-
 // Merge squash-merges changeID onto the integration branch only if its
 // head equals headSHA (spec §6.6, docs/adapters/forge-local.md#merge). The
 // squash commit has the head's tree, the integration tip as its only
@@ -142,7 +136,7 @@ func (f *Forge) checkChangeTipLocked(ctx context.Context, branch, head string) e
 // checkMergeableLocked requires base to be an ancestor of head. When it is
 // not, a base with head's tree is a plain error, since it looks like a
 // merge pushed without its record (Task 10c agentDefault 12); otherwise
-// the error wraps ErrBehindBase. The caller holds f.mu.
+// the error wraps ports.ErrBehindBase. The caller holds f.mu.
 func (f *Forge) checkMergeableLocked(ctx context.Context, base, head string) error {
 	_, err := f.cfg.Git.Run(ctx, f.cfg.CloneDir, nil, "merge-base", "--is-ancestor", base, head)
 	if err == nil {
@@ -163,13 +157,13 @@ func (f *Forge) checkMergeableLocked(ctx context.Context, base, head string) err
 	if baseTree == headTree {
 		return fmt.Errorf("integration tip %s already has the tree of head %s but no merge record: refusing to adopt it", base, head)
 	}
-	return fmt.Errorf("integration tip %s is not an ancestor of head %s: %w", base, head, ErrBehindBase)
+	return fmt.Errorf("integration tip %s is not an ancestor of head %s: %w", base, head, ports.ErrBehindBase)
 }
 
 // classifyMergePushLocked attributes a failed merge push (Task 10c
 // agentDefault 8). An error that is not a git exit is returned as is. A
 // refused push is classified by a fetch and a re-read of the tips: a moved
-// integration branch wraps ErrBehindBase, else a moved change head wraps
+// integration branch wraps ports.ErrBehindBase, else a moved change head wraps
 // ports.ErrHeadMoved, else the push error is returned. The caller holds
 // f.mu.
 func (f *Forge) classifyMergePushLocked(ctx context.Context, pushErr error, branch, head, base string) error {
@@ -184,7 +178,7 @@ func (f *Forge) classifyMergePushLocked(ctx context.Context, pushErr error, bran
 		return errors.Join(pushErr, err)
 	}
 	if tip != base {
-		return fmt.Errorf("integration branch moved from %s to %s: %w", base, tip, ErrBehindBase)
+		return fmt.Errorf("integration branch moved from %s to %s: %w", base, tip, ports.ErrBehindBase)
 	}
 	if err := f.checkChangeTipLocked(ctx, branch, head); err != nil {
 		if errors.Is(err, ports.ErrHeadMoved) {

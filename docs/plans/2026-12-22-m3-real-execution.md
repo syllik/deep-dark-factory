@@ -2,7 +2,7 @@
 
 Purpose: the task-by-task plan for milestone M3: real agents in real, isolated containers, driven by the daemon through `forge-local`.
 
-Status: accepted (Issue #207, PR #213); extended by Issue #223 with the findings of the M2 milestone audit and by Issue #232 with review points and owner decision D4; made more precise on limits, requeue and provider rows by Issue #238, and on credential failures, limit events and closed reverts by Issue #245, and on the repeated review of Task 28b by Issue #251; 13 of the 16 owner decisions are made, D19, D21 and D24 are open ([Owner decisions](#owner-decisions))
+Status: accepted (Issue #207, PR #213); extended by Issue #223 with the findings of the M2 milestone audit and by Issue #232 with review points and owner decision D4; made more precise on limits, requeue and provider rows by Issue #238, and on credential failures, limit events and closed reverts by Issue #245, on the repeated review of Task 28b by Issue #251, and on the merged state of a change by Issue #253; 13 of the 16 owner decisions are made, D19, D21 and D24 are open ([Owner decisions](#owner-decisions))
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking. Subagents never commit, push or change GitHub; the orchestrator session commits, opens PRs and closes Issues. Every task runs by [manual mode](../orchestrator/manual-mode.md) and the owner merges. Code follows the [code conventions](../development/code-conventions.md).
 
@@ -307,11 +307,11 @@ Teardown becomes a **sweep** at each tick ("which finished runs and tasks still 
 | ARM: arm64 images, an arm64 test host, arm64 acceptance | later, no milestone fixed | D1 (decided): M3 is written for x86_64 |
 | Building a project's `image` | M5 design task | M3 refuses a profile with `image` (D12) |
 | VM per run (#149), stronger runtime key, opencode 2.x | after M3 | D6 (decided) |
-| Unknown outcome of a forge write, merged state in the Forge port, reconciling in the tick (#226: F2, F8) | the M4 entry at the latest, before `forge-github` | `forge-local` gives a clear answer in normal operation. Task 43 records today's end of these cases, and Task 42 never guesses one |
+| Unknown outcome of a forge write, reconciling in the tick (#226: F2, F8; the merged state in the Forge port is done, #253) | the M4 entry at the latest, before `forge-github` | `forge-local` gives a clear answer in normal operation. Task 43 records today's end of these cases, and Task 42 never guesses one |
 | Steps that wait forever without a flag, two rules for passed checks (#227: F5, F14) | the M4 entry at the latest | a record does not disappear from `forge-local` by itself |
 | Task text stored at intake (#228: F9) | before `forge-github` | on `forge-local` only the local operator writes tasks. Task 14 prepares the place |
 | Documented lifecycle behaviour without code (#229: F11) | per item, decided there | Task 29b passes the Planner's `dependsOn` to the scheduler; children of a DECOMPOSE still get no dependencies |
-| One store for several projects (F7) | M5, a question to settle before a second project is connected | `ListTasks` has no project filter (`daemon/closed.go:19-36`, `daemon/revert.go:78`), so two engines on one store would put each other's tasks on `hold`. M3 runs one project |
+| One store for several projects (F7) | M5, a question to settle before a second project is connected | `ListTasks` has no project filter (`daemon/closed.go:19-36`, `daemon/revert.go:78`), so two engines on one store would meet each other's tasks: with `forge-local` the read of a foreign task's state is an error and ends the tick (#253). M3 runs one project |
 
 Kept, because an exit criterion or a named M3 probe needs them: the hermetic CLI probes, the run log (opencode `UnknownError` needs its stderr, `spec:491`).
 
@@ -805,7 +805,7 @@ Refusal is the explicit default: a cause the rule does not know is refused at ru
 - The merge commit is that of the task's latest merged change, and no revert of it is stored.
 - The head is one commit whose only parent is on the first-parent line of the integration branch, and its tree is exactly the tree that undoing the merge commit on that parent gives (the three-way merge that `forge-local` uses for its own revert). A conflict in that computation is a refusal.
 - The base is the integration branch. `forge-local` accepts no other base (`forge/local/change.go:137`, `merge.go:61` under `internal/adapters/`, `0d9dfaf`); a forge that can have another one must first name the base in `ChangeInfo` (M4).
-- The change is open, or it is merged. `ports.ChangeInfo` tells only open from not open (#226). So a change that is not open counts as merged only by the Git proof that the daemon already uses for a stored revert (`revertCommit` in `internal/daemon/answer.go`, in the form Task 4 leaves it): a commit on the first-parent line of the integration branch has the patch-id of the stated revert. Without that proof the change counts as closed, and the requeue is refused.
+- The change is open, or it is merged. `ports.ChangeInfo` tells merged from closed (#253): a change that the forge reports as merged at its head, with a merge SHA on the integration branch, counts as merged. The second way, for any other change that is not open, is the Git proof that the daemon already uses for a stored revert (`revertCommit` in `internal/daemon/answer.go`, in the form Task 4 leaves it): a commit on the first-parent line of the integration branch has the patch-id of the stated revert. Without either proof the change counts as closed, and the requeue is refused.
 
 The change is stored with the time of the requeue as its creation time, as `openRevert` does (`daemon/revert.go:348`, `0d9dfaf`). So the 24 h rule for `revert-red` counts it, and only later answers count.
 

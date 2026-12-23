@@ -7,7 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/syllik/deep-dark-factory/internal/adapters/forge/local"
 	"github.com/syllik/deep-dark-factory/internal/core/model"
 	"github.com/syllik/deep-dark-factory/internal/core/ports"
 )
@@ -163,7 +162,7 @@ func TestRevert_Conflict(t *testing.T) {
 	e.commitOnMain(t, "a.txt", "a changed later\n")
 	snap, refs := snapshot(t, e.root()), e.remoteRefs(t)
 	_, err := fx.f.Revert(ctx, ports.WriteModeLive, fx.key, fx.merge)
-	if !errors.Is(err, local.ErrRevertConflict) {
+	if !errors.Is(err, ports.ErrRevertConflict) {
 		t.Fatalf("revert error = %v, want ErrRevertConflict", err)
 	}
 	sameSnapshot(t, snap, snapshot(t, e.root()))
@@ -205,7 +204,7 @@ func TestRevert_Refusals(t *testing.T) {
 			snap, refs := snapshot(t, fx.e.root()), fx.e.remoteRefs(t)
 			if _, err := fx.f.Revert(ctx, ports.WriteModeLive, key, sha); err == nil {
 				t.Fatal("revert accepted")
-			} else if errors.Is(err, local.ErrRevertConflict) {
+			} else if errors.Is(err, ports.ErrRevertConflict) {
 				t.Fatalf("revert error %v matches ErrRevertConflict", err)
 			}
 			sameSnapshot(t, snap, snapshot(t, fx.e.root()))

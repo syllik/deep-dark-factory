@@ -1016,3 +1016,9 @@ Source: planner result of #251 (https://github.com/syllik/deep-dark-factory/issu
 - 2026-12-23 AGENT-DEFAULT: Do normal changes get the same rule in this change? → No. They have the same gap, but it changes the documented order of RouteReview for two reviewers and needs a choice between fixing, needs-owner and keeping the first result. Task 28b, Step 4 of the M3 plan already owns the repeat for normal changes and gets the requirement; lifecycle.md names the gap until then. Task: #251.
 - 2026-12-23 AGENT-DEFAULT: Is a required check that never completes next to a passed one of the same name handled here too? → No. The shared strict rule for passed checks is F14 of #227 and also covers normal changes and merge commits. Here only a failed check wins over a passed one; the code comment names #227. Task: #251.
 - 2026-12-23 AGENT-DEFAULT: Is a human merge between the stored merge intent and the restart accepted, or is the committer compared? → Accepted and documented. forge-local writes every merge with the same identity and the Forge port does not say who merged, so a comparison proves nothing. The effect is at most one unneeded rerun and a revert-red pause. Task: #251.
+
+## 2026-12-23 Forge port: merged state and read of a task's state (Issue #253)
+
+Source: planner result of #226 (https://github.com/syllik/deep-dark-factory/issues/226#issuecomment-7977537451), part 1.
+
+- 2026-12-23 AGENT-DEFAULT: What does the rule 'only wire.go imports adapters' cover? → Non-test files under internal/daemon. cmd/ddfd is left out, because it will wire the host adapters for secrets, lock, clock and IDs. Task: #253.

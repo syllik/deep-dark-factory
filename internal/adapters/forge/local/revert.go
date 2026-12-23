@@ -11,12 +11,6 @@ import (
 	"github.com/syllik/deep-dark-factory/internal/core/workspace/git"
 )
 
-// ErrRevertConflict is returned, wrapped, by Revert when undoing the merge
-// on the current integration tip conflicts. Nothing is pushed or recorded.
-// The conflicting paths are not named: git.Runner.Run returns no stdout
-// with a non-zero exit (Task 10c agentDefault 10).
-var ErrRevertConflict = errors.New("revert conflicts with the integration branch")
-
 // Revert opens a change of kind revert that undoes mergeSHA, the merge
 // commit of a merged change of key, on the current integration tip (spec
 // §5.2, docs/adapters/forge-local.md#revert). The revert commit has the
@@ -216,7 +210,7 @@ func (f *Forge) requireNoBranchLocked(ctx context.Context, branch string) error 
 // exactly one parent P and be an ancestor of tip. A dangling helper commit
 // X with P's tree and merge as its only parent makes merge the only merge
 // base of tip and X, so `merge-tree tip X` is git revert's three-way merge
-// (base merge, ours tip, theirs P). A conflict wraps ErrRevertConflict and
+// (base merge, ours tip, theirs P). A conflict wraps ports.ErrRevertConflict and
 // a tree equal to tip's is an error. The returned commit has the merged
 // tree, tip as its only parent and msg. The caller holds f.mu.
 func (f *Forge) revertCommitLocked(ctx context.Context, merge, tip, msg string) (string, error) {
@@ -254,9 +248,9 @@ func (f *Forge) revertCommitLocked(ctx context.Context, merge, tip, msg string) 
 	}
 	if res.Conflict {
 		if len(res.Paths) > 0 {
-			return "", fmt.Errorf("reverting %s on %s conflicts on %s: %w", merge, tip, strings.Join(res.Paths, ", "), ErrRevertConflict)
+			return "", fmt.Errorf("reverting %s on %s conflicts on %s: %w", merge, tip, strings.Join(res.Paths, ", "), ports.ErrRevertConflict)
 		}
-		return "", fmt.Errorf("reverting %s on %s: %w", merge, tip, ErrRevertConflict)
+		return "", fmt.Errorf("reverting %s on %s: %w", merge, tip, ports.ErrRevertConflict)
 	}
 	tipTree, err := f.treeOf(ctx, tip)
 	if err != nil {

@@ -8,7 +8,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/syllik/deep-dark-factory/internal/adapters/forge/local"
 	"github.com/syllik/deep-dark-factory/internal/core/ports"
 )
 
@@ -84,7 +83,7 @@ func TestUpdateBranchFromBase_Conflict(t *testing.T) {
 	fx.e.commitOn(t, integrationBranch, "README", "main\n")
 	refs, snap := fx.e.remoteRefs(t), snapshot(t, fx.e.root())
 	_, err := fx.f.UpdateBranchFromBase(ctx, ports.WriteModeLive, fx.change.ID)
-	var ce *local.SyncConflictError
+	var ce *ports.SyncConflictError
 	if !errors.As(err, &ce) {
 		t.Fatalf("update branch from base = %v, want *SyncConflictError", err)
 	}
@@ -99,7 +98,7 @@ func TestUpdateBranchFromBase_WorkflowChanged(t *testing.T) {
 	fx.e.commitOn(t, integrationBranch, ".ddf/project.yaml", "verify: []\n")
 	refs, snap := fx.e.remoteRefs(t), snapshot(t, fx.e.root())
 	_, err := fx.f.UpdateBranchFromBase(ctx, ports.WriteModeLive, fx.change.ID)
-	if !errors.Is(err, local.ErrWorkflowChanged) {
+	if !errors.Is(err, ports.ErrWorkflowChanged) {
 		t.Fatalf("update branch from base = %v, want ErrWorkflowChanged", err)
 	}
 	refusedSync(t, fx, refs, snap)

@@ -274,6 +274,7 @@ func TestFindChangeByTaskKey(t *testing.T) {
 		records []map[string]any
 		wantID  string
 		open    bool
+		merged  string // merge SHA
 		found   bool
 		wantErr bool
 	}{
@@ -291,7 +292,7 @@ func TestFindChangeByTaskKey(t *testing.T) {
 			changeJSON("c2", key, "merged", "2026-11-25T11:00:00Z"),
 			changeJSON("c0", key, "closed", "2026-11-25T11:00:00Z"),
 			changeJSON("c1", key, "closed", "2026-11-25T10:00:00Z"),
-		}, wantID: "c2", found: true},
+		}, wantID: "c2", merged: "89abcdef0123456789abcdef0123456789abcdef", found: true},
 		{name: "two open changes", records: []map[string]any{
 			changeJSON("c1", key, "open", "2026-11-25T10:00:00Z"),
 			changeJSON("c2", key, "open", "2026-11-25T11:00:00Z"),
@@ -322,6 +323,7 @@ func TestFindChangeByTaskKey(t *testing.T) {
 			want := ports.ChangeInfo{
 				ID: tc.wantID, Branch: "feat/" + tc.wantID, HeadSHA: "0123456789abcdef0123456789abcdef01234567",
 				Body: "B " + tc.wantID, Open: tc.open,
+				Merged: tc.merged != "", MergeSHA: tc.merged,
 			}
 			if info != want {
 				t.Errorf("info = %+v, want %+v", info, want)
@@ -441,5 +443,43 @@ func TestChangeWritesKeepDraft(t *testing.T) {
 	got, _, err := f.FindChangeByTaskKey(ctx, key)
 	if err != nil || !got.Draft {
 		t.Errorf("find = %+v, %v; want draft", got, err)
+	}
+}
+
+func TestFindChangeByTaskKey_OpenMergedClosed(t *testing.T) {
+	key := testKey(t, "1")
+	for _, tc := range []struct {
+		state        string
+		open, merged bool
+		mergeSHA     string
+	}{
+		{state: "open", open: true},
+		{state: "merged", merged: true, mergeSHA: "89abcdef0123456789abcdef0123456789abcdef"},
+		{state: "closed"},
+	} {
+		t.Run(tc.state, func(t *testing.T) {
+			e := newEnv(t)
+			f := e.open(t)
+			e.writeFile(t, "changes/c1.json", mustJSON(t, changeJSON("c1", key, tc.state, "2026-11-25T10:00:00Z")))
+			info, found, err := f.FindChangeByTaskKey(ctx, key)
+			if err != nil || !found {
+				t.Fatalf("find = %+v, %v, %v", info, found, err)
+			}
+			if info.Open != tc.open || info.Merged != tc.merged || info.MergeSHA != tc.mergeSHA {
+				t.Errorf("info = %+v, want open %v, merged %v as %q", info, tc.open, tc.merged, tc.mergeSHA)
+			}
+		})
+	}
+}
+
+func TestFindChangeByTaskKey_MergedWithoutSHARefused(t *testing.T) {
+	key := testKey(t, "1")
+	e := newEnv(t)
+	f := e.open(t)
+	r := changeJSON("c1", key, "merged", "2026-11-25T10:00:00Z")
+	delete(r, "mergeSha")
+	e.writeFile(t, "changes/c1.json", mustJSON(t, r))
+	if info, found, err := f.FindChangeByTaskKey(ctx, key); err == nil {
+		t.Errorf("find = %+v, %v; want error", info, found)
 	}
 }

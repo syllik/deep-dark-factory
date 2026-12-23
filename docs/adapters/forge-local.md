@@ -8,7 +8,9 @@ Status: implemented in M2, tested only with `sandbox-fake`. Not implemented yet:
 
 ## Contract
 
-`forge-local` implements the same forge port as [forge-github](forge-github.md#forge-port-contract): list candidate tasks, read intake actor, create task, find change by task key, publish change, update change body, update branch from base, read checks, rerun checks, post review, read answers, merge pinned to a head SHA, revert, close/reopen task, set projection labels. Every write supports dry-run.
+`forge-local` implements the same forge port as [forge-github](forge-github.md#forge-port-contract): list candidate tasks, read intake actor, read a task's state, create task, find change by task key, publish change, update change body, update branch from base, read checks, rerun checks, post review, read answers, merge pinned to a head SHA, revert, close/reopen task, set projection labels. Every write supports dry-run.
+
+The typed refusals belong to the port package `internal/core/ports`, not to this adapter: `ErrHeadMoved` and `ErrBehindBase` (merge), `ErrWorkflowChanged` and `SyncConflictError` (update branch from base), `ErrRevertConflict` (revert).
 
 ## Mapping
 
@@ -79,6 +81,7 @@ A forge-local task source ([spec §4.5](../specs/2026-11-03-ddf-v1-design.md#45-
 - **Intake actor:** the local operator for inbox files: only `ddf` or root can write the 0700 directory, so a file's presence is the operator's intake mark. For tasks DDF creates (children, follow-ups) the intake actor is the daemon.
 - **`ddf answer`:** writes a uniquely named answer file under `answers/<n>/` with author = local operator. Read answers returns these files.
 - List candidate tasks returns the open task records.
+- **Read a task's state** returns the state of the task record, `open` or `closed`, and `missing` when the record file does not exist. Everything else is an error, never `missing`: a task source of another forge or project, or a record that cannot be read or decoded.
 
 ## Task-key marker
 
@@ -110,8 +113,8 @@ A forge-local task source ([spec §4.5](../specs/2026-11-03-ddf-v1-design.md#45-
 - The result is pushed to a new branch named by the profile's `change.branch` pattern with `{type}` = `revert` and slug `revert-<first 12 hex of the merge SHA>` ([project-yaml-reference.md](../project/project-yaml-reference.md#change)).
 - It is recorded as a change of kind `revert` with the same task-key marker and `revertOf`, then checked, reviewed (class `revert`, R1) and gated like any change.
 - A revert that does not apply cleanly pushes nothing and returns an error; the daemon routes it to `needs-owner`.
-- The port reports a change only as open or not open, so the daemon recognises a merged revert by Git: the change is not open, and a first-parent commit of the integration branch after the first parent of the stored revert head has the revert's patch-id ([lifecycle.md](../concepts/lifecycle.md#revert)).
-- Known limit until #226: a revert merged with plain Git, not through the adapter's merge, leaves its change record `open`. DDF leaves such a revert to the owner and never merges it again, and the reverted task keeps waiting.
+- The port reports a change as open, merged (with its merge SHA) or closed, from the state and merge SHA of its record. The daemon takes a revert as merged when its record is `merged` at the stored head and the merge SHA is on the integration branch. Otherwise Git is the proof: the change is not open, and a first-parent commit of the integration branch after the first parent of the stored revert head has the revert's patch-id ([lifecycle.md](../concepts/lifecycle.md#revert)).
+- forge-local records a merge only when its own merge call made it, because a plain Git remote reports no merges. So a revert merged with plain Git leaves its change record `open`. DDF leaves such a revert to the owner and never merges it again, and the reverted task keeps waiting.
 - Reopening the task is the lifecycle's separate reopen task call.
 
 ## Other writes
