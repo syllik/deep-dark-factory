@@ -109,6 +109,7 @@ Rules:
 - Under decision D1 only DDF itself and one private pilot product get `maxAutonomy: merge-integration` in V1; every other project starts at `propose`.
 - `merge-integration` additionally requires the project's CI prerequisites ([onboarding.md](../project/onboarding.md#ci-prerequisites-for-autonomy)).
 - **Allow-list:** intake (label `ddf` or comment `/ddf`) and owner answers are accepted only from logins in `allowedActors`, or from the `worker` App creating a child or follow-up task ([lifecycle.md](../concepts/lifecycle.md#intake)). For `forge: local` the allow-list is the local operator.
+- **No duplicates:** each repository may be listed once; a second entry is refused when the file is loaded. GitHub names are compared without letter case. For `file:///` remotes, trailing and repeated slashes, `.` segments and percent-encoding make no difference; for other remotes only a trailing slash is ignored. DDF does not detect one repository listed through a symlink, a `..` segment, another letter case of a local path or another form of an ssh address, so do not list it twice that way.
 - The operator config repository itself can never be listed as a project.
 
 ### `notifications`

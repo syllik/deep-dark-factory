@@ -1037,6 +1037,17 @@ Source: planner result of #226 (https://github.com/syllik/deep-dark-factory/issu
 - 2026-12-23 AGENT-DEFAULT: Is a revert write repeated after it was proven not applied? → No. The task goes to needs-owner, as a failed revert does today, so there is one revert write per merge commit. Task: #254.
 - 2026-12-23 AGENT-DEFAULT: Does the port get a second task read next to the state read? → Yes, FindTaskByKey. It is the only evidence for create-task. Without it a lost answer would send every DECOMPOSE parent to the owner. Task: #254.
 
+## 2026-12-23 Duplicate projects in projects.yaml (Issue #102)
+
+Source: planner result of #102 (https://github.com/syllik/deep-dark-factory/issues/102#issuecomment-7990317021).
+
+- 2026-12-23 AGENT-DEFAULT: Which spellings of a GitHub repository count as the same project? → Names that are equal after ASCII lower-casing of owner and name. A `.git` suffix is not removed, because `o/r.git` is not a repository name for the GitHub API (404). Renames and transfers need the API and stay with forge-github (M4). Task: #102.
+- 2026-12-23 AGENT-DEFAULT: Which spellings of a local remote count as the same project? → For `file:///` URLs the percent-decoded path after path.Clean: trailing and repeated slashes, `.` segments and percent-encoding make no difference. A URL with a `..` segment, `?`, `#` or a host, an unparsable URL and every `ssh://` URL are compared as written, except for trailing slashes. Task: #102.
+- 2026-12-23 AGENT-DEFAULT: Why are `..` segments, a `.git` suffix, letter case and symlinks of a local path not normalised? → Each of them can name two different repositories, and the loader sees only bytes and does no I/O. A wrong merge would refuse a valid config. The config reference tells the operator that these cases are not detected. Task: #102.
+- 2026-12-23 AGENT-DEFAULT: Is percent-encoding included, although the Issue names only case and a trailing slash? → Yes. It is the only pure spelling difference that forge-local accepts at start today, because it compares the decoded path, and the same helper covers it without extra code. Task: #102.
+- 2026-12-23 AGENT-DEFAULT: Is the stored repository or remote normalised too? → No, only the comparison key. forge-local compares the origin of an existing clone with the configured remote exactly and must see the raw path to refuse an unclean one. The canonical spelling for GitHub task keys is decided with forge-github (M4). Task: #102.
+- 2026-12-23 AGENT-DEFAULT: Does the error text change or show the two values? → No. It keeps naming the later entry first and the earlier one second by their zero-based index. The values stay out of the message, because a remote URL can carry user information. Task: #102.
+
 ## 2026-12-23 Missing change and one rule for checks (Issue #227)
 
 Source: planner result of #227 (https://github.com/syllik/deep-dark-factory/issues/227#issuecomment-7986462014).
