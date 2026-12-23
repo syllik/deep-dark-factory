@@ -674,6 +674,8 @@ DDF is a pilot of itself (D1). Its profile marks these paths `sensitive` (R1 + R
 
 Each milestone gets its own implementation plan. After every milestone the owner starts a `frontier`-tier session at high effort that audits the whole project, read only, for architecture, security and stability problems; its findings become Issues only on the owner's OK.
 
+The same audit of the whole code base also comes before DDF runs for the first time with a real model and a real credential, a rehearsal included; its P0 and P1 findings are fixed before that run. In M3 this is before the rehearsal or, without one, before the exit run. The milestone audit after M3 stays.
+
 ### 14.1 V1 acceptance
 
 - On the private pilot product, three real tasks go from intake to merge into the integration branch with no human action; at least one goes through a correction batch; at least one `needs-owner` question/answer round trip via the CLI (Telegram deferred to V1.1).
@@ -808,6 +810,7 @@ Answers, evidence and probe definitions: `docs/research/2026-11-m0-facts.md`; de
 - 2026-12-22 Issue #206: §11 — manual mode: one owner approval per task; reviews may run as fresh-context, read-only subagents of the orchestrator as well as in separate sessions (see .ai/decisions.md)
 - 2026-12-22 Issue #209: §11, §14 — manual mode takes the general process rules from `syllik/ai-workflow` until M6 and allows at most 2 correction batches; M6 moves those rules into DDF before the archive (see .ai/decisions.md)
 - 2026-12-22 Issue #225: §14 — read-only milestone audit after every milestone; findings become Issues only on the owner's OK (#191 decisions 3 and 4, see .ai/decisions.md)
+- 2026-12-23 Issue #258: §14 — audit of the whole code base before the first run with a real model; P0 and P1 are fixed before it (owner decision, see docs/orchestrator/manual-mode.md#who-does-what)
 - 2026-12-23 Issue #168: §4.5, §5.2, §6.5 — an owner answer runs a reverted task again on a new change with its own branch, once the revert is merged; `runs` payload gains the change number, and batches and CI-fix attempts count per change (see docs/concepts/lifecycle.md#revert)
 - 2026-12-23 Issues #169, #243: §5.2, §6.6 — the daemon reviews (R1) and merges its own revert change and leaves every doubtful one to the owner; condition 2 is judged on the position of the revert change; a red merge commit of a daemon-merged revert pauses with `revert-red` and is never reverted; the search for a merged revert starts at the first parent of the revert head (see docs/concepts/lifecycle.md#revert)
 - 2026-12-23 Issue #251: §5.2 — a repeated review of a revert never hides another blocking finding, a failed required check is red next to a passed one of the same name, and two limits on watching the merge of a revert are stated (see docs/concepts/lifecycle.md#revert)

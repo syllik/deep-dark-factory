@@ -865,7 +865,7 @@ The rows are the recommended default. The Planner of this task settles them agai
 - [ ] **Step 5:** Print every attention record of Task 42 as one line. `ddfd requeue <task>` takes at most one of: a text; an intent statement (the intent ID, and applied or not applied); a revert statement (the merge commit, and `none` or the change ID of the revert). It takes the instance lock, calls the operation once, prints the result and exits. It passes the local operator identity of `forge-local` as the actor and has no option for an actor. It runs no recovery and no tick, so it touches no cell.
 - [ ] **Verify:** verify; a second instance is refused, also for `requeue`; dry-run writes nothing; between two ticks, and between review and merge: a change to `autonomy: propose`, a new forbidden glob, a new required check, and an actor removed from `allowedActors` each take effect before the next merge, publish or answer; an invalid profile stops all work and work goes on after the fix; the instance ID is the same after a restart; a flagged task is printed, requeued and goes on; a revert statement in both forms (`none` and a change ID) reaches the operation of Task 42, and two statements in one call are refused; the event of `ddfd requeue` names the local operator, and the command is refused when that identity is not in `allowedActors`.
 
-After this task a **rehearsal** with real models is possible, on `linux-amd64` only (owner go-ahead). It needs #224 and Task 42, which this task depends on: without them a failed run could leak into the log and would leave a dead task. It finds problems early but is not exit evidence.
+After this task a **rehearsal** with real models is possible, on `linux-amd64` only (owner go-ahead). It needs #224 and Task 42, which this task depends on: without them a failed run could leak into the log and would leave a dead task. It finds problems early but is not exit evidence. **Audit first (#258):** before the first run with a real model, the rehearsal or, without one, Task 39, the owner's audit of the whole code base is done and its P0 and P1 findings are fixed ([manual mode](../orchestrator/manual-mode.md#who-does-what)). Task 1 runs no DDF code and does not wait for it. What changes between a rehearsal and Task 39 is covered by the security review of Task 38.
 
 ### Task 34: Re-adoption of live runs
 
@@ -921,7 +921,7 @@ It runs right after Task 11, so that every later isolation PR has real evidence.
 ### Task 39: Exit run with real models
 
 **Files:** Create `test/live/**` (explicit switch only), `docs/research/2027-01-m3-exit.md`.
-**Risk class:** `standard`. **Depends on:** 38; D4; credentials and a go-ahead per run.
+**Risk class:** `standard`. **Depends on:** 38; D4; credentials and a go-ahead per run. Without an earlier rehearsal also the audit of the whole code base (after Task 33).
 
 All runs are on `linux-amd64`; the owner places the credential in that VM. Runs 1 to 3 use API keys and are the M3 evidence, because the API key is the default login. This is not the M5 acceptance of spec §14.1.
 
@@ -1097,6 +1097,7 @@ Options: (a) report only; (b) pause at the first failure; (c) retry every minute
 | W9 | approval of the container files (18) |
 | Before W11 | root access inside the test VMs, or your help there, to place the firewall rules (20); nothing on the server |
 | Before W12 | D21 |
+| Before the first run with a real model: the rehearsal or, without one, W17 | the audit of the whole code base (#258); P0 and P1 are fixed before the run |
 | Rehearsal (after 33) and W17 | one API key on a dedicated account with a spend limit, placed by you in the `secrets` directory (0600) of the test VM; web search, web fetch, images and PDFs by URL, and the MCP connector switched off for that account's organization; a private `routing.yaml`; a budget cap; a go-ahead for each live run |
 | Only after the written answer, before Task 1 Step 11 and Task 39 Run 4 | under the answer condition of "Subscription login (D4)" in [Global Constraints](#global-constraints): a dedicated account with a subscription; its token placed by you in the `secrets` directory (0600) of the test VM; pay-as-you-go after the limit off; use of data for training off; a go-ahead for each run. Revoke the token afterwards |
 | W16 | both environments available |
