@@ -127,6 +127,8 @@ type Engine struct {
 	// revertCommit checked without a match. It is only a memory: a restart
 	// costs one full search.
 	revertSearched map[string]string
+	// heldLogged holds the pending intents whose Warn line was logged.
+	heldLogged map[string]bool
 }
 
 // New validates s and d and returns an Engine. Every forge write and the
@@ -147,7 +149,7 @@ func New(s Settings, d Deps) (*Engine, error) {
 	if err != nil {
 		return nil, fmt.Errorf("new engine: %w", err)
 	}
-	return &Engine{settings: s, deps: d, intents: in, revertSearched: map[string]string{}}, nil
+	return &Engine{settings: s, deps: d, intents: in, revertSearched: map[string]string{}, heldLogged: map[string]bool{}}, nil
 }
 
 func (d Deps) validate() error {

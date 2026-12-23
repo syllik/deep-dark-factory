@@ -301,9 +301,13 @@ func newEnv(t *testing.T, autonomy, maxAutonomy string, opts ...envOption) *env 
 
 // reopen closes the daemon and opens it again through daemon.Open on the
 // same directories and ports with a fresh instance lock, then recovers it,
-// as a restarted daemon does. The observer store handle stays valid.
+// as a restarted daemon does. The observer store handle stays valid. The clock
+// moves past the age from which a pending intent without proof ends.
 func (e *env) reopen(t *testing.T) {
 	t.Helper()
+	if err := e.clock.Advance(5 * time.Minute); err != nil {
+		t.Fatal(err)
+	}
 	if err := e.daemon.Close(); err != nil {
 		t.Fatalf("close daemon: %v", err)
 	}

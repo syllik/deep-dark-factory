@@ -20,7 +20,7 @@ var (
 
 func TestForge_MethodSet(t *testing.T) {
 	writes := map[string]bool{
-		"ListCandidateTasks": false, "ReadIntakeActor": false, "FindChangeByTaskKey": false, "ReadChecks": false, "ReadAnswers": false, "ReadTaskState": false,
+		"ListCandidateTasks": false, "ReadIntakeActor": false, "FindChangeByTaskKey": false, "ReadChecks": false, "ReadAnswers": false, "ReadTaskState": false, "FindTaskByKey": false,
 		"CreateTask": true, "PublishChange": true, "UpdateChangeBody": true, "UpdateBranchFromBase": true, "RerunChecks": true,
 		"PostReview": true, "Merge": true, "Revert": true, "CloseTask": true, "ReopenTask": true, "SetProjectionLabels": true,
 	}

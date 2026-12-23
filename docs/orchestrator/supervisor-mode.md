@@ -52,7 +52,7 @@ Every exceeded [bound](../concepts/lifecycle.md#bounds), [hard stop](../concepts
 | Bound exceeded (timeouts, invalid results, CI-fix, correction, sync, run budget) | any | owner chooses: retry with guidance, split the task, or close it |
 | CI wait over 2 h | ci | owner checks the project's CI health; answer "retry" once CI runs again |
 | Flake quarantine proposal | ci | owner accepts (and creates the quarantine task themselves) or rejects; never auto-executed |
-| Unreconcilable forge intent | recovery | owner inspects the forge object named in `ddf show` and answers "adopt" or "discard"; never a blind retry |
+| Unreconcilable forge intent | [reconciliation](../concepts/lifecycle.md#store-and-intents) at start or in any tick, 5 minutes after the intent was created | owner inspects the forge object named in `ddf show` and answers "adopt" or "discard"; never a blind retry |
 
 Not `needs-owner`, but reported:
 

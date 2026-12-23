@@ -1072,15 +1072,14 @@ func TestTick_RevertCrashes(t *testing.T) {
 	const (
 		merged = "merged"
 		left   = "left"
-		held   = "held" // pending, not driven
 	)
 	for _, tc := range []struct {
 		op   model.IntentOperation
 		ends [6]string
 	}{
-		{model.IntentOperationRerunChecks, [6]string{held, merged, merged, left, merged, merged}},
-		{model.IntentOperationPostReview, [6]string{held, held, merged, merged, merged, held}},
-		{model.IntentOperationUpdateBranch, [6]string{merged, held, left, left, left, held}},
+		{model.IntentOperationRerunChecks, [6]string{left, merged, merged, left, merged, merged}},
+		{model.IntentOperationPostReview, [6]string{merged, merged, merged, merged, merged, merged}},
+		{model.IntentOperationUpdateBranch, [6]string{merged, left, merged, left, left, left}},
 		{model.IntentOperationMerge, [6]string{merged, merged, merged, left, merged, merged}},
 	} {
 		for i, end := range tc.ends {
@@ -1116,20 +1115,7 @@ func TestTick_RevertCrashes(t *testing.T) {
 					s.cs.failResolve = tc.op
 					s.failTick(t)
 					s.cs.failResolve = ""
-					// Held until the restart.
-					calls := len(s.rec.eventStrings())
-					s.answer(t, "again")
-					s.next(t)
-					wantReadyOwner(t, getTask(t, s.engEnv, s.key))
 					s.wantPending(t, 1)
-					if got := s.rec.eventStrings(); len(got) != calls {
-						t.Errorf("writes while held = %v, want none", got[calls:])
-					}
-					if tc.op == model.IntentOperationMerge {
-						s.wantMerged(t) // recorded by git proof while the answer waits
-					}
-					s.af.setAnswers()
-					s.restart(t, nil)
 				}
 				wantReadyOwner(t, getTask(t, s.engEnv, s.key))
 
@@ -1148,10 +1134,6 @@ func TestTick_RevertCrashes(t *testing.T) {
 					s.wantLeft(t, false)
 					s.wantPending(t, 0)
 					s.wantCommits(t, 0)
-				case held:
-					s.wantOpen(t)
-					s.wantPending(t, 1)
-					s.wantMergeIntents(t, 0)
 				}
 
 				in := s.lastIntent(t, tc.op)
@@ -1223,12 +1205,27 @@ func TestTick_RevertCrashes(t *testing.T) {
 		s.wantMerged(t)
 		s.wantMergeIntents(t, 1)
 	})
+	t.Run("after the merge is resolved, on a change left to the owner", func(t *testing.T) {
+		s := newRevertStepEnv(t, nil)
+		s.reviewed(t)
+		s.crash(t, crashChange)
+		ev := model.Event{Key: s.key, Type: "revert-left-to-owner", Commits: []string{s.rv.HeadSHA}, At: s.clock.Now()}
+		if err := s.store.UpdateTask(t.Context(), getTask(t, s.engEnv, s.key), ev); err != nil {
+			t.Fatal(err)
+		}
+		s.restart(t, nil)
+		s.next(t)
+		if rv, tip := s.stored(t), mainTip(t, s.engEnv); rv.MergeSHA != tip || rv.Open {
+			t.Errorf("stored revert = %+v, want merged as %s", rv, tip)
+		}
+		s.wantMergeIntents(t, 1)
+	})
 }
 
-// A pending intent of any kind holds the revert and the reverted question.
+// An intent that stays pending holds the revert and the reverted question.
 func TestTick_RevertHeldByPendingIntent(t *testing.T) {
 	s := newRevertStepEnv(t, nil)
-	in := model.Intent{ID: "held", Key: s.key, Operation: model.IntentOperationPostReview, Status: model.IntentStatusPending,
+	in := model.Intent{ID: "held", Key: s.key, Operation: model.IntentOperationCreateTask, Status: model.IntentStatusPending,
 		Marker: daemon.Marker(s.key), Args: json.RawMessage(`{}`), CreatedAt: s.clock.Now()}
 	if err := s.store.CreateIntent(t.Context(), in); err != nil {
 		t.Fatal(err)

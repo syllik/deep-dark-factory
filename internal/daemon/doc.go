@@ -6,7 +6,7 @@
 // git runner, forge-local and the Publisher, and builds the Engine. Every
 // forge write and the daemon push run inside an intent (spec §4.5): the
 // intent is stored before the write and resolved after it, so a crash
-// between the two is found by recovery and never retried blindly.
+// between the two is found and never retried blindly.
 //
 // Every agent run is stored, and the run budget is checked before each
 // attempt. In review the required reviewers run on the change head; each
@@ -34,8 +34,13 @@
 // In ci the first red of a change head reruns its failed checks once through
 // a rerun-checks intent; a pass after that rerun records the checks as
 // flakes, and only a second red on the same head goes to a CI-fix.
-// Correction, CI-fix and sync batches run within their bounds, and Recover
-// reconciles the pending intents on start.
+// Correction, CI-fix and sync batches run within their bounds.
+//
+// The pending intents are reconciled first in every tick, also while paused,
+// and in Recover on start (reconcile.go). A write proven applied is recorded
+// at once; one proven not applied fails, and one without proof goes to the
+// owner, only when the intent is five minutes old. A write that succeeded but
+// was never recorded is adopted by the step that would repeat it.
 //
 // Text an agent or its adapter wrote never reaches the daemon log, or an
 // error that Tick returns, uncleaned. The text of a failed or invalid run is
@@ -46,7 +51,7 @@
 // findings are named by position, never by id; the finding ids of a wontFix
 // list are logged only cleaned with the Redactor of the run that wrote them.
 //
-// Each live tick first runs the revert scan over the DDF merge commits of
+// Each live tick then runs the revert scan over the DDF merge commits of
 // the last 24 h: a red commit is rerun once, a red after the rerun opens a
 // revert change, reopens the task to ready with needs-owner, and a second
 // DDF-attributed red within 24 h also sets the revert-red pause. The merge

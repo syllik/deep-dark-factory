@@ -8,7 +8,7 @@ Status: implemented in M2, tested only with `sandbox-fake`. Not implemented yet:
 
 ## Contract
 
-`forge-local` implements the same forge port as [forge-github](forge-github.md#forge-port-contract): list candidate tasks, read intake actor, read a task's state, create task, find change by task key, publish change, update change body, update branch from base, read checks, rerun checks, post review, read answers, merge pinned to a head SHA, revert, close/reopen task, set projection labels. Every write supports dry-run.
+`forge-local` implements the same forge port as [forge-github](forge-github.md#forge-port-contract): list candidate tasks, read intake actor, read a task's state, create task, find a task DDF created by its task-key marker, find change by task key, publish change, update change body, update branch from base, read checks, rerun checks, post review, read answers, merge pinned to a head SHA, revert, close/reopen task, set projection labels. Every write supports dry-run.
 
 The typed refusals belong to the port package `internal/core/ports`, not to this adapter: `ErrHeadMoved` and `ErrBehindBase` (merge), `ErrWorkflowChanged` and `SyncConflictError` (update branch from base), `ErrRevertConflict` (revert).
 

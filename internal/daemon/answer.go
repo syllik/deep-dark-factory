@@ -29,7 +29,7 @@ import (
 // question, but its answers are read only once the revert change is merged
 // (revertMerged): the task then runs again on its next change. held means that
 // the task has a pending intent: then a reverted question stays open, so the
-// task keeps its visible flag until recovery reconciles the intent. Any other
+// task keeps its visible flag until the intent is reconciled. Any other
 // headless question, or one on a task in another state, is left alone with no
 // store write (fail closed). hold, failed and hit_stop stay.
 //
@@ -147,7 +147,7 @@ func (e *Engine) askReverted(ctx context.Context, t model.Task, qs []model.Quest
 // is the proof (forgeMerge), else the integration branch is (revertCommit),
 // which also covers a revert that a human landed with plain Git and then
 // closed. The proven merge is stored on the revert change. Without a proof, or
-// while a commit is unreadable, the task stays flagged.
+// while a commit the search needs is unreadable, the task stays flagged.
 func (e *Engine) revertMerged(ctx context.Context, t model.Task, q model.Question, log *slog.Logger) (bool, error) {
 	tc, err := e.storedChanges(ctx, t.Key)
 	if err != nil {
@@ -171,6 +171,10 @@ func (e *Engine) revertMerged(ctx context.Context, t model.Task, q model.Questio
 		return false, nil
 	}
 	sha, found, err := e.forgeMerge(ctx, revert, info)
+	if errors.Is(err, errUnreadableCommit) {
+		log.Warn("the merge the forge reports for the revert change cannot be read; searching the integration branch", "err", err)
+		err = nil
+	}
 	if err == nil && !found {
 		sha, found, err = e.revertCommit(ctx, merged, revert)
 	}
@@ -185,10 +189,8 @@ func (e *Engine) revertMerged(ctx context.Context, t model.Task, q model.Questio
 		log.Warn("revert change is not open and its merge is not on the integration branch; the task stays with the owner")
 		return false, nil
 	}
-	now := e.deps.Clock.Now()
-	revert.Open, revert.MergeSHA, revert.MergedAt, revert.UpdatedAt = false, sha, &now, now
-	if err := e.deps.Store.UpdateChange(ctx, revert); err != nil {
-		return false, fmt.Errorf("record revert merge: %w", err)
+	if _, err := e.recordMerge(ctx, revert, sha); err != nil {
+		return false, fmt.Errorf("revert merged: %w", err)
 	}
 	log.Info("revert change merged", "mergeSha", sha)
 	return true, nil

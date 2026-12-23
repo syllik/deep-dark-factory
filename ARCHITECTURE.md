@@ -43,7 +43,7 @@ Entry points: `ddfd` (single-instance daemon, one tick per minute, `--dry-run`) 
 1. Human merge is the default. Autonomous merge into the integration branch is a per-project opt-in with operator consent (effective autonomy = min(operator maximum, project request)). Nothing promotes to production.
 2. The core does not require GitHub, a specific agent CLI or model provider, or one host OS. GitHub is the first forge adapter; DDF works on a plain Git remote.
 3. The store is canonical. Forge labels and comments are projections; GitHub Projects are never read or written.
-4. Every forge write is recorded as an intent before the call and reconciled by task key after a restart.
+4. Every forge write is recorded as an intent before the call; pending intents are reconciled at start and in every tick, never blindly retried.
 5. Policy only tightens across product, operator and project layers; a repository cannot grant itself autonomy.
 6. The merge gate is deterministic, fail-closed and pinned to the reviewed head SHA.
 7. Reviewers are independent, read-only and do not execute repository code.

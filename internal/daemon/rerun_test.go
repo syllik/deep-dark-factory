@@ -27,6 +27,7 @@ const (
 	crashPush       = "after create push"
 	crashOpen       = "after create open-change"
 	crashOpened     = "before resolve open-change"
+	crashOpenDone   = "after resolve open-change"
 	crashAsk        = "before ask"
 	crashAnswer     = "before answer"
 	crashDone       = "before done"
@@ -48,7 +49,9 @@ type crashStore struct {
 	ops map[string]model.IntentOperation
 
 	failResolve model.IntentOperation
-	lookups     []string
+	// failChange fails the next UpdateChange.
+	failChange bool
+	lookups    []string
 }
 
 func (s *crashStore) arm(point string) {
@@ -103,6 +106,13 @@ func (s *crashStore) CreateReview(ctx context.Context, r model.Review, findings 
 
 func (s *crashStore) UpdateChange(ctx context.Context, c model.Change) error {
 	s.reach(crashChange)
+	s.mu.Lock()
+	fail := s.failChange
+	s.failChange = false
+	s.mu.Unlock()
+	if fail {
+		return errors.New("injected change fault")
+	}
 	return s.Store.UpdateChange(ctx, c)
 }
 
@@ -173,9 +183,22 @@ func newRerunEnv(t *testing.T, adjust func(*daemon.Settings, *daemon.Deps)) *rer
 	return r
 }
 
-// restart opens the store again and recovers a new engine on it, as a
-// restarted daemon does.
+// unprovenAfter is the age from which an intent without proof ends.
+const unprovenAfter = 5 * time.Minute
+
+// restart is restartNow after unprovenAfter, so recovery decides every intent
+// that was pending.
 func (r *rerunEnv) restart(t *testing.T, adjust func(*daemon.Settings, *daemon.Deps)) {
+	t.Helper()
+	if err := r.clock.Advance(unprovenAfter); err != nil {
+		t.Fatal(err)
+	}
+	r.restartNow(t, adjust)
+}
+
+// restartNow opens the store again and recovers a new engine on it, as a
+// restarted daemon does.
+func (r *rerunEnv) restartNow(t *testing.T, adjust func(*daemon.Settings, *daemon.Deps)) {
 	t.Helper()
 	if r.free != nil {
 		if err := r.free(); err != nil {
@@ -516,6 +539,23 @@ func TestTick_RerunRefusesUnprovenForgeMerge(t *testing.T) {
 	}
 }
 
+// A revert that landed is found on the integration branch also when the merge
+// commit the forge reports is unreadable.
+func TestTick_RerunSearchesPastUnreadableForgeMerge(t *testing.T) {
+	r := newRerunEnv(t, nil)
+	rv := r.reverted(t)
+	sha := r.mergeRevert(t, rv)
+	editChangeRecord(t, r.engEnv, rv.ID, "mergeSha", strings.Repeat("e", 40))
+	r.answer(t, "again")
+	r.accepted(t)
+	if got := r.changesOf(t, model.ChangeKindRevert)[0]; got.MergeSHA != sha {
+		t.Errorf("stored revert = %+v, want merged as %s", got, sha)
+	}
+	if !strings.Contains(r.logs.String(), "commit unreadable") {
+		t.Errorf("logs do not name the unreadable commit:\n%s", r.logs.String())
+	}
+}
+
 // A merge already stored on the revert change needs no forge read (#169).
 func TestTick_RerunAfterStoredRevertMerge(t *testing.T) {
 	r := newRerunEnv(t, nil)
@@ -543,6 +583,7 @@ func TestTick_RerunCrashes(t *testing.T) {
 		{name: "push not applied", point: crashPush, failed: model.IntentOperationPush},
 		{name: "open-change not applied", point: crashOpen, failed: model.IntentOperationOpenChange},
 		{name: "open-change applied", point: crashOpened, adopted: true},
+		{name: "open-change resolved", point: crashOpenDone, adopted: true},
 		{name: "merge recorded before done", point: crashDone},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -571,7 +612,7 @@ func TestTick_RerunCrashes(t *testing.T) {
 				r.agent.Script(model.RoleExecutor, executorWrites(stopEdit{"hello.txt", "hello again\n"}))
 				r.until(t, model.TaskStateDone)
 				r.wantSecondDone(t)
-			case crashOpen, crashOpened:
+			case crashOpen, crashOpened, crashOpenDone:
 				// The push was applied and the patch is gone: the owner decides.
 				task := r.next(t)
 				wantOwner(t, task, model.TaskStatePublishing)

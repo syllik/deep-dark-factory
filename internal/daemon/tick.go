@@ -73,8 +73,9 @@ type wontFix struct {
 	Reason    string `json:"reason"`
 }
 
-// Tick runs one pass: in live mode the revert scan, then, unless the
-// persisted global pause set is non-empty, ingest, intake of new candidates,
+// Tick runs one pass: the reconciliation of the pending intents (reconcile),
+// in live mode the revert scan, then, unless the persisted global pause set is
+// non-empty, ingest, intake of new candidates,
 // the answer step for every listed task flagged needs-owner, preceded by the
 // step of its open revert change (driveRevert), and at most one step for every
 // listed task without flags and without a pending intent, each on the task
@@ -92,6 +93,12 @@ func (e *Engine) Tick(ctx context.Context) error {
 	}
 	pause, err := e.readPause(ctx)
 	if err != nil {
+		return fmt.Errorf("tick: %w", err)
+	}
+	// Before the scan, so a write that a crash or a store error left pending
+	// parks its task no longer than needed; also while paused, since it writes
+	// nothing to the forge.
+	if err := e.reconcile(ctx); err != nil {
 		return fmt.Errorf("tick: %w", err)
 	}
 	if e.settings.Mode == ports.WriteModeLive {
@@ -165,8 +172,8 @@ func (e *Engine) Tick(ctx context.Context) error {
 		if slices.Contains(it.task.Flags, model.TaskFlagNeedsOwner) {
 			// The answer step is the step of a task flagged needs-owner. The
 			// revert goes first, so an answer given before its merge is
-			// accepted in the tick that records it. A pending intent is
-			// recovery's to reconcile (spec §9), so it holds the revert.
+			// accepted in the tick that records it. An intent that reconcile
+			// left pending holds the revert (spec §9).
 			_, isHeld := held[t.Key]
 			if !isHeld {
 				if t, err = e.driveRevert(ctx, t); err != nil {
@@ -182,7 +189,6 @@ func (e *Engine) Tick(ctx context.Context) error {
 			continue
 		}
 		if id, ok := held[it.task.Key]; ok {
-			// A pending intent is recovery's to reconcile (spec §9).
 			e.deps.Logger.Info("task step held by a pending intent", "key", string(it.task.Key), "intentId", id)
 			continue
 		}
@@ -735,7 +741,7 @@ func (e *Engine) updateChange(ctx context.Context, c model.Change, kind model.Ru
 func (e *Engine) recordChange(ctx context.Context, t model.Task, id, branch, base, head string) error {
 	pid, err := e.deps.Git.PatchID(ctx, e.settings.CloneDir, base, head)
 	if err != nil {
-		return fmt.Errorf("record change: %w", err)
+		return fmt.Errorf("record change: %w", unreadable(ctx, "change head "+head, err))
 	}
 	now := e.deps.Clock.Now()
 	c := model.Change{
