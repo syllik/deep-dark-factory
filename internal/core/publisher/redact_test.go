@@ -232,19 +232,38 @@ func TestRedactor_NewHitsUnterminatedKey(t *testing.T) {
 	}
 }
 
-// A search for an END line behind each header would run for hours here.
+// Code that is not linear in the text runs into the test timeout here.
 func TestRedact_ManyHeadersWithoutEnd(t *testing.T) {
 	const line = fakeKeyHeader + "\n"
-	n := 1<<20/len(line) + 1
-	in := strings.Repeat(line, n)
-	r := publisher.NewRedactor(nil)
-	if got := r.Redact(in); got != strings.Repeat("[redacted]\n", n) {
-		t.Errorf("Redact returned %d bytes, want %d redacted lines", len(got), n)
+	// many is about 1 MiB of unit, an even number of times.
+	many := func(unit string) string { return strings.Repeat(unit, 1<<20/len(unit)&^1) }
+	const gap = " \t\n\"'`,>|#*+/-" + `\n\r\t`
+	for _, tc := range []struct{ name, in, want string }{
+		{"headers", many(line), strings.Repeat("[redacted]\n", 1<<20/len(line)&^1)},
+		{"proc-type and dashes", fakeKeyHeader + many("Proc-Type:-----"), "[redacted]-----"},
+		{"dek-info and dashes", fakeKeyHeader + many("DEK-Info:a-----"), "[redacted]-----"},
+		// Each second one is the value of the one before it.
+		{"proc-type and space", fakeKeyHeader + many("Proc-Type: "), "[redacted] "},
+		{"proc-type only", fakeKeyHeader + many("Proc-Type:"), "[redacted]"},
+		{"version and escaped newline", fakeKeyHeader + many(`Version:x\n`), `[redacted]\n`},
+		{"version and backslashes", fakeKeyHeader + "Version:" + many(`\`), "[redacted]"},
+		{"backslashes", fakeKeyHeader + many(`\`), "[redacted]" + many(`\`)},
+		{"gap", fakeKeyHeader + many(gap), "[redacted]" + many(gap)},
+		{"token that is not random", fakeKeyHeader + many("a"), "[redacted]" + many("a")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			r := publisher.NewRedactor(nil)
+			if got := r.Redact(tc.in); got != tc.want {
+				t.Errorf("Redact returned %d bytes, want %d: %.80q", len(got), len(tc.want), got)
+			}
+			if h := r.NewHits(nil, []byte(tc.in)); !slices.Equal(h.Patterns, []string{"private-key"}) {
+				t.Errorf("NewHits = %+v, want private-key", h)
+			}
+		})
 	}
-	if h := r.NewHits(nil, []byte(in)); !slices.Equal(h.Patterns, []string{"private-key"}) {
-		t.Errorf("NewHits = %+v, want private-key", h)
-	}
-	if h := r.NewHits([]byte(in), []byte(in)); len(h.Patterns) != 0 {
+	in := []byte(many(line))
+	if h := publisher.NewRedactor(nil).NewHits(in, in); len(h.Patterns) != 0 {
 		t.Errorf("NewHits of unchanged content = %+v, want none", h)
 	}
 }

@@ -64,7 +64,11 @@ func secretPatterns() []secretPattern {
 // ordinary short token with a digit behind the data is lost, and so is an
 // identifier of 16 or more characters with a digit or an inner capital directly
 // behind the header. Data behind line numbers, in lines shorter than 16
-// characters or without its header is not found.
+// characters or without its header is not found. In one-line text a Version:,
+// Comment:, Hash:, Charset: or MessageID: line runs to the end of the text, so
+// CleanLine withholds a field with one behind a cut key as a whole. An armor
+// value that ends inside another secret, for example at a backslash in the
+// password of a URL, leaves the rest of that secret.
 func privateKeyBlocks(text []byte) [][2]int {
 	header := regexp.MustCompile(`-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----`)
 	end := regexp.MustCompile(`-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----`)
@@ -98,13 +102,16 @@ func skipArmor(text []byte, pos int) int {
 		if n := prefixLen(text[p:], "Proc-Type:", "DEK-Info:"); n > 0 {
 			p += n
 			p += len(text[p:]) - len(bytes.TrimLeftFunc(text[p:], unicode.IsSpace))
-			value := text[p:]
-			if i := bytes.IndexFunc(value, func(r rune) bool { return r == '\\' || unicode.IsSpace(r) }); i >= 0 {
-				value = value[:i]
+			// Dashes can start the next header, which must stay whole. To read
+			// behind the stop would make the time quadratic.
+			for p < len(text) && !bytes.HasPrefix(text[p:], []byte("-----")) {
+				r, size := utf8.DecodeRune(text[p:])
+				if r == '\\' || unicode.IsSpace(r) {
+					break
+				}
+				p += size
 			}
-			// Dashes can start the next header, which must stay whole.
-			value, _, _ = bytes.Cut(value, []byte("-----"))
-			pos = p + len(value)
+			pos = p
 			continue
 		}
 		n := prefixLen(text[p:], "Version:", "Comment:", "Hash:", "Charset:", "MessageID:")
