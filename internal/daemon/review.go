@@ -304,7 +304,7 @@ func (e *Engine) runReviewer(ctx context.Context, t model.Task, status lifecycle
 		Key: t.Key, ID: reviewID, ChangeID: change.ID, Role: rv.Role, HeadSHA: head, Round: round,
 		Verdict: r.Verdict, BlockingCount: blocking, FindingsDigest: digest, RaiseRisk: r.RaiseRisk,
 		SigVersion: signature.Version, KeyID: keyID, Signature: sig, RunID: ar.run.ID, HardStopChecklist: r.HardStopChecklist,
-		CreatedAt: e.deps.Clock.Now(),
+		Deep: rv.Deep, CreatedAt: e.deps.Clock.Now(),
 	}, findings); err != nil {
 		return reviewed{}, nil, err
 	}

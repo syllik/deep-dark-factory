@@ -176,6 +176,100 @@ func TestRevertRequiresOnlyR1(t *testing.T) {
 	want(t, eval(f, in))
 }
 
+// Where the class asks for r2 at deep, the latest r2 review must be deep.
+func TestReviewTier(t *testing.T) {
+	f := newFixture(t)
+	const approve = model.ReviewVerdictApprove
+	sensitive := func(in *gate.Input) { in.Profile.Sensitive = []string{"internal/**"} }
+	r2 := func(h string, round int, verdict model.ReviewVerdict, deep bool) gate.Review {
+		r := f.review(model.RoleR2, h, round, verdict, 0)
+		r.Deep = deep
+		return r
+	}
+	notDeep := gate.Refusal{Reason: gate.ReasonReviewNotDeep, Detail: "r2"}
+	cases := map[string]struct {
+		in   func(*fixture) gate.Input // nil for the baseline
+		edit func(*gate.Input)
+		want []gate.Refusal
+	}{
+		"standard, not deep": {edit: func(in *gate.Input) { in.Reviews[1].Deep = false }},
+		"head raised to sensitive, not deep": {edit: func(in *gate.Input) {
+			sensitive(in)
+			in.Reviews[1].Deep = false
+		}, want: []gate.Refusal{notDeep}},
+		"head raised to sensitive, deep": {edit: sensitive},
+		"stored sensitive, lower head, not deep": {edit: func(in *gate.Input) {
+			in.Task.Risk = model.RiskClassSensitive
+			in.Reviews[1].Deep = false
+		}, want: []gate.Refusal{notDeep}},
+		"deep round superseded by one that is not": {edit: func(in *gate.Input) {
+			sensitive(in)
+			in.Reviews = append(in.Reviews, r2(head, 2, approve, false))
+		}, want: []gate.Refusal{notDeep}},
+		"round that is not deep superseded by a deep one": {edit: func(in *gate.Input) {
+			sensitive(in)
+			in.Reviews[1].Deep = false
+			in.Reviews = append(in.Reviews, r2(head, 2, approve, true))
+		}},
+		"ancestor head, deep": {in: ancestorInput, edit: sensitive},
+		"ancestor head, not deep": {in: ancestorInput, edit: func(in *gate.Input) {
+			sensitive(in)
+			in.Reviews[1].Deep = false
+		}, want: []gate.Refusal{notDeep}},
+		"not approved and not deep": {edit: func(in *gate.Input) {
+			sensitive(in)
+			in.Reviews[1] = r2(head, 1, model.ReviewVerdictRequestChanges, false)
+		}, want: []gate.Refusal{{Reason: gate.ReasonReviewNotApproved, Detail: "r2"}, notDeep}},
+		"bad signature and not deep": {edit: func(in *gate.Input) {
+			sensitive(in)
+			in.Reviews[1].Deep = false
+			in.Reviews[1].Signature = flipBit(t, in.Reviews[1].Signature)
+		}, want: []gate.Refusal{{Reason: gate.ReasonReviewBadSignature, Detail: "r2"}}},
+		"revert with a sensitive path, r1 only": {edit: func(in *gate.Input) {
+			sensitive(in)
+			in.Task.Risk = model.RiskClassRevert
+			in.Reviews = in.Reviews[:1]
+		}},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			in := f.baseline()
+			if tc.in != nil {
+				in = tc.in(f)
+			}
+			tc.edit(&in)
+			want(t, eval(f, in), tc.want...)
+		})
+	}
+}
+
+func TestDecisionClass(t *testing.T) {
+	f := newFixture(t)
+	sensitive := func(in *gate.Input) { in.Profile.Sensitive = []string{"internal/**"} }
+	cases := map[string]struct {
+		edit func(*gate.Input)
+		want model.RiskClass
+	}{
+		"raised to the head":       {sensitive, model.RiskClassSensitive},
+		"equal to the head":        {func(*gate.Input) {}, model.RiskClassStandard},
+		"stored above the head":    {func(in *gate.Input) { in.Task.Risk = model.RiskClassSensitive }, model.RiskClassSensitive},
+		"kept next to a refusal":   {func(in *gate.Input) { sensitive(in); in.Reviews = nil }, model.RiskClassSensitive},
+		"revert":                   {func(in *gate.Input) { sensitive(in); in.Task.Risk = model.RiskClassRevert }, ""},
+		"read error":               {func(in *gate.Input) { sensitive(in); in.ReadErrors = []string{"checks"} }, ""},
+		"invalid input":            {func(in *gate.Input) { sensitive(in); in.Task.State = "bogus" }, ""},
+		"invalid input, seen last": {func(in *gate.Input) { sensitive(in); in.Checks[0].Name = "" }, ""},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			in := f.baseline()
+			tc.edit(&in)
+			if d := eval(f, in); d.Class != tc.want {
+				t.Fatalf("Class = %q, want %q (refusals %v)", d.Class, tc.want, d.Refusals)
+			}
+		})
+	}
+}
+
 func TestChecks(t *testing.T) {
 	f := newFixture(t)
 	other := strings.Repeat("f", 40)

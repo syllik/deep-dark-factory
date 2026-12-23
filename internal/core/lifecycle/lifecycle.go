@@ -49,7 +49,7 @@ type Outcome struct {
 	SetHitStop bool            // set the sticky hit_stop bit
 	Action     Action
 	Roles      []model.Role    // the reviewers of ActionRerunReviewer or ActionAddReviewer
-	Risk       model.RiskClass // the raised risk class of a review outcome, with any Action; empty for none
+	Risk       model.RiskClass // the raised risk class of a review outcome, with any Action, or of a review refusal of the gate; empty for none
 	AskedHead  string          // the head to record as asked about
 	Reason     string
 }

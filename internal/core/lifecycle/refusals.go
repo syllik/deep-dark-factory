@@ -52,6 +52,7 @@ var rows = map[gate.Reason]row{
 	gate.ReasonReviewNotApproved:    rowReview,
 	gate.ReasonReviewBlocking:       rowReview,
 	gate.ReasonReviewStale:          rowReview,
+	gate.ReasonReviewNotDeep:        rowReview,
 	gate.ReasonHitStop:              rowHitStop,
 	gate.ReasonAutonomy:             rowHitStop,
 }
@@ -118,7 +119,7 @@ func RouteRefusals(d gate.Decision, s Status, asked []string) (Outcome, error) {
 	case rowCI:
 		return Outcome{State: model.TaskStateCI, Reason: reason}, nil
 	case rowReview:
-		return Outcome{State: model.TaskStateReview, Reason: reason}, nil
+		return Outcome{State: model.TaskStateReview, Risk: d.Class, Reason: reason}, nil
 	case rowStay, rowHitStop:
 		// Stay, no new needs-owner: handled below.
 	}

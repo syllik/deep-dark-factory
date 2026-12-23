@@ -13,6 +13,7 @@ import (
 	"github.com/syllik/deep-dark-factory/internal/core/policy/gate"
 	"github.com/syllik/deep-dark-factory/internal/core/policy/signature"
 	"github.com/syllik/deep-dark-factory/internal/core/ports"
+	"github.com/syllik/deep-dark-factory/test/fakes"
 )
 
 // refusalAtMerge opens a merge-integration env and ticks the inbox task to
@@ -422,4 +423,53 @@ func TestE2E_MergeHitStopOnlyStays(t *testing.T) {
 		t.Errorf("questions = %+v, want none", qs)
 	}
 	e.refusalNoMerge(t, e.seed)
+}
+
+// TestE2E_MergeClassRisesAfterReviewRunsR2Deep: a human adds a sensitive glob
+// to the profile on the integration branch while the daemon runs with the old
+// one, so the change is reviewed as standard. After a restart with the new
+// profile the gate asks for r2 at deep, and only then the change is merged.
+func TestE2E_MergeClassRisesAfterReviewRunsR2Deep(t *testing.T) {
+	e := newEnv(t, "merge-integration", "merge-integration")
+	profile := slices.Concat(e.cfg.ProjectYAML, []byte("risk:\n  sensitive: [hello.txt]\n"))
+	base := e.pushCommit(t, branch, ".ddf/project.yaml", string(profile))
+	e.addInbox(t)
+	e.agent.Script(model.RolePlanner, fakes.AgentStep{Result: []byte(strings.Replace(plannerReady,
+		`"riskProposal":"low"`, `"riskProposal":"standard"`, 1))})
+	e.agent.Script(model.RoleExecutor, executorWrite("Added hello.txt.", "hello\n"))
+	for range 2 {
+		e.agent.Script(model.RoleR1, fakes.AgentStep{Result: []byte(reviewerApproveR1)})
+		e.agent.Script(model.RoleR2, fakes.AgentStep{Result: []byte(reviewerApproveR2)})
+	}
+	efforts := func() []string {
+		var out []string
+		for _, c := range e.callsOf(model.RoleR2) {
+			out = append(out, c.Entry.Effort)
+		}
+		return out
+	}
+	if task := e.tickUntil(t, model.TaskStateMerge); task.Risk != model.RiskClassStandard {
+		t.Fatalf("task risk = %s, want standard", task.Risk)
+	}
+	if got := efforts(); !slices.Equal(got, []string{"medium"}) {
+		t.Fatalf("r2 efforts = %v, want one medium run", got)
+	}
+
+	e.cfg.ProjectYAML = profile
+	e.reopen(t)
+	task := e.refusalStep(t)
+	refusalWant(t, task, model.TaskStateReview)
+	if task.Risk != model.RiskClassSensitive {
+		t.Errorf("task risk = %s, want sensitive", task.Risk)
+	}
+	e.refusalLogged(t, "merge refused", "review-not-deep: r2")
+	e.refusalNoMerge(t, base)
+
+	e.tickUntil(t, model.TaskStateDone)
+	if got := efforts(); !slices.Equal(got, []string{"medium", "high"}) {
+		t.Errorf("r2 efforts = %v, want medium, then high", got)
+	}
+	if tip := e.integrationTip(t); tip == base {
+		t.Errorf("integration tip is still %s, want the merge", tip)
+	}
 }

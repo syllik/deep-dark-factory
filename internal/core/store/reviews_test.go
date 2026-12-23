@@ -70,7 +70,7 @@ func TestReview_RoundTrip(t *testing.T) {
 	s, path, key := reviewSetup(t)
 	r := newReview(key, "rv1", model.RoleR1, 1)
 	r.Verdict, r.BlockingCount, r.RaiseRisk = model.ReviewVerdictRequestChanges, 1, model.RiskClassSensitive
-	r.HardStopChecklist, r.Summary = json.RawMessage(`{"secrets":false,"items":[1,2]}`), "one blocker"
+	r.HardStopChecklist, r.Summary, r.Deep = json.RawMessage(`{"secrets":false,"items":[1,2]}`), "one blocker", true
 	f2 := newFinding(r, "f2", true)
 	f2.Severity, f2.Category, f2.SecurityLevel = model.SeverityP0, model.FindingCategorySecurity, model.SecurityLevelHigh
 	f2.PriorID, f2.Routed = "old-f", model.FindingRouteFixing
@@ -143,6 +143,24 @@ func TestReview_SigVersionVerbatim(t *testing.T) {
 				t.Errorf("GetReview SigVersion = %q, want %q", got.SigVersion, version)
 			}
 		})
+	}
+}
+
+// A row stored before the deep key existed reads as not deep.
+func TestReview_DecodeWithoutDeep(t *testing.T) {
+	s, path, key := reviewSetup(t)
+	r := newReview(key, "rv1", model.RoleR2, 1)
+	r.Deep = true
+	mustCreateReview(t, s, r)
+	if _, err := rawDB(t, path).ExecContext(t.Context(), `UPDATE reviews SET payload = '{"schema":"ddf.review/v1"}'`); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.GetReview(t.Context(), "rv1")
+	if err != nil {
+		t.Fatalf("GetReview: %v", err)
+	}
+	if got.Deep {
+		t.Error("Deep = true, want false without the key")
 	}
 }
 

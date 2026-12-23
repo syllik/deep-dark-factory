@@ -9,12 +9,14 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/syllik/deep-dark-factory/internal/core/config"
 	"github.com/syllik/deep-dark-factory/internal/core/model"
 	"github.com/syllik/deep-dark-factory/internal/core/policy"
 	"github.com/syllik/deep-dark-factory/internal/core/policy/signature"
 	"github.com/syllik/deep-dark-factory/internal/core/ports"
 	"github.com/syllik/deep-dark-factory/internal/core/store"
 	"github.com/syllik/deep-dark-factory/internal/daemon"
+	"github.com/syllik/deep-dark-factory/test/faults"
 )
 
 // mergeIntegration lets the engine merge: the profile requests
@@ -494,4 +496,184 @@ func TestTick_SecondMergeResumesCloseAfterError(t *testing.T) {
 	r.next(t)
 	r.wantSecondDone(t)
 	r.wantCloseComments(t, 2, r.lastMerge(t))
+}
+
+// helloSensitive is a profile whose sensitive globs cover the test change.
+func helloSensitive(s *daemon.Settings, _ *daemon.Deps) {
+	s.Profile.Sensitive = []string{"hello.txt"}
+}
+
+// approveBoth scripts n clean approvals of r1 and of r2.
+func approveBoth(e *engEnv, n int) {
+	for range n {
+		e.agent.Script(model.RoleR1, approveRaise(model.RoleR1, ""))
+		e.agent.Script(model.RoleR2, approveRaise(model.RoleR2, ""))
+	}
+}
+
+// checkUnmerged checks that the engine made no merge intent and that the
+// integration branch is at tip.
+func checkUnmerged(t *testing.T, e *engEnv, tip string) {
+	t.Helper()
+	if n := countCreates(e, model.IntentOperationMerge); n != 0 {
+		t.Errorf("merge intents = %d, want 0", n)
+	}
+	if got := mainTip(t, e); got != tip {
+		t.Errorf("bare main = %s, want unchanged %s", got, tip)
+	}
+}
+
+// refusedToReview runs the tick in which the gate refuses for reason: the task
+// moves to review and to class risk in one write, and nothing is merged.
+func refusedToReview(t *testing.T, e *engEnv, logs *syncBuffer, reason string, risk model.RiskClass) {
+	t.Helper()
+	before, tip := eventCount(t, e, e.key), mainTip(t, e)
+	checkTask(t, tickOnce(t, e), model.TaskStateReview, risk)
+	events, err := e.store.ListEvents(t.Context(), e.key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(events) != before+1 || events[len(events)-1].Type != "transition" {
+		t.Errorf("events after the refusal = %+v, want one new transition", events[before:])
+	}
+	if out := logs.String(); !strings.Contains(out, "merge refused") || !strings.Contains(out, reason) {
+		t.Errorf("logs do not name the refusal %q:\n%s", reason, out)
+	}
+	checkUnmerged(t, e, tip)
+}
+
+// The profile changes after the review, so the gate asks for a higher class
+// than the one that was reviewed: the task is reviewed once more and merged.
+func TestTick_MergeClassRisesAfterReview(t *testing.T) {
+	const preferred = "fake-preferred-model"
+	setup := func(t *testing.T, adjust func(*daemon.Settings, *daemon.Deps)) (*engEnv, *syncBuffer) {
+		logs := &syncBuffer{}
+		return newEngEnv(t, ports.WriteModeLive, func(s *daemon.Settings, d *daemon.Deps) {
+			mergeIntegration(s, d)
+			withDeepTier(s, d)
+			withLogs(logs)(s, d)
+			if adjust != nil {
+				adjust(s, d)
+			}
+		}), logs
+	}
+	standardAtMerge := func(t *testing.T, e *engEnv) {
+		t.Helper()
+		standardInReview(t, e)
+		approveBoth(e, 2)
+		checkTask(t, tickOnce(t, e), model.TaskStateMerge, model.RiskClassStandard)
+	}
+	// finish runs the second review and the merge.
+	finish := func(t *testing.T, e *engEnv, risk model.RiskClass, runs []string, marks []bool) {
+		t.Helper()
+		tip := mainTip(t, e)
+		checkTask(t, tickOnce(t, e), model.TaskStateMerge, risk)
+		checkUnmerged(t, e, tip)
+		checkTask(t, tickOnce(t, e), model.TaskStateDone, risk)
+		if got := r2Runs(t, e); !slices.Equal(got, runs) {
+			t.Errorf("r2 runs = %v, want %v", got, runs)
+		}
+		if got := r2Marks(t, e); !slices.Equal(got, marks) {
+			t.Errorf("r2 deep marks by round = %v, want %v", got, marks)
+		}
+		if n := roleCalls(e, model.RoleR1); n != 2 {
+			t.Errorf("r1 runs = %d, want 2", n)
+		}
+	}
+
+	t.Run("sensitive after a standard review", func(t *testing.T) {
+		e, logs := setup(t, nil)
+		standardAtMerge(t, e)
+		head := storedChange(t, e, e.key).HeadSHA
+		e.engine = e.newEngine(t, helloSensitive)
+		refusedToReview(t, e, logs, "review-not-deep: r2", model.RiskClassSensitive)
+		finish(t, e, model.RiskClassSensitive, []string{head + " fake-model", head + " " + deepModel}, []bool{false, true})
+	})
+	t.Run("clean base merge in between", func(t *testing.T) {
+		e, logs := setup(t, nil)
+		standardAtMerge(t, e)
+		old := storedChange(t, e, e.key).HeadSHA
+		pushBase(t, e, map[string]string{"other.txt": "other\n"})
+		e.engine = e.newEngine(t, helloSensitive)
+		checkTask(t, tickOnce(t, e), model.TaskStateCI, model.RiskClassStandard)
+		checkTask(t, e.tickUntil(t, 3, model.TaskStateMerge), model.TaskStateMerge, model.RiskClassStandard)
+		head := storedChange(t, e, e.key).HeadSHA
+		if head == old {
+			t.Fatalf("change head = %s, want the base merge", head)
+		}
+		refusedToReview(t, e, logs, "review-not-deep: r2", model.RiskClassSensitive)
+		finish(t, e, model.RiskClassSensitive, []string{old + " fake-model", head + " " + deepModel}, []bool{false, true})
+	})
+	t.Run("preferred r2 entry", func(t *testing.T) {
+		e, logs := setup(t, func(s *daemon.Settings, _ *daemon.Deps) {
+			s.Routing.Roles.R2.Prefer = []config.Entry{{Adapter: "fake", Provider: engProvider, Model: preferred}}
+		})
+		standardAtMerge(t, e)
+		head := storedChange(t, e, e.key).HeadSHA
+		e.engine = e.newEngine(t, helloSensitive)
+		refusedToReview(t, e, logs, "review-not-deep: r2", model.RiskClassSensitive)
+		finish(t, e, model.RiskClassSensitive, []string{head + " " + preferred, head + " " + preferred}, []bool{false, true})
+	})
+	t.Run("low to standard", func(t *testing.T) {
+		e, logs := setup(t, nil)
+		e.addInbox(t)
+		e.scriptHappyPath()
+		approveBoth(e, 2)
+		checkTask(t, e.tickUntil(t, 15, model.TaskStateMerge), model.TaskStateMerge, model.RiskClassLow)
+		head := storedChange(t, e, e.key).HeadSHA
+		e.engine = e.newEngine(t, func(s *daemon.Settings, _ *daemon.Deps) { s.Profile.LowMaxLines = 0 })
+		refusedToReview(t, e, logs, "review-missing: r2", model.RiskClassStandard)
+		finish(t, e, model.RiskClassStandard, []string{head + " fake-model"}, []bool{false})
+	})
+}
+
+func TestTick_MergeClassRiseEndsAtRunBudget(t *testing.T) {
+	e := newEngEnv(t, ports.WriteModeLive, func(s *daemon.Settings, d *daemon.Deps) {
+		mergeIntegration(s, d)
+		withDeepTier(s, d)
+		// Planner, executor, r1 and r2.
+		s.Limits.MaxRunsPerTask = 4
+	})
+	standardInReview(t, e)
+	approveBoth(e, 1)
+	checkTask(t, tickOnce(t, e), model.TaskStateMerge, model.RiskClassStandard)
+	tip := mainTip(t, e)
+	e.engine = e.newEngine(t, helloSensitive)
+	checkTask(t, tickOnce(t, e), model.TaskStateReview, model.RiskClassSensitive)
+	checkTask(t, tickOnce(t, e), model.TaskStateReview, model.RiskClassSensitive, model.TaskFlagNeedsOwner)
+	checkTask(t, tickOnce(t, e), model.TaskStateReview, model.RiskClassSensitive, model.TaskFlagNeedsOwner)
+	if got := r2Runs(t, e); len(got) != 1 {
+		t.Errorf("r2 runs = %v, want only the first", got)
+	}
+	checkUnmerged(t, e, tip)
+}
+
+func TestTick_MergeClassRiseSurvivesLostTaskWrite(t *testing.T) {
+	e := newEngEnv(t, ports.WriteModeLive, func(s *daemon.Settings, d *daemon.Deps) {
+		mergeIntegration(s, d)
+		withDeepTier(s, d)
+	})
+	standardInReview(t, e)
+	approveBoth(e, 1)
+	checkTask(t, tickOnce(t, e), model.TaskStateMerge, model.RiskClassStandard)
+	tip := mainTip(t, e)
+
+	inj, err := faults.New(faults.Fault{Port: faults.PortStore, Method: "UpdateTask", N: 1, Kind: faults.KindFail})
+	if err != nil {
+		t.Fatal(err)
+	}
+	faulty := e.newEngine(t, func(s *daemon.Settings, d *daemon.Deps) {
+		helloSensitive(s, d)
+		d.Store = inj.Store(d.Store)
+	})
+	if err := faulty.Tick(t.Context()); !errors.Is(err, faults.ErrInjected) || !inj.Fired() {
+		t.Fatalf("tick = %v, fired %v; want the injected fault", err, inj.Fired())
+	}
+	e.reopenStore(t)
+	checkTask(t, getTask(t, e, e.key), model.TaskStateMerge, model.RiskClassStandard)
+	checkUnmerged(t, e, tip)
+
+	e.engine = e.newEngine(t, helloSensitive)
+	checkTask(t, tickOnce(t, e), model.TaskStateReview, model.RiskClassSensitive)
+	checkUnmerged(t, e, tip)
 }

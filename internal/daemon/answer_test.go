@@ -129,7 +129,8 @@ func pushHead(t *testing.T, e *engEnv, task model.Task, files map[string]string)
 }
 
 // signReview stores an approving review of role on head, signed with the
-// engine's key, for a test run of that role.
+// engine's key, for a test run of that role. An r2 review is marked deep: the
+// callers push hard-stop paths, which are sensitive.
 func signReview(t *testing.T, e *engEnv, task model.Task, c model.Change, role model.Role, head string) {
 	t.Helper()
 	ctx := t.Context()
@@ -161,7 +162,7 @@ func signReview(t *testing.T, e *engEnv, task model.Task, c model.Change, role m
 	if err := e.store.CreateReview(ctx, model.Review{
 		Key: task.Key, ID: runID + "-review", ChangeID: c.ID, Role: role, HeadSHA: head, Round: round,
 		Verdict: model.ReviewVerdictApprove, FindingsDigest: digest, SigVersion: signature.Version, KeyID: e.signer.KeyID(),
-		Signature: sig, RunID: runID, CreatedAt: e.clock.Now(),
+		Signature: sig, Deep: role == model.RoleR2, RunID: runID, CreatedAt: e.clock.Now(),
 	}, nil); err != nil {
 		t.Fatalf("store review: %v", err)
 	}

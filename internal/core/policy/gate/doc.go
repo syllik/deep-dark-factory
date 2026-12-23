@@ -14,8 +14,8 @@
 //   - change-closed, change-draft: condition 3;
 //   - review-missing, review-unknown-version, review-unknown-key,
 //     review-bad-signature, review-duplicate-round, review-not-approved,
-//     review-blocking, review-stale: condition 4 and the Review signatures
-//     rules;
+//     review-blocking, review-stale, review-not-deep: condition 4 and the
+//     Review signatures rules;
 //   - checks-missing, checks-pending, checks-failed: condition 5;
 //   - path-policy, hard-stop-unapproved: condition 6;
 //   - behind-base, not-mergeable, mergeable-unknown: condition 7.
@@ -27,8 +27,9 @@
 // any writer of the store file other than the daemon. It does not protect
 // against the daemon process itself or a holder of the key, and it does not
 // detect a deleted or rolled-back review row (removing the latest round lets
-// the previous one count) or a change to other store state; those rely on the
-// ownership and modes of the data and secrets locations (§8.1).
+// the previous one count) or a change to other store state, the mark of a deep
+// review (Review.Deep) included; those rely on the ownership and modes of the
+// data and secrets locations (§8.1).
 //
 // CheckRefusals is condition 5 alone; the daemon judges the checks of every
 // head with it, so a step never passes checks that the gate refuses.

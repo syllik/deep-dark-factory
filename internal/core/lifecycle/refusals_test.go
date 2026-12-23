@@ -28,6 +28,13 @@ func decision(head string, rs ...gate.Reason) gate.Decision {
 	return d
 }
 
+// classed is a decision on h1 with the class the gate required.
+func classed(c model.RiskClass, rs ...gate.Reason) gate.Decision {
+	d := decision("h1", rs...)
+	d.Class = c
+	return d
+}
+
 var merge = Status{State: model.TaskStateMerge}
 
 func TestRouteRefusals(t *testing.T) {
@@ -74,6 +81,18 @@ func TestRouteRefusals(t *testing.T) {
 		{name: "review-not-approved review", d: decision("h1", gate.ReasonReviewNotApproved), s: merge, want: Outcome{State: model.TaskStateReview, Reason: "review-not-approved"}},
 		{name: "review-blocking review", d: decision("h1", gate.ReasonReviewBlocking), s: merge, want: Outcome{State: model.TaskStateReview, Reason: "review-blocking"}},
 		{name: "review-stale review", d: decision("h1", gate.ReasonReviewStale), s: merge, want: Outcome{State: model.TaskStateReview, Reason: "review-stale"}},
+		{name: "review-not-deep review", d: decision("h1", gate.ReasonReviewNotDeep), s: merge, want: Outcome{State: model.TaskStateReview, Reason: "review-not-deep"}},
+		{name: "review-not-deep carries the class", d: classed(model.RiskClassSensitive, gate.ReasonReviewNotDeep), s: merge,
+			want: Outcome{State: model.TaskStateReview, Risk: model.RiskClassSensitive, Reason: "review-not-deep"}},
+		{name: "review-missing carries the class", d: classed(model.RiskClassStandard, gate.ReasonReviewMissing), s: merge,
+			want: Outcome{State: model.TaskStateReview, Risk: model.RiskClassStandard, Reason: "review-missing"}},
+		{name: "ci carries no class", d: classed(model.RiskClassSensitive, gate.ReasonReviewNotDeep, gate.ReasonChecksFailed), s: merge,
+			want: Outcome{State: model.TaskStateCI, Reason: "checks-failed"}},
+		{name: "sync carries no class", d: classed(model.RiskClassSensitive, gate.ReasonReviewNotDeep, gate.ReasonBehindBase), s: merge,
+			want: Outcome{State: model.TaskStateMerge, Action: ActionSync, Reason: "behind-base"}},
+		{name: "stay carries no class", d: classed(model.RiskClassSensitive, gate.ReasonHitStop), s: Status{State: model.TaskStateMerge, HitStop: true}, want: stayO("hit-stop")},
+		{name: "needs-owner carries no class", d: classed(model.RiskClassSensitive, gate.ReasonReviewNotDeep, gate.ReasonHardStop), s: merge,
+			want: Outcome{State: model.TaskStateMerge, Flag: model.TaskFlagNeedsOwner, SetHitStop: true, AskedHead: "h1", Reason: "hard-stop-unapproved"}},
 		{name: "hit-stop alone stays", d: decision("h1", gate.ReasonHitStop), s: Status{State: model.TaskStateMerge, HitStop: true}, want: stayO("hit-stop")},
 		{name: "autonomy-propose alone stays", d: decision("h1", gate.ReasonAutonomy), s: merge, want: stayO("autonomy-propose")},
 		{name: "unknown reason", d: decision("h1", "bogus"), s: merge, err: ErrInvalidInput},

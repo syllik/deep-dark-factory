@@ -128,7 +128,11 @@ type Review struct {
 	SigVersion string `json:"sigVersion"`
 	KeyID      string `json:"keyId"`
 	Signature  string `json:"signature"`
-	RunID      string `json:"runId"`
+	// Deep marks a review run as a deep run (policy.Reviewer.Deep), recorded
+	// by the daemon. It is not part of the signature; false also means not
+	// known.
+	Deep  bool   `json:"deep,omitempty"`
+	RunID string `json:"runId"`
 	// HardStopChecklist is the reviewer result's checklist, kept verbatim.
 	HardStopChecklist json.RawMessage `json:"hardStopChecklist,omitempty"`
 	Summary           string          `json:"summary,omitempty"`

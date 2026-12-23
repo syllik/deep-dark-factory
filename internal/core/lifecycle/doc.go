@@ -45,7 +45,9 @@
 // backoff > hold > flag or pause stay > needs-owner (unasked head) > sync >
 // ci > review > hit_stop or autonomy stay. A Decision with no refusals merges
 // only an unflagged task without hit_stop: a flagged task is ErrFlagged and a
-// task with hit_stop is ErrInvalidInput.
+// task with hit_stop is ErrInvalidInput. A review refusal carries the class the
+// gate required (Decision.Class) in Outcome.Risk, so the next review runs the
+// set of that class; no other row carries a class.
 //
 // RouteReview takes the required reviewer set as []policy.Reviewer and the
 // hard-stop checklist as typed items; ParseChecklist decodes the verbatim JSON

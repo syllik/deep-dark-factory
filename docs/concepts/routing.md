@@ -36,7 +36,7 @@ limits:
 ## Selection and fallback
 
 1. A role resolves to a tier (default from [roles.md](roles.md), raised by risk class or project).
-2. Entries of the tier are tried in order; a `roles.<role>.prefer` list is tried first when present.
+2. Entries of the tier are tried in order; a `roles.<role>.prefer` list is tried first when present, also for a run asked for at `deep`. Such a run of R2 counts as `deep` for the [merge gate](policy.md#merge-gate), whichever list its entry came from; the operator answers for the strength of a preferred entry.
 3. An entry whose run fails with `rate-limited` is marked cooling until its reset time; the next entry of the tier is used. A rate limit can belong to a login or to one model family of it, not only to one entry; then every entry it covers is marked cooling in one step. An entry that is already cooling keeps the later reset time. A `retryable` failure backs off on the same entry, not fallback. A `credential` failure is a global pause, never a fallback ([Port level](#port-level)).
 4. With no entry left, the task waits and one notification is sent (once per reset window). A reset window starts when an entry is marked cooling and ends at its reset time; a later reset time reported meanwhile extends the window and does not start a new one.
 

@@ -1128,6 +1128,22 @@ Source: planner result of #261 (https://github.com/syllik/deep-dark-factory/issu
 - 2026-12-23 AGENT-DEFAULT: Is an unrecorded revert branch found by reconciliation, or only named in the reason? → Only named in the reason and in the lifecycle table. The branch name is known to the adapter, not to the daemon. The end is the same: needs-owner and no second revert. Task: #261.
 - 2026-12-23 AGENT-DEFAULT: How does a test stop Merge between its two writes? → The record write fails on a read-only directory and the project is opened again. This leaves the same files as a stop at that point and needs no new hook in production code. Task: #261.
 
+## 2026-12-23 Merge gate checks the tier of R2 (Issue #270)
+
+Source: planner result of #270 (https://github.com/syllik/deep-dark-factory/issues/270#issuecomment-7997982808).
+
+This section replaces the #136 line "Does the merge gate check that R2 ran at deep?", and the part "No marker for the tier is stored" of the #136 line on a standard R2 result.
+
+- 2026-12-23 AGENT-DEFAULT: Where is the tier of a review recorded? → As the optional key deep in the payload of the stored review, written by the daemon from the reviewer entry it ran. The gate already reads that row, so there is no second read and no join with the runs. No column, no schema version, no migration. Task: #270.
+- 2026-12-23 AGENT-DEFAULT: Why is the tier not derived from the routing entry of the run? → The run stores adapter, provider, model and effort, but not the tier. One entry can be in both tiers, and a later edit of routing.yaml would change the tier of a review that is already stored. Task: #270.
+- 2026-12-23 AGENT-DEFAULT: Is the tier part of the review signature? → No. The signature protects the verdict against a writer of the store file. The tier mark is other store state, like base merges and answered questions, and relies on the ownership and modes of the data location. A new signature version would void every stored review. The limit is stated in the spec and in the gate. Task: #270.
+- 2026-12-23 AGENT-DEFAULT: How does an older review without the mark count? → As not deep. A sensitive change that was reviewed before this change gets one more review. Task: #270.
+- 2026-12-23 AGENT-DEFAULT: What counts as deep when the operator set roles.r2.prefer? → A run that was asked for at deep, also when it used the preferred entry, as spec 7.2 and #136 say. A preferred run made for a standard set does not count and is repeated once, so the operator is never blocked. The operator answers for the strength of the entry. Task: #270.
+- 2026-12-23 AGENT-DEFAULT: Who writes the raised class to the task when the gate refuses? → The gate returns the class it used, RouteRefusals puts it into the outcome of the review row, and the daemon stores it together with the move to review in one task write. The next review then runs the raised set. This also ends the repeated R1-only review after a rise from low to standard. Task: #270.
+- 2026-12-23 AGENT-DEFAULT: Do the sync and ci refusals carry the class too? → No. The gate judges the change again when it is back in merge. A new required check together with a new sensitive glob can cost one review at the old class. Task: #270.
+- 2026-12-23 AGENT-DEFAULT: Does the refusal have its own limit against loops? → No. The class only rises and a review for the raised set always carries the mark, so the refusal cannot repeat for one class. maxRunsPerTask stays the outer bound. Task: #270.
+- 2026-12-23 AGENT-DEFAULT: Does the whole reviewer set run again, or only R2? → The whole set, as in every other tick in review (#144, #136). Task: #270.
+
 ## 2026-12-23 Documented behaviour without code (Issue #229)
 
 Source: planner result of #229 (https://github.com/syllik/deep-dark-factory/issues/229#issuecomment-7987063555).

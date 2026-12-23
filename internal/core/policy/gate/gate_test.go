@@ -98,12 +98,12 @@ func (f *fixture) signWith(s *signature.Signer, r gate.Review, edit func(*signat
 	return r
 }
 
-// review returns a row signed by the registered key.
+// review returns a row signed by the registered key; an r2 row is marked deep.
 func (f *fixture) review(role model.Role, h string, round int, verdict model.ReviewVerdict, blocking int) gate.Review {
 	f.t.Helper()
 	return f.signWith(f.main, gate.Review{
 		Role: role, Head: h, Round: round, Verdict: verdict, BlockingCount: blocking,
-		FindingsDigest: emptyDigest(f.t),
+		FindingsDigest: emptyDigest(f.t), Deep: role == model.RoleR2,
 	}, nil)
 }
 
@@ -211,6 +211,10 @@ func reasonCases(f *fixture) map[gate.Reason]struct {
 		gate.ReasonReviewStale: {func(in *gate.Input) {
 			r2(in, f.review(model.RoleR2, h0, 1, model.ReviewVerdictApprove, 0))
 		}, "r2"},
+		gate.ReasonReviewNotDeep: {func(in *gate.Input) {
+			in.Profile.Sensitive = []string{"internal/**"}
+			in.Reviews[1].Deep = false
+		}, "r2"},
 		gate.ReasonChecksMissing: {func(in *gate.Input) { in.Checks = nil }, "verify"},
 		gate.ReasonChecksPending: {func(in *gate.Input) { in.Checks[0].Completed, in.Checks[0].Passed = false, false }, "verify"},
 		gate.ReasonChecksFailed:  {func(in *gate.Input) { in.Checks[0].Passed = false }, "verify"},
@@ -244,8 +248,8 @@ func TestEachReason(t *testing.T) {
 func TestEveryReasonHasACase(t *testing.T) {
 	cases := reasonCases(newFixture(t))
 	all := gate.Reasons()
-	if len(all) != 27 {
-		t.Fatalf("len(Reasons()) = %d, want 27", len(all))
+	if len(all) != 28 {
+		t.Fatalf("len(Reasons()) = %d, want 28", len(all))
 	}
 	for _, r := range all {
 		if _, ok := cases[r]; !ok {
@@ -262,7 +266,7 @@ func TestReasonStrings(t *testing.T) {
 		"invalid-input", "read-error", "autonomy-propose", "global-pause", "task-not-merge",
 		"flag-needs-owner", "flag-hold", "flag-failed", "hit-stop", "change-closed", "change-draft",
 		"review-missing", "review-unknown-version", "review-unknown-key", "review-bad-signature",
-		"review-duplicate-round", "review-not-approved", "review-blocking", "review-stale",
+		"review-duplicate-round", "review-not-approved", "review-blocking", "review-stale", "review-not-deep",
 		"checks-missing", "checks-pending", "checks-failed", "path-policy", "hard-stop-unapproved",
 		"behind-base", "not-mergeable", "mergeable-unknown",
 	}
