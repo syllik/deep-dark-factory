@@ -22,7 +22,9 @@ import (
 // and its ChangeInfo is returned. An open revert of mergeSHA is returned
 // with no write. The check order is Task 10c agentDefault 11; the revert
 // is computed with object writes only (Task 10c agentDefault 10).
-func (f *Forge) Revert(ctx context.Context, mode ports.WriteMode, key model.TaskKey, mergeSHA string) (ports.ChangeInfo, error) {
+func (f *Forge) Revert(ctx context.Context, mode ports.WriteMode, key model.TaskKey, mergeSHA string) (_ ports.ChangeInfo, err error) {
+	var w writeOutcome
+	defer w.classify(&err)
 	live, err := f.guard(mode, "Revert", "key", string(key), "mergeSha", mergeSHA)
 	if err != nil || !live {
 		return ports.ChangeInfo{}, err
@@ -81,8 +83,12 @@ func (f *Forge) Revert(ctx context.Context, mode ports.WriteMode, key model.Task
 	if err != nil {
 		return ports.ChangeInfo{}, fmt.Errorf("revert: %w", err)
 	}
+	w.begin()
 	if err := f.pushLease(ctx, head, branch, ""); err != nil {
-		return ports.ChangeInfo{}, fmt.Errorf("revert: %w", err)
+		if err := f.classifyRevertPushLocked(ctx, err, branch, head); err != nil {
+			return ports.ChangeInfo{}, fmt.Errorf("revert: %w", err)
+		}
+		f.cfg.Logger.Warn("forge-local push landed without an answer", "changeId", id, "sha", head)
 	}
 	rec := changeRecord{
 		Schema: changeSchema, ID: id, Kind: kindRevert, Branch: branch, BaseBranch: f.cfg.IntegrationBranch,
@@ -106,6 +112,27 @@ func (f *Forge) Revert(ctx context.Context, mode ports.WriteMode, key model.Task
 	}
 	f.cfg.Logger.Info("forge-local revert opened", "changeId", rec.ID, "mergeSha", mergeSHA, "headSha", head)
 	return rec.info(), nil
+}
+
+// classifyRevertPushLocked attributes a failed push of a new revert branch;
+// nil means that the push landed and only its answer was lost: after a fetch
+// the branch is at head. Everything else returns the push error. The caller
+// holds f.mu.
+func (f *Forge) classifyRevertPushLocked(ctx context.Context, pushErr error, branch, head string) error {
+	if !isCommandError(pushErr) {
+		return pushErr
+	}
+	if err := f.cfg.Git.Fetch(ctx, f.cfg.CloneDir); err != nil {
+		return errors.Join(pushErr, err)
+	}
+	tip, err := f.branchTipLocked(ctx, branch)
+	if err != nil {
+		return errors.Join(pushErr, err)
+	}
+	if tip != head {
+		return pushErr
+	}
+	return nil
 }
 
 // revertTargetLocked reads the change records of marker (Task 10c

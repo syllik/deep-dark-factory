@@ -1036,3 +1036,9 @@ Source: planner result of #226 (https://github.com/syllik/deep-dark-factory/issu
 - 2026-12-23 AGENT-DEFAULT: Does a human merge of the same head while DDF's merge intent is pending count as DDF's own for normal changes too? → Yes, as already accepted for reverts, and it is documented. The gate had passed that head, and the port does not say who merged. The effect is at most one rerun and one revert change that still needs review and the gate, or a revert-red pause. Task: #254.
 - 2026-12-23 AGENT-DEFAULT: Is a revert write repeated after it was proven not applied? → No. The task goes to needs-owner, as a failed revert does today, so there is one revert write per merge commit. Task: #254.
 - 2026-12-23 AGENT-DEFAULT: Does the port get a second task read next to the state read? → Yes, FindTaskByKey. It is the only evidence for create-task. Without it a lost answer would send every DECOMPOSE parent to the owner. Task: #254.
+
+## 2026-12-23 Unknown outcome of a forge write (Issue #255)
+
+Source: planner result of #226 (https://github.com/syllik/deep-dark-factory/issues/226#issuecomment-7977537451), part 3.
+
+- 2026-12-23 AGENT-DEFAULT: Is the number of repeated writes that were each proven not applied limited here? → No. The rate is at most one write in 5 minutes per task and every one is logged as a tick error. The limit for failing steps belongs to Task 29a of the M3 plan. Task: #255.

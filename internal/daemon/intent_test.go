@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -264,32 +265,51 @@ func TestIntents_Do_CreateIntentFailsNoCall(t *testing.T) {
 	}
 }
 
-func TestIntents_Do_HeadMovedResolvesFailed(t *testing.T) {
-	s := openIntentStore(t)
-	rec := &recordingStore{next: s}
-	in := newTestIntents(t, rec, ports.WriteModeLive)
-	_, _, err := in.Do(context.Background(), Write{Key: intentTestKey(t), Op: model.IntentOperationMerge},
-		func(context.Context, ports.WriteMode) (WriteResult, error) {
-			return WriteResult{}, fmt.Errorf("merge c-1: %w", ports.ErrHeadMoved)
+func TestIntents_Do_RefusalResolvesFailed(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		mode  ports.WriteMode
+		err   error
+		class string
+	}{
+		{"head moved", ports.WriteModeLive, ports.ErrHeadMoved, "head-moved"},
+		{"behind base", ports.WriteModeLive, ports.ErrBehindBase, "refused"},
+		{"workflow changed", ports.WriteModeLive, ports.ErrWorkflowChanged, "refused"},
+		{"revert conflict", ports.WriteModeLive, ports.ErrRevertConflict, "refused"},
+		{"sync conflict", ports.WriteModeLive, &ports.SyncConflictError{Paths: []string{"a"}}, "refused"},
+		{"not applied", ports.WriteModeLive, ports.ErrNotApplied, "refused"},
+		{"canceled before the write", ports.WriteModeLive, fmt.Errorf("%w: %w", ports.ErrNotApplied, context.Canceled), "refused"},
+		{"dry-run", ports.WriteModeDryRun, errors.New("boom"), "error"},
+		{"dry-run refusal", ports.WriteModeDryRun, ports.ErrBehindBase, "refused"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := openIntentStore(t)
+			rec := &recordingStore{next: s}
+			in := newTestIntents(t, rec, tc.mode)
+			_, _, err := in.Do(context.Background(), Write{Key: intentTestKey(t), Op: model.IntentOperationMerge},
+				func(context.Context, ports.WriteMode) (WriteResult, error) {
+					return WriteResult{}, fmt.Errorf("merge c-1: %w", tc.err)
+				})
+			if !errors.Is(err, tc.err) || errors.Is(err, errIntentPending) {
+				t.Fatalf("err = %v, want %v and no pending intent", err, tc.err)
+			}
+			want := resolveCall{id: rec.created[0].ID, status: model.IntentStatusFailed, out: store.IntentOutcome{ErrorClass: tc.class}}
+			if len(rec.resolved) != 1 || rec.resolved[0] != want {
+				t.Fatalf("resolved = %+v, want %+v", rec.resolved, want)
+			}
+			pendingNone(t, s)
 		})
-	if !errors.Is(err, ports.ErrHeadMoved) {
-		t.Fatalf("err = %v, want ErrHeadMoved", err)
 	}
-	want := resolveCall{id: rec.created[0].ID, status: model.IntentStatusFailed, out: store.IntentOutcome{ErrorClass: "head-moved"}}
-	if len(rec.resolved) != 1 || rec.resolved[0] != want {
-		t.Fatalf("resolved = %+v, want %+v", rec.resolved, want)
-	}
-	pendingNone(t, s)
 }
 
 func TestIntents_Do_CallAndResolveErrorsJoined(t *testing.T) {
-	errCall, errResolve := errors.New("forge down"), errors.New("store locked")
+	errCall, errResolve := fmt.Errorf("refused: %w", ports.ErrNotApplied), errors.New("store locked")
 	rec := &recordingStore{next: openIntentStore(t), resolveErr: errResolve}
 	in := newTestIntents(t, rec, ports.WriteModeLive)
 	_, _, err := in.Do(context.Background(), Write{Key: intentTestKey(t), Op: model.IntentOperationRevert},
 		func(context.Context, ports.WriteMode) (WriteResult, error) { return WriteResult{}, errCall })
-	if !errors.Is(err, errCall) || !errors.Is(err, errResolve) {
-		t.Fatalf("err = %v, want both errors", err)
+	if !errors.Is(err, errCall) || !errors.Is(err, errResolve) || !errors.Is(err, errIntentPending) {
+		t.Fatalf("err = %v, want both errors and a pending intent", err)
 	}
 }
 
@@ -339,49 +359,53 @@ func TestIntents_Do_DryRun(t *testing.T) {
 	pendingNone(t, s)
 }
 
-func TestIntents_Do_CanceledResolvesFailed(t *testing.T) {
-	s := openIntentStore(t)
-	rec := &recordingStore{next: s}
-	in := newTestIntents(t, rec, ports.WriteModeLive)
-	ctx, cancel := context.WithCancel(context.Background())
-	_, _, err := in.Do(ctx, Write{Key: intentTestKey(t), Op: model.IntentOperationPush},
-		func(ctx context.Context, _ ports.WriteMode) (WriteResult, error) {
-			cancel()
-			return WriteResult{}, ctx.Err()
-		})
-	if !errors.Is(err, context.Canceled) {
-		t.Fatalf("err = %v, want canceled", err)
-	}
-	if len(rec.resolved) != 1 || rec.resolved[0].out.ErrorClass != "canceled" {
-		t.Fatalf("resolved = %+v, want error class canceled", rec.resolved)
-	}
-	pendingNone(t, s)
-}
-
-func TestClassifyError(t *testing.T) {
-	cases := []struct {
-		name string
-		err  error
-		want errorClass
-	}{
-		{"head moved", fmt.Errorf("merge: %w", ports.ErrHeadMoved), errorClassHeadMoved},
-		{"canceled", fmt.Errorf("push: %w", context.Canceled), errorClassCanceled},
-		{"deadline", fmt.Errorf("push: %w", context.DeadlineExceeded), errorClassCanceled},
-		{"other", errors.New("boom"), errorClassError},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			if got := classifyError(tc.err); got != tc.want {
-				t.Fatalf("classifyError = %q, want %q", got, tc.want)
+func TestIntents_Do_UnknownOutcomeStaysPending(t *testing.T) {
+	for name, callErr := range map[string]error{
+		"unclassified": errors.New("connection lost"),
+		"canceled":     context.Canceled,
+		"deadline":     context.DeadlineExceeded,
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := openIntentStore(t)
+			rec := &recordingStore{next: s}
+			in := newTestIntents(t, rec, ports.WriteModeLive)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			res, id, err := in.Do(ctx, Write{Key: intentTestKey(t), Op: model.IntentOperationPush},
+				func(context.Context, ports.WriteMode) (WriteResult, error) {
+					if errors.Is(callErr, context.Canceled) {
+						cancel()
+					}
+					return WriteResult{NewSHA: "partial"}, fmt.Errorf("push: %w", callErr)
+				})
+			if !errors.Is(err, callErr) || !errors.Is(err, errIntentPending) || !strings.Contains(err.Error(), "outcome unknown") {
+				t.Fatalf("err = %v, want %v with a pending intent and an unknown outcome", err, callErr)
+			}
+			if len(rec.resolved) != 0 || res != (WriteResult{}) {
+				t.Fatalf("resolved = %+v, result = %+v; want none", rec.resolved, res)
+			}
+			if p := pendingOne(t, s); p.ID != id {
+				t.Fatalf("pending = %+v, want intent %s", p, id)
 			}
 		})
 	}
-	// The spellings are the spec §4.5 error classes.
-	spell := map[errorClass]string{errorClassHeadMoved: "head-moved", errorClassCanceled: "canceled", errorClassError: "error"}
-	for c, s := range spell {
-		if string(c) != s {
-			t.Errorf("error class %q, want %q", c, s)
-		}
+}
+
+func TestClassifyError(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		err  error
+		want string
+	}{
+		{"head moved", fmt.Errorf("merge: %w", ports.ErrHeadMoved), "head-moved"},
+		{"refused", fmt.Errorf("merge: %w", ports.ErrBehindBase), "refused"},
+		{"other", errors.New("boom"), "error"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := classifyError(tc.err); string(got) != tc.want {
+				t.Fatalf("classifyError = %q, want %q", got, tc.want)
+			}
+		})
 	}
 }
 

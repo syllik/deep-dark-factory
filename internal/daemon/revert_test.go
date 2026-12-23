@@ -630,29 +630,49 @@ func wantNoRerun(t *testing.T, e *engEnv, key model.TaskKey) {
 	}
 }
 
+// A refused revert goes to the owner at once, one with an unknown outcome only
+// when it is proven not applied; both are tried once.
 func TestTick_RevertFailureNeedsOwner(t *testing.T) {
-	logs := &syncBuffer{}
-	e, cf, _ := revertEnv(t, withLogs(logs))
-	task, sha := doneWithMerge(t, e)
-	cf.set(sha, "red")
-	mustTick(t, e.engine)
-	cf.revertErr = errors.New("test forge: revert unavailable")
-	mustTick(t, e.engine)
-	got := getTask(t, e, task.Key)
-	if got.State != model.TaskStateDone || !slices.Equal(got.Flags, []model.TaskFlag{model.TaskFlagNeedsOwner}) {
-		t.Errorf("task = %s %v, want done with needs-owner", got.State, got.Flags)
+	for _, tc := range []struct {
+		name    string
+		err     error
+		unknown bool
+	}{
+		{"refused", fmt.Errorf("test forge: %w", ports.ErrRevertConflict), false},
+		{"unknown", errors.New("test forge: revert unavailable"), true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			logs := &syncBuffer{}
+			e, cf, _ := revertEnv(t, withLogs(logs))
+			task, sha := doneWithMerge(t, e)
+			cf.set(sha, "red")
+			mustTick(t, e.engine)
+			cf.revertErr = tc.err
+			mustTick(t, e.engine)
+			if tc.unknown {
+				mustTick(t, e.engine)
+				if got := getTask(t, e, task.Key); got.State != model.TaskStateDone || len(got.Flags) != 0 {
+					t.Errorf("task = %s %v, want done without flags while the outcome is unknown", got.State, got.Flags)
+				}
+				if err := e.clock.Advance(unprovenAfter); err != nil {
+					t.Fatal(err)
+				}
+				mustTick(t, e.engine)
+			}
+			wantOwner(t, getTask(t, e, task.Key), model.TaskStateDone)
+			if !strings.Contains(logs.String(), "revert of merge commit "+sha+" failed") {
+				t.Errorf("logs do not name the failed revert of %s", sha)
+			}
+			if rv := revertChanges(t, e, task.Key); len(rv) != 0 {
+				t.Errorf("revert changes = %+v, want none", rv)
+			}
+			mustTick(t, e.engine)
+			if n := countCreates(e, model.IntentOperationRevert); n != 1 {
+				t.Errorf("revert intents = %d, want 1", n)
+			}
+			wantNoRerun(t, e, task.Key)
+		})
 	}
-	if !strings.Contains(logs.String(), "revert of merge commit "+sha+" failed") {
-		t.Errorf("logs do not name the failed revert of %s", sha)
-	}
-	if rv := revertChanges(t, e, task.Key); len(rv) != 0 {
-		t.Errorf("revert changes = %+v, want none", rv)
-	}
-	mustTick(t, e.engine)
-	if n := countCreates(e, model.IntentOperationRevert); n != 1 {
-		t.Errorf("revert intents = %d, want 1", n)
-	}
-	wantNoRerun(t, e, task.Key)
 }
 
 // seedDoneMerged stores a done task whose change has merge commit sha.
@@ -990,8 +1010,17 @@ func TestTick_MergeCommitPastWindowNoAction(t *testing.T) {
 // A red merge commit of a revert that DDF merged is rerun once and then only
 // pauses the daemon, once; a revert is never reverted.
 func TestTick_RevertMergeCommitRed(t *testing.T) {
+	t.Run("answered merge", func(t *testing.T) { testRevertMergeCommitRed(t, false) })
+	t.Run("lost answer of the merge", func(t *testing.T) { testRevertMergeCommitRed(t, true) })
+}
+
+func testRevertMergeCommitRed(t *testing.T, lost bool) {
 	s := newRevertStepEnv(t, nil)
 	s.reviewed(t)
+	if lost {
+		s.fault.loseMerge = true
+		s.failTick(t)
+	}
 	s.next(t)
 	s.wantMerged(t)
 	sha := s.stored(t).MergeSHA

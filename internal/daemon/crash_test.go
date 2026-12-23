@@ -47,14 +47,9 @@ import (
 //   - An intent that nothing proves stays pending and flags its task. No fault
 //     here leaves one; reconcile_test.go covers it.
 
-// Known gaps the cells pin down until they are fixed.
-const (
-	// An applied write whose call returned an error: its intent is failed, so an
-	// applied rerun records no flake, and a merge is taken for the change being
-	// closed or, on a revert change, its merge commit is not watched.
-	crashGapParked = "#226"
-	crashGapRerun  = "#229" // the merge-commit rerun has no intent
-)
+// crashGapRerun is the known gap the cells pin down until it is fixed: the
+// merge-commit rerun has no intent.
+const crashGapRerun = "#229"
 
 // crashColumn is one column of the matrix: the kind of fault, and whether it
 // strikes the resolve of the row's intent instead of the row's write.
@@ -119,7 +114,6 @@ const (
 
 	crashOK         = "succeeded"
 	crashPending    = "pending"
-	crashError      = "failed error"
 	crashNotApplied = "failed not-applied"
 	crashUnproven   = "failed unproven"
 )
@@ -230,14 +224,10 @@ func crashRows() []crashRow {
 	const (
 		reverted = "reverted: merge commit"
 		revertOf = "revert of merge commit"
-		moved    = "change head moved outside DDF"
 		redTwice = "checks red after one rerun"
 		refused  = "merge refused: review-stale"
 	)
 
-	hold := func(intent string) crashEnd {
-		return crashEnd{state: merge, flag: model.TaskFlagHold, reason: "change-closed", intents: in(intent), counts: crashCounts{Merges: 1}}
-	}
 	executor := func(n int) func(*fakes.Agent) {
 		return func(a *fakes.Agent) {
 			for range n {
@@ -283,7 +273,6 @@ func crashRows() []crashRow {
 		revertRed      = crashCounts{ChecksDone: 1, Questions: 1}
 		revertRerun    = crashCounts{ChecksDone: 1, Reruns: 1} // before the question
 		revertGreen    = crashCounts{ChecksDone: 2, Questions: 1, Reruns: 1, Flakes: 1, Runs: 1, Reviews: 1, Projections: 1}
-		revertNoFlake  = crashCounts{ChecksDone: 2, Questions: 1, Reruns: 1, Runs: 1, Reviews: 1, Projections: 1}
 		revertReviewed = crashCounts{ChecksDone: 1, Questions: 1, Runs: 1, Reviews: 1}
 		revertPosted   = crashCounts{ChecksDone: 1, Questions: 1, Runs: 1, Reviews: 1, Projections: 1}
 		revertMerged   = crashCounts{Merges: 1, StoredMerges: 1}
@@ -305,9 +294,9 @@ func crashRows() []crashRow {
 				{ticks: 1, end: crashGoes(planning, in(crashNotApplied, crashOK, crashOK), children)},
 				{ticks: 1, end: crashGoes(planning, in(crashOK, crashOK), children)},
 				{ticks: 1, end: crashGoes(planning, in(crashOK, crashOK), children)},
-				{ticks: 1, end: crashGoes(planning, in(crashError, crashOK, crashOK), children)},
+				{ticks: 1, end: crashGoes(planning, in(crashNotApplied, crashOK, crashOK), children)},
 				// Child 1 is found by its marker.
-				{ticks: 1, end: crashGoes(planning, in(crashError, crashOK), children)},
+				{ticks: 1, end: crashGoes(planning, in(crashOK, crashOK), children)},
 				{held: held(crashGoes(planning, in(crashPending), child)), ticks: 1, end: crashGoes(planning, in(crashOK, crashOK), children)},
 			},
 		},
@@ -319,8 +308,8 @@ func crashRows() []crashRow {
 					crashCounts{Runs: 2, Branches: 1, ForgeChanges: 1, StoredChanges: 1})},
 				{ticks: 1, end: crashOwner(publishing, crashWithoutPatch, in(crashOK), pushed)},
 				{ticks: 1, end: crashOwner(publishing, crashWithoutPatch, in(crashOK), pushed)},
-				{end: crashOwner(publishing, crashPublishFailed, in(crashError), crashCounts{Runs: 1})},
-				{end: crashOwner(publishing, crashPublishFailed, in(crashError), pushed)},
+				{ticks: 1, end: crashOwner(publishing, crashPublishFailed, in(crashNotApplied), crashCounts{Runs: 1})},
+				{ticks: 1, end: crashOwner(publishing, crashPublishFailed, in(crashOK), pushed)},
 				{held: held(crashOwner(publishing, crashPublishFailed, in(crashPending), pushed)),
 					ticks: 1, end: crashOwner(publishing, crashPublishFailed, in(crashOK), pushed)},
 			},
@@ -332,8 +321,8 @@ func crashRows() []crashRow {
 				{ticks: 1, end: crashOwner(publishing, crashWithoutPatch, in(crashNotApplied), pushed)},
 				{ticks: 1, end: crashOwner(publishing, crashWithoutPatch, in(crashOK), adopted)},
 				{ticks: 1, end: crashOwner(publishing, crashWithoutPatch, in(crashOK), adopted)},
-				{end: crashOwner(publishing, crashPublishFailed, in(crashError), pushed)},
-				{end: crashOwner(publishing, crashPublishFailed, in(crashError), opened)},
+				{ticks: 1, end: crashOwner(publishing, crashPublishFailed, in(crashNotApplied), pushed)},
+				{ticks: 1, end: crashOwner(publishing, crashPublishFailed, in(crashOK), adopted)},
 				{held: held(crashOwner(publishing, crashPublishFailed, in(crashPending), opened)),
 					ticks: 1, end: crashOwner(publishing, crashPublishFailed, in(crashOK), adopted)},
 			},
@@ -345,8 +334,8 @@ func crashRows() []crashRow {
 				{ticks: 1, end: crashOwner(publishing, crashWithoutPatch, in(crashNotApplied), crashCounts{Runs: 1})},
 				{ticks: 1, end: crashOwner(publishing, crashWithoutPatch, in(crashOK), updated)},
 				{ticks: 1, end: crashOwner(publishing, crashWithoutPatch, in(crashOK), updated)},
-				{end: crashOwner(publishing, crashPublishFailed, in(crashError), crashCounts{Runs: 1})},
-				{end: crashOwner(publishing, crashPublishFailed, in(crashError), updated)},
+				{ticks: 1, end: crashOwner(publishing, crashPublishFailed, in(crashNotApplied), crashCounts{Runs: 1})},
+				{ticks: 1, end: crashOwner(publishing, crashPublishFailed, in(crashOK), updated)},
 				{held: held(crashOwner(publishing, crashPublishFailed, in(crashPending), updated)),
 					ticks: 1, end: crashOwner(publishing, crashPublishFailed, in(crashOK), updated)},
 			},
@@ -361,8 +350,8 @@ func crashRows() []crashRow {
 				{ticks: 1, end: crashGoes(merge, in(crashUnproven, crashOK), again)},
 				{ticks: 1, end: crashGoes(merge, in(crashUnproven, crashOK), again)},
 				{ticks: 1, end: crashGoes(merge, in(crashOK, crashOK), again)},
-				{ticks: 1, end: crashGoes(merge, in(crashError, crashOK), again)},
-				{ticks: 1, end: crashGoes(merge, in(crashError, crashOK), again)},
+				{ticks: 1, end: crashGoes(merge, in(crashUnproven, crashOK), again)},
+				{ticks: 1, end: crashGoes(merge, in(crashUnproven, crashOK), again)},
 				{held: held(crashGoes(review, in(crashPending), reviewed)), ticks: 1, end: crashGoes(merge, in(crashUnproven, crashOK), again)},
 			},
 		},
@@ -374,8 +363,8 @@ func crashRows() []crashRow {
 				// Nothing proves that DDF made the merge: no base merge is stored.
 				{ticks: 1, end: crashGoes(ci, in(crashOK), crashCounts{ForgeHead: 1, StoredHead: 1})},
 				{ticks: 1, end: crashGoes(ci, in(crashOK), synced)},
-				{ticks: 1, end: crashGoes(ci, in(crashError, crashOK), synced)},
-				{ticks: 2, via: []model.TaskState{ci}, end: crashOwner(ci, moved, in(crashError), crashCounts{ForgeHead: 1})},
+				{ticks: 1, end: crashGoes(ci, in(crashNotApplied, crashOK), synced)},
+				{ticks: 1, end: crashGoes(ci, in(crashOK), crashCounts{ForgeHead: 1, StoredHead: 1})},
 				{held: held(crashGoes(merge, in(crashPending), crashCounts{ForgeHead: 1})),
 					ticks: 1, end: crashGoes(ci, in(crashOK), crashCounts{ForgeHead: 1, StoredHead: 1})},
 			},
@@ -388,8 +377,8 @@ func crashRows() []crashRow {
 				{ticks: 1, end: crashGoes(review, in(crashOK), flaked)},
 				{ticks: 1, end: crashGoes(review, in(crashOK), flaked)},
 				// The failed intent counts as the one rerun of the head.
-				{ticks: 1, end: crashGoes(fixing, in(crashError), crashCounts{ChecksDone: 1})},
-				{ticks: 1, end: crashGoes(review, in(crashError), crashCounts{Reruns: 1, ChecksDone: 2}), gap: crashGapParked},
+				{ticks: 1, end: crashGoes(fixing, in(crashUnproven), crashCounts{ChecksDone: 1})},
+				{ticks: 1, end: crashGoes(review, in(crashOK), flaked)},
 				{held: held(crashGoes(ci, in(crashPending), crashCounts{Reruns: 1, ChecksDone: 1})),
 					ticks: 1, end: crashGoes(review, in(crashOK), flaked)},
 			},
@@ -400,8 +389,8 @@ func crashRows() []crashRow {
 				{ticks: 1, end: crashGoes(done, in(crashNotApplied, crashOK+" sha"), merged)},
 				{ticks: 1, end: crashGoes(done, in(crashOK+" sha"), merged)},
 				{ticks: 1, end: crashGoes(done, in(crashOK+" sha"), merged)},
-				{ticks: 1, end: crashGoes(done, in(crashError, crashOK+" sha"), merged)},
-				{ticks: 1, end: hold(crashError), gap: crashGapParked},
+				{ticks: 1, end: crashGoes(done, in(crashNotApplied, crashOK+" sha"), merged)},
+				{ticks: 1, end: crashGoes(done, in(crashOK+" sha"), merged)},
 				{held: held(crashGoes(merge, in(crashPending), crashCounts{Merges: 1})),
 					ticks: 1, end: crashGoes(done, in(crashOK+" sha"), merged)},
 			},
@@ -413,8 +402,8 @@ func crashRows() []crashRow {
 				{end: crashOwner(done, revertOf, in(crashNotApplied), crashCounts{ChecksDone: 1})},
 				{ticks: 2, end: crashLeft(asked(revertLeft, 1, crashOK), redTwice)},
 				{ticks: 2, end: crashLeft(asked(revertLeft, 1, crashOK), redTwice)},
-				{end: crashOwner(done, revertOf, in(crashError), crashCounts{ChecksDone: 1})},
-				{end: crashOwner(done, revertOf, in(crashError), revertUp)},
+				{ticks: 1, end: crashOwner(done, revertOf, in(crashNotApplied), crashCounts{ChecksDone: 1})},
+				{ticks: 2, end: crashLeft(asked(revertLeft, 1, crashOK), redTwice)},
 				{held: held(crashGoes(done, in(crashPending), revertUp)), ticks: 2, end: crashLeft(asked(revertLeft, 1, crashOK), redTwice)},
 			},
 		},
@@ -425,8 +414,8 @@ func crashRows() []crashRow {
 				{ticks: 2, end: crashLeft(asked(revertLeft, 1, crashNotApplied, crashOK), redTwice)},
 				{ticks: 2, end: crashLeft(asked(revertLeft, 1, crashOK), redTwice)},
 				{ticks: 2, end: crashLeft(asked(revertLeft, 1, crashOK), redTwice)},
-				{ticks: 2, end: crashLeft(asked(revertLeft, 1, crashError, crashOK), redTwice)},
-				{ticks: 2, end: crashLeft(asked(revertLeft, 2, crashError, crashOK), redTwice)},
+				{ticks: 2, end: crashLeft(asked(revertLeft, 1, crashNotApplied, crashOK), redTwice)},
+				{ticks: 2, end: crashLeft(asked(revertLeft, 1, crashOK), redTwice)},
 				{held: held(crashGoes(done, in(crashPending), reopened)), ticks: 2, end: crashLeft(asked(revertLeft, 1, crashOK), redTwice)},
 			},
 		},
@@ -437,8 +426,8 @@ func crashRows() []crashRow {
 				{ticks: 1, end: crashGoes(done, in(crashNotApplied, crashOK), closed)},
 				{ticks: 1, end: crashGoes(done, in(crashOK), closed)},
 				{ticks: 1, end: crashGoes(done, in(crashOK), closed)},
-				{ticks: 1, end: crashGoes(done, in(crashError, crashOK), closed)},
-				{ticks: 1, end: crashGoes(done, in(crashError), closed)},
+				{ticks: 1, end: crashGoes(done, in(crashNotApplied, crashOK), closed)},
+				{ticks: 1, end: crashGoes(done, in(crashOK), closed)},
 				{held: held(crashGoes(done, in(crashPending), merged)), ticks: 1, end: crashGoes(done, in(crashOK), closed)},
 			},
 		},
@@ -468,9 +457,8 @@ func crashRows() []crashRow {
 				{ticks: 1, end: crashWaits(in(crashOK), revertGreen)},
 				{ticks: 1, end: crashWaits(in(crashOK), revertGreen)},
 				// The failed intent counts as the one rerun of the head.
-				{ticks: 1, end: crashLeft(crashWaits(in(crashError), revertRed), redTwice)},
-				// The applied rerun turned the head green, but no flake is recorded.
-				{ticks: 1, end: crashWaits(in(crashError), revertNoFlake), gap: crashGapParked},
+				{ticks: 1, end: crashLeft(crashWaits(in(crashUnproven), revertRed), redTwice)},
+				{ticks: 1, end: crashWaits(in(crashOK), revertGreen)},
 				{held: held(crashWaits(in(crashPending), revertRerun)),
 					ticks: 1, end: crashWaits(in(crashOK), revertGreen)},
 			},
@@ -483,8 +471,8 @@ func crashRows() []crashRow {
 				{ticks: 1, end: crashWaits(in(crashUnproven), mergedToo(revertReviewed))},
 				{ticks: 1, end: crashWaits(in(crashUnproven), mergedToo(revertPosted))},
 				{ticks: 1, end: crashWaits(in(crashOK), mergedToo(revertPosted))},
-				{ticks: 1, end: crashWaits(in(crashError), mergedToo(revertReviewed))},
-				{ticks: 1, end: crashWaits(in(crashError), mergedToo(revertPosted))},
+				{ticks: 1, end: crashWaits(in(crashUnproven), mergedToo(revertReviewed))},
+				{ticks: 1, end: crashWaits(in(crashUnproven), mergedToo(revertPosted))},
 				{held: held(crashWaits(in(crashPending), crashCounts{ChecksDone: 1, Runs: 1, Reviews: 1, Projections: 1})),
 					ticks: 1, end: crashWaits(in(crashUnproven), mergedToo(revertPosted))},
 			},
@@ -497,8 +485,8 @@ func crashRows() []crashRow {
 				// No base merge is stored, so the gate refuses the review of the old head.
 				{exits: []int{0}, ticks: 1, end: crashLeft(crashWaits(in(crashOK), revertAdopted), refused)},
 				{ticks: 1, end: crashWaits(in(crashOK), synced)},
-				{ticks: 1, end: crashLeft(crashWaits(in(crashError), crashCounts{}), "a base sync of this head failed")},
-				{ticks: 1, end: crashLeft(crashWaits(in(crashError), revertMoved), moved)},
+				{ticks: 1, end: crashWaits(in(crashNotApplied, crashOK), synced)},
+				{exits: []int{0}, ticks: 1, end: crashLeft(crashWaits(in(crashOK), revertAdopted), refused)},
 				{held: held(crashWaits(in(crashPending), revertMoved)),
 					exits: []int{0}, ticks: 1, end: crashLeft(crashWaits(in(crashOK), revertAdopted), refused)},
 			},
@@ -512,10 +500,8 @@ func crashRows() []crashRow {
 				// the first tick records it and the second one checks.
 				{ticks: 1, end: crashWaits(in(crashOK+" sha"), revertWatched)},
 				{ticks: 2, end: crashWaits(in(crashOK+" sha"), revertWatched)},
-				{ticks: 1, end: crashLeft(crashWaits(in(crashError), crashCounts{}), "a merge of this head was tried and the change is still open")},
-				// Without a succeeded intent the merge commit is not watched: the
-				// second tick checks nothing.
-				{ticks: 2, end: crashWaits(in(crashError), revertMerged), gap: crashGapParked},
+				{ticks: 1, end: crashWaits(in(crashNotApplied, crashOK+" sha"), revertMerged)},
+				{ticks: 1, end: crashWaits(in(crashOK+" sha"), revertWatched)},
 				// The tick that records the merge also accepts the answer.
 				{answer: "again", held: held(crashWaits(in(crashPending), crashCounts{Merges: 1})),
 					ticks: 1, end: crashEnd{state: ready, intents: in(crashOK + " sha"), counts: revertWatched, answered: true}},
@@ -1284,6 +1270,12 @@ func crashRunCell(t *testing.T, tools crashTools, snapshot string, row crashRow,
 	}
 	if cell.held != nil {
 		e.check(t, row, len(exits), base, *cell.held)
+	}
+	if row.op != "" && kind == faults.KindFail && cell.held == nil {
+		// Only this age proves that the write of a failed call was not applied.
+		if err := e.clock.Advance(unprovenAfter); err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	var passed []model.TaskState

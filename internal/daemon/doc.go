@@ -6,7 +6,12 @@
 // git runner, forge-local and the Publisher, and builds the Engine. Every
 // forge write and the daemon push run inside an intent (spec §4.5): the
 // intent is stored before the write and resolved after it, so a crash
-// between the two is found and never retried blindly.
+// between the two is found and never retried blindly. A live write has three
+// outcomes (ports.Forge): applied, refused with ports.ErrNotApplied, and
+// unknown, which is every other error. An unknown one leaves the intent
+// pending, so no further step of the task runs before it is reconciled, and the
+// write is made again only when it is proven not applied and the step judged it
+// again.
 //
 // Every agent run is stored, and the run budget is checked before each
 // attempt. In review the required reviewers run on the change head; each

@@ -159,7 +159,9 @@ func (f *Forge) ReadChecks(ctx context.Context, headSHA string) ([]ports.Check, 
 // or mergeSha of a change record, whose marker the attempt carries (Task
 // 10b agentDefault 4); records with different keys for one SHA are an
 // error.
-func (f *Forge) RerunChecks(ctx context.Context, mode ports.WriteMode, headSHA string) error {
+func (f *Forge) RerunChecks(ctx context.Context, mode ports.WriteMode, headSHA string) (err error) {
+	var w writeOutcome
+	defer w.classify(&err)
 	live, err := f.guard(mode, "RerunChecks", "headSha", headSHA)
 	if err != nil || !live {
 		return err
@@ -189,6 +191,11 @@ func (f *Forge) RerunChecks(ctx context.Context, mode ports.WriteMode, headSHA s
 	if marker == "" {
 		return fmt.Errorf("rerun checks: sha %s is not the head or merge commit of a change", headSHA)
 	}
+	// An unreadable attempt is a refusal, so it is read before the write begins.
+	if _, err := f.listAttempts(ctx, headSHA); err != nil {
+		return fmt.Errorf("rerun checks: %w", err)
+	}
+	w.begin()
 	a, err := f.startAttemptLocked(ctx, headSHA, marker)
 	if err != nil {
 		return fmt.Errorf("rerun checks: %w", err)

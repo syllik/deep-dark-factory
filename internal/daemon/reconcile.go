@@ -374,7 +374,8 @@ func (e *Engine) intentChange(ctx context.Context, in model.Intent, id string) (
 // when it is the exact clean merge of the integration branch into the expected
 // head. It stores that head without a base merge: a human may have made the
 // same merge, so the approvals of the old head must not carry over (gate rule
-// 4).
+// 4). Not applied needs the change and its branch at the expected head: a forge
+// may push the merge and stop before it records it.
 func (e *Engine) reconcileUpdateBranch(ctx context.Context, in model.Intent) (verdict, error) {
 	var a updateBranchArgs
 	if err := json.Unmarshal(in.Args, &a); err != nil {
@@ -389,6 +390,9 @@ func (e *Engine) reconcileUpdateBranch(ctx context.Context, in model.Intent) (ve
 	case !found || !info.Open || old == "" || n == "" || branchRef(c.Branch) != in.TargetRef:
 		return neither, nil
 	case n == old:
+		if sha, found, err := e.cloneRef(ctx, in.TargetRef); err != nil || !found || sha != old {
+			return neither, err
+		}
 		return notApplied, nil
 	case c.HeadSHA != old && c.HeadSHA != n:
 		return neither, nil

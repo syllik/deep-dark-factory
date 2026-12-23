@@ -81,7 +81,9 @@ func (r changeRecord) info() ports.ChangeInfo {
 // (docs/adapters/forge-local.md#other-writes, Task 10b agentDefault 3). It
 // is idempotent per key: an identical second call writes nothing. The tip
 // of r.Branch in the clean clone, after a fetch, must equal r.HeadSHA.
-func (f *Forge) PublishChange(ctx context.Context, mode ports.WriteMode, r ports.PublishRequest) (ports.ChangeInfo, error) {
+func (f *Forge) PublishChange(ctx context.Context, mode ports.WriteMode, r ports.PublishRequest) (_ ports.ChangeInfo, err error) {
+	var w writeOutcome
+	defer w.classify(&err)
 	live, err := f.guard(mode, "PublishChange",
 		"key", string(r.Key), "branch", r.Branch, "baseBranch", r.BaseBranch, "headSha", r.HeadSHA)
 	if err != nil || !live {
@@ -108,7 +110,7 @@ func (f *Forge) PublishChange(ctx context.Context, mode ports.WriteMode, r ports
 	if tip != r.HeadSHA {
 		return ports.ChangeInfo{}, fmt.Errorf("publish change: branch %q tip is %s, not head %s", r.Branch, tip, r.HeadSHA)
 	}
-	rec, err := f.upsertChangeLocked(ctx, key, r)
+	rec, err := f.upsertChangeLocked(ctx, &w, key, r)
 	if err != nil {
 		return ports.ChangeInfo{}, fmt.Errorf("publish change: %w", err)
 	}
@@ -117,6 +119,7 @@ func (f *Forge) PublishChange(ctx context.Context, mode ports.WriteMode, r ports
 		return ports.ChangeInfo{}, fmt.Errorf("publish change: %w", err)
 	}
 	if len(attempts) == 0 {
+		w.begin()
 		a, err := f.startAttemptLocked(ctx, rec.HeadSHA, rec.Marker)
 		if err != nil {
 			return ports.ChangeInfo{}, fmt.Errorf("publish change: %w", err)
@@ -172,9 +175,9 @@ func (f *Forge) branchTipLocked(ctx context.Context, branch string) (string, err
 // upsertChangeLocked applies a validated publish request to the change
 // records of key: an open change on the same branch is rewritten only when
 // head, title or body differ; an open change on another branch is an
-// error; with none open a new open change is written. The caller holds
-// f.mu.
-func (f *Forge) upsertChangeLocked(ctx context.Context, key model.TaskKey, r ports.PublishRequest) (changeRecord, error) {
+// error; with none open a new open change is written. It begins w before a
+// record write. The caller holds f.mu.
+func (f *Forge) upsertChangeLocked(ctx context.Context, w *writeOutcome, key model.TaskKey, r ports.PublishRequest) (changeRecord, error) {
 	cur, found, err := f.changeForKeyLocked(ctx, key)
 	if err != nil {
 		return changeRecord{}, err
@@ -187,6 +190,7 @@ func (f *Forge) upsertChangeLocked(ctx context.Context, key model.TaskKey, r por
 			return cur, nil
 		}
 		cur.HeadSHA, cur.Title, cur.Body = r.HeadSHA, r.Title, r.Body
+		w.begin()
 		if err := f.storeChange(cur); err != nil {
 			return changeRecord{}, err
 		}
@@ -210,6 +214,7 @@ func (f *Forge) upsertChangeLocked(ctx context.Context, key model.TaskKey, r por
 		HeadSHA: r.HeadSHA, Title: r.Title, Body: r.Body, Marker: markerPrefix + string(key),
 		State: changeOpen, CreatedAt: f.cfg.Clock.Now(),
 	}
+	w.begin()
 	if err := f.storeChange(rec); err != nil {
 		return changeRecord{}, err
 	}
@@ -219,7 +224,9 @@ func (f *Forge) upsertChangeLocked(ctx context.Context, key model.TaskKey, r por
 // UpdateChangeBody rewrites the body of an existing change record
 // (docs/adapters/forge-local.md#other-writes). An unknown or path-unsafe
 // id is an error.
-func (f *Forge) UpdateChangeBody(ctx context.Context, mode ports.WriteMode, changeID, body string) error {
+func (f *Forge) UpdateChangeBody(ctx context.Context, mode ports.WriteMode, changeID, body string) (err error) {
+	var w writeOutcome
+	defer w.classify(&err)
 	live, err := f.guard(mode, "UpdateChangeBody", "changeId", changeID)
 	if err != nil || !live {
 		return err
@@ -240,6 +247,7 @@ func (f *Forge) UpdateChangeBody(ctx context.Context, mode ports.WriteMode, chan
 		return nil
 	}
 	r.Body = body
+	w.begin()
 	if err := f.storeChange(r); err != nil {
 		return fmt.Errorf("update change body: %w", err)
 	}

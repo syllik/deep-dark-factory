@@ -2,7 +2,7 @@
 
 Purpose: the task-by-task plan for milestone M3: real agents in real, isolated containers, driven by the daemon through `forge-local`.
 
-Status: accepted (Issue #207, PR #213); extended by Issue #223 with the findings of the M2 milestone audit and by Issue #232 with review points and owner decision D4; made more precise on limits, requeue and provider rows by Issue #238, and on credential failures, limit events and closed reverts by Issue #245, on the repeated review of Task 28b by Issue #251, and on the merged state of a change by Issue #253; 13 of the 16 owner decisions are made, D19, D21 and D24 are open ([Owner decisions](#owner-decisions))
+Status: accepted (Issue #207, PR #213); extended by Issue #223 with the findings of the M2 milestone audit and by Issue #232 with review points and owner decision D4; made more precise on limits, requeue and provider rows by Issue #238, and on credential failures, limit events and closed reverts by Issue #245, on the repeated review of Task 28b by Issue #251, on the merged state of a change by Issue #253, on the audit before the first real run by Issue #258, and on the outcomes of a forge write by Issue #226; 13 of the 16 owner decisions are made, D19, D21 and D24 are open ([Owner decisions](#owner-decisions))
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking. Subagents never commit, push or change GitHub; the orchestrator session commits, opens PRs and closes Issues. Every task runs by [manual mode](../orchestrator/manual-mode.md) and the owner merges. Code follows the [code conventions](../development/code-conventions.md).
 
@@ -65,7 +65,8 @@ Re-adoption, drain and internal events are M3 content by owner decision (`.ai/de
 | F9: the task text is read again for every brief | 14 prepares it; the fix is #228, before `forge-github` | 14 |
 | F10: the fakes are kinder than reality | 7 (strict `Run`), 43 (failing fakes, crash matrix), 36 (test time limit) | 7, 43, 36 |
 | F12, scratch part | 31 | 31 |
-| F2, F8 (#226); F5, F14 (#227); F11 (#229); F13 and the rest of F12 (#50) | not M3 work, see [point 4](#4-what-moves-out-of-m3) | - |
+| F2, F8 | done in #226, before `forge-github`; not M3 work | - |
+| F5, F14 (#227); F11 (#229); F13 and the rest of F12 (#50) | not M3 work, see [point 4](#4-what-moves-out-of-m3) | - |
 
 ## Global Constraints
 
@@ -307,7 +308,7 @@ Teardown becomes a **sweep** at each tick ("which finished runs and tasks still 
 | ARM: arm64 images, an arm64 test host, arm64 acceptance | later, no milestone fixed | D1 (decided): M3 is written for x86_64 |
 | Building a project's `image` | M5 design task | M3 refuses a profile with `image` (D12) |
 | VM per run (#149), stronger runtime key, opencode 2.x | after M3 | D6 (decided) |
-| Unknown outcome of a forge write (#226: F2, F8; done: the merged state in the Forge port, #253, and reconciling in the tick, #254; left: a lost answer, #255) | the M4 entry at the latest, before `forge-github` | `forge-local` gives a clear answer in normal operation. Task 43 records today's end of a lost answer, and Task 42 never guesses one |
+| Unknown outcome of a forge write (F2, F8) | done in #226, before `forge-github` | a write is applied, proven not applied or unknown; every tick reconciles an unknown one. Task 42 never guesses one |
 | Steps that wait forever without a flag, two rules for passed checks (#227: F5, F14) | the M4 entry at the latest | a record does not disappear from `forge-local` by itself |
 | Task text stored at intake (#228: F9) | before `forge-github` | on `forge-local` only the local operator writes tasks. Task 14 prepares the place |
 | Documented lifecycle behaviour without code (#229: F11) | per item, decided there | Task 29b passes the Planner's `dependsOn` to the scheduler; children of a DECOMPOSE still get no dependencies |
@@ -430,7 +431,7 @@ Audit finding F10. It lands before Task 28a, so that it guards the rewrite of th
 
 - [ ] **Step 1:** Wrappers over `ports.Forge`, `publisher.Pusher` and `daemon.Store`. On the Nth write they do one of: fail with nothing applied; apply the write and return an error (the caller cannot know the outcome); crash before the write; crash after it. The crash is a panic value, as in `test/e2e/recovery_test.go`.
 - [ ] **Step 2:** The matrix. Rows: every value of `model.IntentOperation`, and the one forge write without an intent, the check rerun of a merge commit (`daemon/revert.go:274`). Columns: crash after the intent is stored and before the call; crash after the call and before the intent is resolved; crash after that and before the next store write; call error, not applied; call error, applied; store error while the intent is resolved. After a crash a new engine runs `Recover` on the same store, forge and clone. A cell that cannot occur says why. An operation without a row fails the test.
-- [ ] **Step 3:** Every cell checks: no forge object exists twice; nothing merges that the gate did not pass; the task goes on, or it is flagged. A known gap is written down as today's end, with its Issue in the row. Crashes and store errors are closed: every tick reconciles the pending intents (#254). A lost answer (call error, applied) is left for part 3 of #226 (#255): an applied merge of a normal change then ends in `hold` without a merge SHA.
+- [ ] **Step 3:** Every cell checks: no forge object exists twice; nothing merges that the gate did not pass; the task goes on, or it is flagged. A known gap is written down as today's end, with its Issue in the row. The gaps of crashes, store errors and lost answers (call error, applied) are closed (#226): a write with an unknown outcome leaves its intent pending, and every tick reconciles the pending intents.
 - [ ] **Step 4:** Every sandbox run in these tests is scripted, so that the strict fake of Task 7 changes nothing here.
 - [ ] **Verify:** verify; a cell whose fault never fired fails; the PR states the hosted time of `internal/daemon` before and after.
 
@@ -750,9 +751,9 @@ This task does not touch `run.go`: the `Deep` and `Workspace` fields it sets exi
 - [ ] **Step 3:** A finish event goes through the finish rule. While a pause is set, the result stays in its cell and is applied after the lift.
 - [ ] **Step 4:** A task with a run in flight is skipped. At most one agent run at a time until Task 29b lands.
 - [ ] **Step 5:** Stop: no new runs; running ones are left for Task 35.
-- [ ] **Step 6:** One failing task no longer stops the others (audit F4). Today an error of the answer step or of any step ends `Tick`, and the tasks after it get no step (`daemon/tick.go:160-185`, `81bf3b1`). Now the error is logged as #224 allows, counted for its task, and the tick goes on; a finish event counts the same way. After 5 failures in a row the task gets `needs-owner`. A step without an error sets the count to 0. A cancelled context is not a failure.
+- [ ] **Step 6:** One failing task no longer stops the others (audit F4). Today an error of the answer step or of any step ends `Tick`, and the tasks after it get no step (`daemon/tick.go:160-185`, `81bf3b1`). Now the error is logged as #224 allows, counted for its task, and the tick goes on; a finish event counts the same way. After 5 failures in a row the task gets `needs-owner`. A step without an error sets the count to 0. A tick in which a pending intent only holds the task is not a step: it leaves the count as it is. Otherwise a forge write that fails again and again with an unknown outcome would never reach the limit: each try is followed by ticks that only wait for the reconciliation, and #226 sets no limit of its own (at most one write per 5 minutes and task, each with a tick error in the log). A cancelled context is not a failure.
 - [ ] **Step 7:** What concerns the whole tick still ends it: the pause set, the revert scan, ingest, the candidate list, the schedule, the pending intents, the pass over closed tasks, and reading a task again from the store. If a tick steps at least two tasks and all of them fail, the fault is shared: no per-task count grows and the tick returns the error. The shared case is bounded too: after 5 such ticks with no successful step in between the daemon stores one global event (no task key) with the number of ticks and the task keys. The daemon writes its text, without agent text, and no task is flagged by it. It is written once per series. A tick in which one step succeeds ends the series. A tick without a success that steps no task, or only one, leaves the count as it is; the failure of that one task still counts for the task by Step 6. The count is in memory, so a restart starts it again.
-- [ ] **Verify:** verify, and the race job of Task 36; with a blocked Executor a second task advances and an answer is taken; one test each for a finish during a pause, after the task was closed, and twice for the same run; a task whose step always fails does not stop the tasks after it, and is flagged at the 5th failure in a row, not before; a success in between starts the count again; a failed candidate list still steps no task; two tasks that each fail for good give exactly one global record, at the 5th such tick, and none is flagged; a success starts the series again; a tick that steps no task, and one that steps a single failing task, neither end nor extend the series; a failing step after an agent run starts no new run.
+- [ ] **Verify:** verify, and the race job of Task 36; with a blocked Executor a second task advances and an answer is taken; one test each for a finish during a pause, after the task was closed, and twice for the same run; a task whose step always fails does not stop the tasks after it, and is flagged at the 5th failure in a row, not before; a success in between starts the count again; ticks in which a pending intent holds the task do not; a failed candidate list still steps no task; two tasks that each fail for good give exactly one global record, at the 5th such tick, and none is flagged; a success starts the series again; a tick that steps no task, and one that steps a single failing task, neither end nor extend the series; a failing step after an agent run starts no new run.
 
 The local gate and `forge-local` checks still block the engine (`publisher.go:221`, `daemon/tick.go:717`), bounded by the Task 9 timeout.
 
@@ -785,7 +786,7 @@ Audit finding F1. Today only a task with an unanswered question has a way back (
 | the revision was lost or refused before any forge write (`publish failed`, secrets stop, the flag `failed`) | back to `running`, or to `fixing` with a change that is not merged, by the rule of `recoverPublishing`; the Executor runs again within the budget |
 | the revision was written completely and the stored change is at its head | to `ci`; checks, reviews and the gate judge that head |
 | the revision was written in part | refused; the record names the writes |
-| an intent that reconciliation could not prove (`holdIntent`) | refused, unless the actor states for this intent that it was applied or not; the statement is stored. Never for a merge: its SHA is needed by the revert scan (#226) |
+| an intent that reconciliation could not prove (`holdIntent`) | refused, unless the actor states for this intent that it was applied or not; the statement is stored. Never for a merge: its SHA is needed by the revert scan, and the tick stores it as soon as the forge shows it (#226) |
 | Planner `ASK`, `REJECT` or too many children; Executor `BLOCKED` | needs a text. It is stored as an answered question without entries, so it approves nothing, and goes into the next brief |
 | a limit of runs or batches is reached | refused while the limit is still exceeded. A higher `maxRunsPerTask` of the operator is the way out for runs |
 | the CI wait is over | clears the flag and starts a new wait for the same head, both in the one transaction of Task 10 Step 8 |
@@ -865,7 +866,7 @@ The rows are the recommended default. The Planner of this task settles them agai
 - [ ] **Step 5:** Print every attention record of Task 42 as one line. `ddfd requeue <task>` takes at most one of: a text; an intent statement (the intent ID, and applied or not applied); a revert statement (the merge commit, and `none` or the change ID of the revert). It takes the instance lock, calls the operation once, prints the result and exits. It passes the local operator identity of `forge-local` as the actor and has no option for an actor. It runs no recovery and no tick, so it touches no cell.
 - [ ] **Verify:** verify; a second instance is refused, also for `requeue`; dry-run writes nothing; between two ticks, and between review and merge: a change to `autonomy: propose`, a new forbidden glob, a new required check, and an actor removed from `allowedActors` each take effect before the next merge, publish or answer; an invalid profile stops all work and work goes on after the fix; the instance ID is the same after a restart; a flagged task is printed, requeued and goes on; a revert statement in both forms (`none` and a change ID) reaches the operation of Task 42, and two statements in one call are refused; the event of `ddfd requeue` names the local operator, and the command is refused when that identity is not in `allowedActors`.
 
-After this task a **rehearsal** with real models is possible, on `linux-amd64` only (owner go-ahead). It needs #224 and Task 42, which this task depends on: without them a failed run could leak into the log and would leave a dead task. It finds problems early but is not exit evidence. **Audit first (#258):** before the first run with a real model, the rehearsal or, without one, Task 39, the owner's audit of the whole code base is done and its P0 and P1 findings are fixed ([manual mode](../orchestrator/manual-mode.md#who-does-what)). Task 1 runs no DDF code and does not wait for it. What changes between a rehearsal and Task 39 is covered by the security review of Task 38.
+After this task a **rehearsal** with real models is possible, on `linux-amd64` only (owner go-ahead). It needs #224 and Task 42, which this task depends on: without them a failed run could leak into the log and would leave a dead task. It finds problems early but is not exit evidence. **Audit first (#258):** before the first run with a real model, the rehearsal or, without one, Task 39, the owner's audit of the whole code base is done and its P0 and P1 findings are fixed ([manual mode](../orchestrator/manual-mode.md#who-does-what)). Task 1 runs no DDF code and does not wait for it. Without a rehearsal the audit runs on the code that Task 39 will run, so after Task 35. After an audited rehearsal, everything merged since the audited commit is covered by the review of Task 38 Step 3.
 
 ### Task 34: Re-adoption of live runs
 
@@ -915,13 +916,13 @@ It runs right after Task 11, so that every later isolation PR has real evidence.
 
 - [ ] **Step 1:** The full probe set on `linux-amd64` and `linux-small`, with versions and dates.
 - [ ] **Step 2:** `runtime-recovery` on Linux, inside the test VMs: restart the runtime, and reboot the VM, during a run. The daemon sees the changed instance ID, brings the rules back or reports them missing (as Task 1 found), probes, and only then admits a run. The interrupted run is adopted or discarded, as Task 1 found. With a runtime that cannot start, it pauses with `runtime`.
-- [ ] **Step 3:** One deep security review of the integrated execution side. P0 and P1 are fixed before Task 39.
+- [ ] **Step 3:** One deep security review of the integrated execution side. After an audited rehearsal it also covers everything merged since the audited commit, stability included (#258). P0 and P1 are fixed before Task 39.
 - [ ] **Step 4:** List which named M3 probes are done and which three wait for Task 39.
 
 ### Task 39: Exit run with real models
 
 **Files:** Create `test/live/**` (explicit switch only), `docs/research/2027-01-m3-exit.md`.
-**Risk class:** `standard`. **Depends on:** 38; D4; credentials and a go-ahead per run. Without an earlier rehearsal also the audit of the whole code base (after Task 33).
+**Risk class:** `standard`. **Depends on:** 38; D4; credentials and a go-ahead per run. Without an earlier rehearsal also the audit of the whole code base, on the code that this task will run, so after Task 35 (#258).
 
 All runs are on `linux-amd64`; the owner places the credential in that VM. Runs 1 to 3 use API keys and are the M3 evidence, because the API key is the default login. This is not the M5 acceptance of spec §14.1.
 
@@ -1123,7 +1124,7 @@ Options: (a) report only; (b) pause at the first failure; (c) retry every minute
 15. **A slow local gate blocks the engine** up to its timeout.
 16. **The test VMs are not the production host.** M3 evidence comes from VMs; a real small always-on host is tested first in M5, and ARM is not tested until it is added later.
 17. **Requeue is a way around a stop.** A wrong rule in Task 42 could repeat a forge write or pass over a hard stop. Mitigation: it never touches `hit_stop`, open questions or limits, the merge gate judges again, and Task 42 runs the crash matrix of Task 43 against it.
-18. **A lost answer of a merge stays a gap until part 3 of #226 (#255)**, except for a revert change, whose merge is proven by Git (Task 4): the call returns an error although the merge was applied, and the revert scan does not see that merge. A crash or a store error at that moment is closed: the next tick or start reconciles the merge (#254).
+18. **Closed (#226): a lost answer of a merge.** The call returns an error although the merge was applied. The intent now stays pending, the next tick reads the merge from the forge and stores its SHA, and the revert scan sees it.
 19. **The account of a subscription login may be suspended for this use.** Mitigation: the answer condition, a dedicated account, the API key as default.
 20. **A subscription limit stops every entry of the login, for up to days**, and a hostile run can use the limit up before its deadline. Mitigation: cooling per login, an API key entry in another row if the operator lists one, the deadline.
 
@@ -1135,7 +1136,7 @@ Options: (a) report only; (b) pause at the first failure; (c) retry every minute
 4. **Sizes.** Tasks 3, 7, 17b, 30 and 42 may each need a second PR. For 3, 7, 30 and 42 that adds a wave. Task 17b now more likely needs two PRs: first the server and both header modes, then the body filter. This adds no wave if the second part takes W9 and Task 15 moves to W10, 19 to W11, 20 to W12 and 25 to W13; it uses the one free place of the plan. Tasks 1, 24 and 26 grow but stay one PR each.
 5. **One store per project, or one store for all** (audit F7), for M5. Recommended default: one store per project, checked at start. The other way is a forge and repository filter on every store-wide read.
 6. **The place of Tasks 3 and 4** ([point 4](#4-what-moves-out-of-m3)). D2 holds until the owner changes it.
-7. **The step error limit during a forge outage.** With `forge-github` an outage hits every task. The case of two or more tasks is bounded by the global record of Task 29a. A single task during an outage stays open: it is flagged after 5 failed steps. To settle in M4, after #226 gives typed outcomes.
+7. **The step error limit during a forge outage.** With `forge-github` an outage hits every task. The case of two or more tasks is bounded by the global record of Task 29a. A single task during an outage stays open: it is flagged after 5 failed steps. The typed outcomes of a forge write exist now (#226); the owner settles this in M4.
 8. **How the owner calls requeue.** `ddfd requeue` needs a stopped daemon. Recommended until M4: keep it; `ddf answer` then replaces it.
 9. **The answer from Anthropic** about the subscription login (D4).
 10. **Whether Anthropic's server accepts the replaced token.** Task 1 Step 11 shows it, after the answer.

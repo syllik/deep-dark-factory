@@ -15,7 +15,9 @@ import (
 // reviewed head; the change record must exist and the reviewer id must be
 // path-safe (Task 10b agentDefault 6). The signed review stays in the DDF
 // store.
-func (f *Forge) PostReview(ctx context.Context, mode ports.WriteMode, r ports.ReviewPost) error {
+func (f *Forge) PostReview(ctx context.Context, mode ports.WriteMode, r ports.ReviewPost) (err error) {
+	var w writeOutcome
+	defer w.classify(&err)
 	live, err := f.guard(mode, "PostReview",
 		"changeId", r.ChangeID, "headSha", r.HeadSHA, "reviewerId", r.Reviewer.ID)
 	if err != nil || !live {
@@ -46,6 +48,7 @@ func (f *Forge) PostReview(ctx context.Context, mode ports.WriteMode, r ports.Re
 		Reviewer: reviewer{ID: r.Reviewer.ID, Name: r.Reviewer.Name},
 		Verdict:  string(verdict), Body: r.Body,
 	}
+	w.begin()
 	if err := f.storeReview(rec); err != nil {
 		return fmt.Errorf("post review: %w", err)
 	}
