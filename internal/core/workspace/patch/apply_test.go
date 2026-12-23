@@ -3,9 +3,11 @@ package patch_test
 import (
 	"errors"
 	"io/fs"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -35,12 +37,25 @@ type applyFixture struct {
 	src, clone, mb, base string
 }
 
+// randomBinary is 8 KiB that git treats as binary and stores as a delta after
+// a small edit.
+func randomBinary() []byte {
+	rnd := rand.New(rand.NewPCG(1, 2))
+	b := make([]byte, 8<<10)
+	for i := range b {
+		b[i] = byte(rnd.Uint32())
+	}
+	b[0] = 0
+	return b
+}
+
 func newApplyFixture(t *testing.T) applyFixture {
 	t.Helper()
 	r := newRunner(t)
 	src, root := newSourceRepo(t, r)
 	mb := commitOn(t, r, src, root, map[string]string{"earlier.txt": "e\n", "later.txt": "l\n",
-		"node_modules/vendored.js": "v\n", "edit.txt": "1\n2\n", "del.txt": "d\n", "move/a.txt": "m1\nm2\nm3\n"}, nil)
+		"node_modules/vendored.js": "v\n", "edit.txt": "1\n2\n", "del.txt": "d\n", "move/a.txt": "m1\nm2\nm3\n",
+		"data.bin": string(randomBinary())}, nil)
 	base := commitOn(t, r, src, mb, map[string]string{"earlier.txt": "E\n"}, nil)
 	return applyFixture{r: r, src: src, clone: cleanClone(t, r, src), mb: mb, base: base}
 }
@@ -120,6 +135,14 @@ func newFile(path string) string {
 		"\n@@ -0,0 +1 @@\n+x\n"
 }
 
+// newBinary is a hand-written patch adding five.bin (bytes 0 to 4), whose
+// literal hunk declares size.
+func newBinary(size string) []byte {
+	return []byte("diff --git a/five.bin b/five.bin\nnew file mode 100644\n" +
+		"index 0000000000000000000000000000000000000000..85025d98693fe77b700bcf818dfd8fcd13c4e961\n" +
+		"GIT binary patch\nliteral " + size + "\nMcmZQzWMXCk000>P3jhEB\n\nliteral 0\nHcmV?d00001\n\n")
+}
+
 func TestApply_InputErrors(t *testing.T) {
 	f := newApplyFixture(t)
 	existing := t.TempDir()
@@ -169,6 +192,8 @@ func TestApply_Refusals(t *testing.T) {
 	}{
 		{"spec §8.3 empty bytes", nil, patch.Refused{Reason: patch.ReasonEmpty}},
 		{"too large", make([]byte, patch.MaxPatchBytes+1), patch.Refused{Reason: patch.ReasonTooLarge}},
+		{"binary hunk too large", newBinary(strconv.Itoa(patch.MaxBinaryBytes + 1)), patch.Refused{Reason: patch.ReasonTooLarge}},
+		{"binary hunk header git diff never writes", newBinary("+5"), patch.Refused{Reason: patch.ReasonDoesNotApply}},
 		{"not a patch", []byte("not a patch\n"), patch.Refused{Reason: patch.ReasonDoesNotApply}},
 		{"context mismatch", []byte("diff --git a/README b/README\n--- a/README\n+++ b/README\n@@ -1 +1 @@\n-nope\n+x\n"),
 			patch.Refused{Reason: patch.ReasonDoesNotApply}},
@@ -204,6 +229,19 @@ func TestApply_Refusals(t *testing.T) {
 	}
 }
 
+// An unknown commit is an error of the first git call, so a refusal here means
+// that no git call saw the patch.
+func TestApply_BinaryBoundBeforeGit(t *testing.T) {
+	f := newApplyFixture(t)
+	unknown := strings.Repeat("1", len(f.base))
+	got, err := f.apply(t, f.scratch(t), patch.Input{Base: unknown, ChangedFrom: unknown,
+		Patch: newBinary(strconv.Itoa(patch.MaxBinaryBytes + 1))})
+	ref, ok := got.(patch.Refused)
+	if err != nil || !ok || ref.Reason != patch.ReasonTooLarge || len(ref.Paths) != 0 {
+		t.Fatalf("Apply = %+v, %v; want Refused %s", got, err, patch.ReasonTooLarge)
+	}
+}
+
 func TestApply_Applied(t *testing.T) {
 	f := newApplyFixture(t)
 	check := func(t *testing.T, got []policy.ChangedPath) policy.PathResult {
@@ -222,6 +260,8 @@ func TestApply_Applied(t *testing.T) {
 		{"node_modules changes that are not additions", f.patchTo(t, map[string]string{
 			"node_modules/vendored.js": "V\n", "node_modulesx/a.js": "a\n", "my_node_modules/b.js": "b\n"}, nil),
 			[]string{"my_node_modules/b.js", "node_modules/vendored.js", "node_modulesx/a.js"}, nil},
+		{"text that looks like binary hunk headers", f.patchTo(t, map[string]string{
+			"decoy.txt": "GIT binary patch\nliteral 99999999999999999999\ndelta x\n"}, nil), []string{"decoy.txt"}, nil},
 		{"symlink is a path-policy outcome", f.patchTo(t, nil, f.cacheinfo(t, "120000", "link", "../../etc/passwd")),
 			[]string{"link"}, func(t *testing.T, got []policy.ChangedPath) {
 				res := check(t, got)
@@ -280,11 +320,19 @@ func TestApply_RoundTrip(t *testing.T) {
 	writeFile(t, filepath.Join(cp, "edit.txt"), "1\nTWO\n", 0o644)
 	writeFile(t, filepath.Join(cp, "run.sh"), "#!/bin/sh\n", 0o755)
 	writeFile(t, filepath.Join(cp, "blob.bin"), "\x00\xff\x00\xfe", 0o644)
+	data := randomBinary()
+	data[4096] ^= 0xff
+	writeFile(t, filepath.Join(cp, "data.bin"), string(data), 0o644)
 	if err := errors.Join(os.Remove(filepath.Join(cp, "del.txt")),
 		os.Rename(filepath.Join(cp, "move/a.txt"), filepath.Join(cp, "moved.txt"))); err != nil {
 		t.Fatal(err)
 	}
 	p := exportPatch(t, f.r, cp, f.base)
+	for _, header := range []string{"\ndelta ", "\nliteral "} {
+		if !strings.Contains(string(p), header) {
+			t.Fatalf("the exported patch has no line starting %q", header[1:])
+		}
+	}
 	got, err := f.apply(t, f.scratch(t), patch.Input{Base: f.base, ChangedFrom: f.base, Patch: p})
 	a, ok := got.(patch.Applied)
 	if err != nil || !ok {
@@ -294,7 +342,7 @@ func TestApply_RoundTrip(t *testing.T) {
 		t.Errorf("tree %s, want the copy's %s", a.Tree, want)
 	}
 	want, err := patch.ChangedPaths(t.Context(), f.r, f.clone, f.base, a.Tree)
-	if err != nil || !slices.Equal(a.ChangedPaths, want) || len(want) != 5 {
+	if err != nil || !slices.Equal(a.ChangedPaths, want) || len(want) != 6 {
 		t.Errorf("changed paths %+v, want %+v (%v)", a.ChangedPaths, want, err)
 	}
 }

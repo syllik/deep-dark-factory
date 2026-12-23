@@ -43,6 +43,11 @@ func ParseReason(s string) (Reason, error) {
 // MaxPatchBytes bounds the patch Apply accepts.
 const MaxPatchBytes = 64 << 20
 
+// MaxBinaryBytes bounds the sum over all binary hunks of a patch, forward and
+// reverse, of the declared inflated size plus, for a delta, the size of its
+// result.
+const MaxBinaryBytes = 256 << 20
+
 // Input is one patch to apply.
 type Input struct {
 	// Base is the commit the patch was exported against (the run copy's
@@ -101,6 +106,9 @@ func Apply(ctx context.Context, r *git.Runner, clone, scratch string, in Input) 
 		return Refused{Reason: ReasonEmpty}, nil
 	case len(in.Patch) > MaxPatchBytes:
 		return Refused{Reason: ReasonTooLarge}, nil
+	}
+	if reason := binaryRefusal(in.Patch); reason != "" {
+		return Refused{Reason: reason}, nil
 	}
 	for _, sha := range []string{in.Base, in.ChangedFrom} {
 		if _, err := r.Run(ctx, clone, nil, "rev-parse", "--verify", "--quiet", sha+"^{commit}"); err != nil {
