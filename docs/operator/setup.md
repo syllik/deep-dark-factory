@@ -21,7 +21,7 @@ Two runtime profiles ([spec §8.1](../specs/2026-11-03-ddf-v1-design.md#81-host)
 | Daemon clones | in the `data` mount |
 | Run logs | in the `data` mount, kept 30 days, secrets redacted by pattern and by loaded secret values |
 
-The control-plane container has three named mounts: `config` (operator config, read-only), `secrets` (read-only) and `data` (store, clones, run logs). The fixed home-directory locations are the defaults of the non-container macOS colima profile: `~ddf/.config/ddf/secrets/` (mode 0600), `~ddf/work/<forge>/<owner>/<repo>` and `~ddf/runs/<task>/<run>/`.
+The control-plane container has three named mounts: `config` (operator config, read-only), `secrets` (read-only) and `data` (store, clones, run logs). The fixed home-directory locations are the defaults of the non-container macOS colima profile: `~ddf/.config/ddf/secrets/` (directory 0700, files 0600), `~ddf/work/<forge>/<owner>/<repo>` and `~ddf/runs/<task>/<run>/`.
 
 The operator's own home directory and personal forge login are not accessible to the `ddf` user.
 
@@ -75,7 +75,7 @@ All secrets live in the read-only `secrets` mount (macOS colima profile: `~ddf/.
 | Review-signing key (Ed25519 private key) | daemon only | never |
 | Telegram bot token | `notify-telegram` | never |
 | forge-local SSH deploy key and pinned known_hosts (one per `ssh://` project, [forge-local](../adapters/forge-local.md#ssh-credential)) | the daemon's git on the host (forge-local, `ssh://` remotes only) | never |
-| Agent CLI tokens and provider keys | agent adapters | yes, only the routed adapter's credential: a subscription token that cannot be proxied, an accepted risk ([security-model.md](security-model.md#accepted-risks)), or for a pay-per-token provider entry the per-run token from the credential source, never the real key; the operator does not load such a key until the per-run token implementation of the credential source exists ([§15](security-model.md#accepted-risks)) |
+| Agent CLI tokens and provider keys | agent adapters | yes, only the routed adapter's credential: a subscription token that cannot be proxied, an accepted risk ([security-model.md](security-model.md#accepted-risks)), or for a pay-per-token provider entry the per-run token from the credential source, never the real key; the operator does not load such a key until the per-run token implementation of the credential source exists ([accepted risks](security-model.md#accepted-risks)) |
 
 Exact file names are fixed by `ddf setup` in M5.
 

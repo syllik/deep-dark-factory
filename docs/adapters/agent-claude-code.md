@@ -202,7 +202,7 @@ try {
       ? `Context budget: hard limit, ${used}. Start no new step. Finish the current step, post the result and the handoff, then rotate when the harness can start sessions (Claude desktop app): `
         + `1) start one successor with fresh context (never a fork; none if one was already started), not inside this session's worktree, whose brief is only: read AGENTS.md, the mode doc and the handoff comment you just posted (give its URL, not "the newest"), then continue from its Next section; `
         + `2) once the result confirms it started, detach it so archiving this session does not archive it; `
-        + `3) give the owner the successor's link in one line; archive this session only if its worktree has no uncommitted or unpushed changes. `
+        + `3) give the owner the successor's link in one line; archive this session only if its worktree has no uncommitted (untracked files count) or unpushed changes. `
         + `If the start is refused or unavailable: answer the owner's questions about the result, then stop without archiving (the owner starts the next session). `
         + `If the successor started but cannot be detached, or unpushed work remains: give the owner the successor's link and the reason, do not archive this session while the successor runs, never ask for another session, then stop.`
       : `Context budget: hard limit, ${used}. Start no new step. Finish the current step, post the result and the handoff, answer the owner's questions about the result, then stop; the owner starts the next session from the handoff.`)
@@ -236,7 +236,7 @@ The Claude desktop app (Code tab) gives a session actions to start, detach and a
 | confirmed start | the start action's result reports the session as started |
 | release the successor | detach it to top level: a session started by another is otherwise archived together with it when it is idle |
 | tell the owner | one line with the successor's link |
-| end this session | archive this session itself, only when its worktree has no uncommitted or unpushed changes; archiving stops it and, by default, removes its worktree |
+| end this session | archive this session itself, only when its worktree has no uncommitted (untracked files count) or unpushed changes; archiving stops it and, by default, removes its worktree |
 
 Fallbacks, observed in the app and not documented:
 

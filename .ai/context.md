@@ -2,7 +2,7 @@
 
 ## Status
 
-V1 design approved 2026-11-03. M0, M1 and M2 are merged; next is M3 ([plan](../docs/plans/2026-12-22-m3-real-execution.md)). The M2 core runs only in tests, with fake agents and a fake sandbox: there is no `ddfd` or `ddf` binary, no real agent or container adapter and no `forge-github` yet. Documented lifecycle behaviour that the code lacks is listed with its milestone in spec §14.2.
+V1 design approved 2026-11-03. M0, M1 and M2 are merged; next is M3 ([plan](../docs/plans/2026-12-22-m3-real-execution.md)). The M2 core runs only in tests, with fake agents and a fake sandbox: there is no `ddfd` or `ddf` binary, no real agent or container adapter and no `forge-github` yet. Documented lifecycle behaviour that the code lacks is listed with its milestone in spec §14.2, except behaviour that a task of the M3 plan or the M4 row of spec §14 already names.
 
 Design record: [docs/specs/2026-11-03-ddf-v1-design.md](../docs/specs/2026-11-03-ddf-v1-design.md). Decisions D1–D15 are logged in [decisions.md](decisions.md). The research-only gate is lifted.
 

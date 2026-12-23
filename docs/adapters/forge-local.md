@@ -65,8 +65,8 @@ A live write has three outcomes ([lifecycle.md](../concepts/lifecycle.md#store-a
 |---|---|
 | task (`tasks/<n>.json`) | number; kind `task` \| `request`; title; body; state `open` \| `closed`; labels; parent key; task-key marker when DDF created it; created by; source file name and content digest (inbox ones); comments |
 | answer (`answers/<n>/<unique>.json`) | body; author; time |
-| change (`changes/<id>.json`) | id; kind `change` \| `revert`; branch; base branch; head SHA; title; body; task-key marker; state `open` \| `merged` \| `closed`; `draft` (optional boolean, absent is not draft); merge SHA; `revertOf` |
-| check attempt (`checks/<head sha>/<attempt>.json`) | name `verify`; head SHA; attempt number; status `running` \| `passed` \| `failed` \| `lost`; run ID; start and finish times |
+| change (`changes/<id>.json`) | id; kind `change` \| `revert`; branch; base branch; head SHA; title; body; task-key marker; state `open` \| `merged` \| `closed`; `draft` (optional boolean, absent is not draft); merge SHA; `revertOf`; creation time |
+| check attempt (`checks/<head sha>/<attempt>.json`) | name `verify`; head SHA; attempt number; status `running` \| `passed` \| `failed` \| `lost`; run ID; task-key marker; start and finish times |
 | review projection (`reviews/…/<reviewer id>.json`) | change id; head SHA; reviewer; verdict; body |
 
 ## Task source
@@ -79,7 +79,7 @@ A forge-local task source ([spec §4.5](../specs/2026-11-03-ddf-v1-design.md#45-
 - **`ddf ask`:** writes `<unique>.request.md` into `inbox/` with the same format; the title is the first line of the text, truncated.
 - **Ingestion:** only the daemon ingests inbox files. It writes the numbered task record with the source file name and content digest, then deletes the file.
 - **Crash safety:** on start, an inbox file whose name and digest already have a record is deleted, never ingested twice.
-- **Rejection:** an invalid file (bad encoding, no title line, too large, unknown suffix, a file name with a backslash or not valid UTF-8) moves to `inbox/rejected/` with a reason file, and the operator is notified. A name longer than 240 bytes is shortened in `inbox/rejected/`.
+- **Rejection:** an invalid file (bad encoding, no title line, too large, unknown suffix, not a regular file, a file name with a backslash or not valid UTF-8) moves to `inbox/rejected/` with a reason file, and the operator is notified. A name longer than 240 bytes is shortened in `inbox/rejected/`.
 - **Intake actor:** the local operator for inbox files: only `ddf` or root can write the 0700 directory, so a file's presence is the operator's intake mark. For tasks DDF creates (children, follow-ups) the intake actor is the daemon.
 - **`ddf answer`:** writes a uniquely named answer file under `answers/<n>/` with author = local operator. Read answers returns these files.
 - List candidate tasks returns the open task records.
@@ -124,7 +124,7 @@ When the fetch itself fails, the outcome is unknown too.
 
 ## Revert
 
-- Revert ([spec §5.2](../specs/2026-11-03-ddf-v1-design.md#52-states-and-transitions), Revert; [lifecycle.md](../concepts/lifecycle.md#revert)) runs `git revert` of the DDF merge commit on the integration tip, in the daemon's clean clone with hooks and config neutralised ([spec §8.3](../specs/2026-11-03-ddf-v1-design.md#83-workspaces-and-publication)).
+- Revert ([spec §5.2](../specs/2026-11-03-ddf-v1-design.md#52-states-and-transitions), Revert; [lifecycle.md](../concepts/lifecycle.md#revert)) computes the revert of the DDF merge commit on the integration tip with `git merge-tree` (the three-way merge that `git revert` makes), in the daemon's clean clone with hooks and config neutralised ([spec §8.3](../specs/2026-11-03-ddf-v1-design.md#83-workspaces-and-publication)).
 - The result is pushed to a new branch named by the profile's `change.branch` pattern with `{type}` = `revert` and slug `revert-<first 12 hex of the merge SHA>` ([project-yaml-reference.md](../project/project-yaml-reference.md#change)).
 - It is recorded as a change of kind `revert` with the same task-key marker and `revertOf`, then checked, reviewed (class `revert`, R1) and gated like any change.
 - A revert that does not apply cleanly pushes nothing and returns an error; the daemon routes it to `needs-owner`.
