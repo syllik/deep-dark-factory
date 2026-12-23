@@ -24,6 +24,7 @@ Until M6 the general process (subagents, approvals, review mechanics, correction
 - **[R1](../concepts/roles.md#reviewer-correctness) and [R2](../concepts/roles.md#reviewer-security):** at `standard`, R2 at `deep` on `sensitive` ([step 7](#7-reviews-review)).
 - **[Merge-gate](../concepts/roles.md#merge-gate):** **the human owner**.
 - **Milestone audit** (not a task role): after every milestone the owner starts a `frontier`-tier session at high effort that audits the whole project, read only, for architecture, security and stability problems. Its findings become Issues only on the owner's OK.
+- **Audit before the first real run** (owner rule): before DDF runs for the first time with a real model and a real credential, a rehearsal included, the owner starts an audit of the whole code base in the form of the milestone audit. Its P0 and P1 findings are fixed before that run, and no session prepares or starts the run without it. It does not replace the milestone audit.
 
 ## Procedure
 Each step names its [lifecycle state](../concepts/lifecycle.md#states). A bound, a hard stop or a doubt goes to [needs-owner](#what-goes-to-the-owner). A "stop" applies to one task; the others go on.

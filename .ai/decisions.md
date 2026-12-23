@@ -893,6 +893,9 @@ Source: planner result of #169 (https://github.com/syllik/deep-dark-factory/issu
 ## 2026-12-22 M2 close-out docs (Issue #225)
 
 - 2026-11-30 Owner decision (#191, decisions 3 and 4): After every milestone a frontier-tier session at high effort audits the whole project, read only, for architecture, security and stability problems; its findings become Issues only on the owner's OK. The rule is in `docs/orchestrator/manual-mode.md` and spec §14. Task: #225.
+- 2026-12-23 Owner decision (#258): Before DDF runs for the first time with a real model and a real credential, a rehearsal included, the whole code base is audited in the form of the milestone audit; P0 and P1 are fixed before that run. The milestone audit stays. Task: #258.
+- 2026-12-23 AGENT-DEFAULT: What is the 'real test' of the owner's words? → The first run of DDF with a real model and a real credential: in M3 the rehearsal after Task 33 or, without one, the exit run. Task: #258.
+- 2026-12-23 AGENT-DEFAULT: Is a second audit needed before the exit run when a rehearsal was audited? → No. The exit security review (Task 38) covers what changed since, and the milestone audit follows after M3. Task: #258.
 - 2026-12-22 AGENT-DEFAULT: Who starts the milestone audit session? → The owner, because spec D15 says `frontier` is never selected automatically. Task: #225.
 - 2026-12-22 AGENT-DEFAULT: Which milestone table carries the audit rule? → The one in spec §14, as a sentence under it, because the rule holds for every row; the README table is a summary that links to it and stays unchanged. Task: #225.
 - 2026-12-22 AGENT-DEFAULT: Does forge-local keep `implemented in M2` although parts of its page are missing? → Yes, with the missing parts named in the Status line, because the adapter itself is implemented and tested. Task: #225.
