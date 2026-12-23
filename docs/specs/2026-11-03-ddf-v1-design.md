@@ -160,6 +160,8 @@ Task 3 of the M2 plan (`docs/plans/2026-11-05-m2-offline-core.md`) adds the fiel
 
 ## 5. Task lifecycle
 
+Rules of this section, §6.7 and §9 that no code implements yet are listed with their milestone in [§14.2](#142-documented-behaviour-without-code).
+
 ```text
 inbox → planning → ready → running → publishing → ci → review → merge → done
                      ↑                              ↑            │
@@ -169,7 +171,7 @@ flags (off the conveyor): needs-owner, hold, failed; global: paused (reasons: ow
 
 ### 5.1 Intake
 
-- **Request:** `ddf ask`, or a forge task created from the "DDF request" form. The Planner decomposes it into child tasks. More children than `planning.maxAutoChildren` (default 3) → `needs-owner` with the plan; otherwise children go to `ready`. The request closes when all children close.
+- **Request:** `ddf ask`, or a forge task created from the "DDF request" form. The Planner decomposes it into child tasks. More children than `planning.maxAutoChildren` (default 3) → `needs-owner` with the plan; otherwise children go to `ready`. Children form a chain: each one depends on the one before it in the plan, so steps that build on each other run in order. The request closes when all children close.
 - **Existing task:** marked for DDF (GitHub: label `ddf` or comment `/ddf`) → `planning`.
 - **Intake is accepted only from allow-listed actors.** The daemon reads who applied the label or wrote the command (GitHub: timeline events) and accepts it only if that login is in the operator allow-list, or is the `worker` App creating a child or follow-up task. Issue forms never auto-apply `ddf`; the "DDF request" form applies `ddf:request`, which is inert until an allow-listed actor adds `ddf`.
 - Tasks with `deferred*`, `needs-owner`, `hold` are never picked.
@@ -562,7 +564,7 @@ Agent code runs in the project's CI. A project may be set to `merge-integration`
 
 ## 9. Notifications, failures and recovery
 
-**Telegram (immediate):** `needs-owner` (task, category, one-line question; a reply to the message is the answer), global pause with reason, rate limit (once per reset window), credential failures (→ global pause, reason `credential`). **Daily digest:** merged, running, waiting for the owner, usage. Commands: `/status`, `/pause`, `/resume`. Accepted only from the configured Telegram user ID in the configured chat.
+**Telegram (V1.1, D9; immediate):** `needs-owner` (task, category, one-line question; a reply to the message is the answer), global pause with reason, rate limit (once per reset window), credential failures (→ global pause, reason `credential`). **Daily digest:** merged, running, waiting for the owner, usage. Commands: `/status`, `/pause`, `/resume`. Accepted only from the configured Telegram user ID in the configured chat.
 
 **CLI:** `ddf status`, `ddf show <task>`, `ddf answer`, `ddf pause`, `ddf resume`.
 
@@ -582,7 +584,7 @@ Post-review and rerun-checks never wait for the owner: without proof they are re
 
 | Failure | Reaction |
 |---|---|
-| forge error | fail-closed, exponential backoff; a write with an unknown outcome is reconciled before any further step of its task |
+| forge error | fail-closed, exponential backoff (§14.2; until M4 the next tick tries again); a write with an unknown outcome is reconciled before any further step of its task |
 | free disk below floor (default 15 GB) | no new runs, notify |
 | container runtime unavailable (the daemon's restart attempts failed, or isolation rules absent or unverifiable after one re-apply following an observed runtime restart or a probe failure with unchanged rules; §8.4) | global pause (reason `runtime`), notify; `runtime` is lifted automatically, with a notification, once health check, isolation-rule check and probes pass again |
 | isolation rules absent or changed while no runtime restart was observed (§8.4), even when a re-apply would succeed | global pause (reason `security`), notify; no automatic lift |
@@ -670,7 +672,7 @@ DDF is a pilot of itself (D1). Its profile marks these paths `sensitive` (R1 + R
 | M1 Docs | This spec, `docs/` (concepts, orchestrator, operator skeleton), `prompts/`, `schemas/`, new `AGENTS.md`, issue closures | An interactive session can run a DDF task by `manual-mode` alone | maintainer |
 | M2 Offline core | Walking skeleton first; `model`, `store`, `lifecycle`, `policy`, `scheduler`, `workspace`, `forge-local`, `sandbox-fake`, fake agent; import-boundary test; hosted CI | Full lifecycle (intake → merge, fixing, sync, gate refusals, revert, restart recovery) passes in tests with fakes, and one deep security review of the integrated core | maintainer |
 | M3 Real execution | `sandbox-docker`, base image, isolation rules, `context`, `agent-claude-code`, `agent-opencode`; re-adoption of live runs and drain on upgrade; internal events beside the tick | One real task on a fixture repository through `forge-local` with a real model, both adapters; isolation probes pass | maintainer |
-| M4 GitHub + channel | `forge-github` (`apps create`, token broker, intake actors, PRs, reviews, pinned merge, labels), CLI (`notify-cli`); `notify-telegram` deferred to V1.1 | Dry-run against a sandbox repository: correct reads, intended writes logged, no writes performed | maintainer |
+| M4 GitHub + channel | `forge-github` (`apps create`, token broker, intake actors, PRs, reviews, pinned merge, labels), CLI (`notify-cli`); `notify-telegram` deferred to V1.1; the M4 items of §14.2 | Dry-run against a sandbox repository: correct reads, intended writes logged, no writes performed | maintainer |
 | M5 Install + pilot | Linux container profile (control-plane container, `ddf` host user, three mounts), operator config, secrets; macOS colima profile (`ddf` user, launchd) as the second profile; 24 h dry run on DDF; DDF at `merge-integration`; pilot product profile PR and CI prerequisites; Telegram deferred to V1.1; store migrations start; store backup and restore; review-signing key rotation | §14.1 acceptance on a small always-on arm64 Linux host | maintainer until DDF autonomy is on |
 | M6 Retire | First move the general process rules that manual mode takes from the old workflow repository into `docs/orchestrator/`, then archive that repository; remove routing blocks elsewhere; replace standalone agent role configs | No repository references the old canon | DDF / maintainer |
 
@@ -692,6 +694,26 @@ The same audit of the whole code base also comes before DDF runs for the first t
   7. a daemon restart mid-run produces no duplicate task or change;
   8. a head pushed between gate evaluation and merge makes the merge fail;
   9. a Claude rate limit falls back to the opencode entry.
+
+### 14.2 Documented behaviour without code
+
+V1 includes every item below. Until its milestone the code does what the second column says. The task that builds an item removes its row here and its mark in the documents. Missing behaviour that a task of the M3 plan already names is not repeated here.
+
+| Behaviour | Until then | Built in |
+|---|---|---|
+| A ready task whose dependencies are open waits, and satisfied dependencies order ready tasks (§5.2) | `dependsOn` is stored and never read. A ready task starts without waiting for its dependencies. | M3 (Task 29b) |
+| Children of a DECOMPOSE form a chain in plan order (§5.1) | Children are stored without dependencies, so they may start in any order. | M3 (Task 29b) |
+| P2 becomes one follow-up task per change, P3 goes to the minors task (§5.2) | The findings are only stored. No task is created or changed for them. | M4 |
+| A test flaking in two changes gives a quarantine proposal (§5.2) | Flakes are recorded. No proposal is made. | M4 |
+| The request closes when all its children close (§5.1) | The parent stays in `planning` and open. | M4 |
+| The forge label `priority:high\|normal\|low` orders ready tasks (§5.2) | The label is not read. Every task has the priority `normal`. | M4 |
+| `deferred*`, `needs-owner` and `hold` keep a task from being picked (§5.1) | Forge labels are not read for this. Only the flags in the store count. | M4 |
+| `change.branch` is the branch name pattern for changes (§6.7) | Only the revert branches of `forge-local` use it, and `forge-local` needs the key today. A normal change uses `ddf/task-<12 hex>`, with a suffix for a re-run. M4 settles how the pattern and the branch names of a re-run (§5.2) fit together. | M4 |
+| A forge error backs off exponentially (§9) | The tick or the merge step ends, and the next tick tries again. The wait does not grow. | M4 |
+| A red DDF merge commit gets one rerun (§5.2) | The rerun has no intent. A crash, a lost answer or a failed store write can cause a second one. The fix is a `rerun-checks` intent as for a change head. | M4 |
+| Reviewers run in parallel on the same head (§5.2) | They run one after the other. | M4 |
+
+Telegram is not in this table: D9 moved it to V1.1.
 
 ## 15. Accepted risks (V1)
 
@@ -820,3 +842,4 @@ Answers, evidence and probe definitions: `docs/research/2026-11-m0-facts.md`; de
 - 2026-12-23 Issue #254: §4.2, §5.2, §9 — pending intents are reconciled at start and in every tick, with three ends and 5 minutes before "not applied" or "no proof" counts; the Forge port finds a task by its marker; a human merge while the merge intent is pending counts as DDF's own for normal changes too (see docs/concepts/lifecycle.md#store-and-intents)
 - 2026-12-23 Issue #255: §4.5, §5.2, §9 — a forge write has three outcomes: applied, proven not applied, and unknown, which is every unclassified error; an unknown one leaves its intent pending for reconciliation; the merge of a revert with a lost answer is recorded and its CI is watched (see docs/concepts/lifecycle.md#store-and-intents)
 - 2026-12-23 Issue #227: §5.2, §6.6 — every check of a required name must pass, by one rule for `ci`, a revert change, a DDF merge commit and the merge gate; an adapter reports only the latest attempt of each check; a change not found on the forge goes to `needs-owner`, a revert change to the owner, once the CI wait of its head is over (see docs/concepts/lifecycle.md#merge-refusals)
+- 2026-12-23 Issue #229: §5, §5.1, §9, §14, §14.2 — every documented behaviour without code has a milestone; children of a DECOMPOSE form a chain (see docs/concepts/lifecycle.md)

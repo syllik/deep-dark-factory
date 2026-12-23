@@ -4,7 +4,7 @@ Purpose: the operational rules for how a DDF task moves from intake to merge, wi
 
 Status: normative
 
-Rationale and full design: [spec §5](../specs/2026-11-03-ddf-v1-design.md#5-task-lifecycle). Policy referenced here lives in [policy.md](policy.md); roles in [roles.md](roles.md).
+Rationale and full design: [spec §5](../specs/2026-11-03-ddf-v1-design.md#5-task-lifecycle). Policy referenced here lives in [policy.md](policy.md); roles in [roles.md](roles.md). A rule marked (not built: M3) or (not built: M4) has no code yet; [spec §14.2](../specs/2026-11-03-ddf-v1-design.md#142-documented-behaviour-without-code) says what happens until then. Telegram comes with V1.1.
 
 ## Conveyor
 
@@ -21,11 +21,11 @@ The store is canonical; forge labels are only a projection ([spec §10.2](../spe
 
 1. **Request** (`ddf ask`, or a forge task from the "DDF request" form): the [Planner](roles.md#planner) decomposes it into child tasks.
    - More children than `planning.maxAutoChildren` (default 3) → `needs-owner` with the plan.
-   - Otherwise children go to `ready`. The request closes when all children close.
+   - Otherwise children go to `ready`, each one dependent on the one before it in the plan (not built: M3). The request closes when all children close (not built: M4).
 2. **Existing task** marked for DDF (GitHub: label `ddf` or comment `/ddf`) → `planning`.
 3. Intake is accepted only from allow-listed actors: the daemon reads who applied the label or wrote the command (GitHub: timeline events) and accepts it only if that login is in the operator allow-list, or is the `worker` App creating a child or follow-up task.
 4. Issue forms never auto-apply `ddf`. The "DDF request" form applies `ddf:request`, which is inert until an allow-listed actor adds `ddf`.
-5. Tasks with `deferred*`, `needs-owner` or `hold` are never picked.
+5. Tasks with `deferred*`, `needs-owner` or `hold` are never picked. Forge labels are not read for this yet (not built: M4); the flags in the store count.
 
 Rationale: [spec §5.1](../specs/2026-11-03-ddf-v1-design.md#51-intake).
 
@@ -49,7 +49,7 @@ The [Planner](roles.md#planner) returns one verdict:
 
 ### ready and waiting
 
-- A `ready` task whose dependencies are open, or whose zones are held, is `waiting`.
+- A `ready` task whose dependencies are open (not built: M3), or whose zones are held, is `waiting`.
 - A zone is held from `running` until the holding task is merged or leaves the conveyor.
 - Two tasks overlapping in files outside any declared zone: the second is synced with the base (see [sync](#sync-with-base)) after the first merges.
 
@@ -57,10 +57,10 @@ The [Planner](roles.md#planner) returns one verdict:
 
 1. tasks already in `fixing` or `merge`, and a task in `running` that needs another run;
 2. `ci` / `review` work;
-3. `ready` tasks by priority (forge label `priority:high|normal|low`, default normal);
-4. then by satisfied dependencies;
+3. `ready` tasks by priority (forge label `priority:high|normal|low`, default normal) (not built: M4);
+4. then by satisfied dependencies (not built: M3);
 5. then oldest first;
-6. follow-ups last.
+6. follow-ups last (not built: M4).
 
 ### running
 
@@ -96,17 +96,17 @@ Rationale: [spec §8.3](../specs/2026-11-03-ddf-v1-design.md#83-workspaces-and-p
 ### ci
 
 - Required checks ([policy.md](policy.md#merge-gate) condition 5) run on the current head. For `forge-local` the daemon runs verify in a fresh container as CI. Every check of a required name must pass: a failed one next to a passed one is red, one that has not completed next to a passed one is pending. One rule serves `ci`, a revert change, a DDF merge commit and the merge gate. A forge adapter reports only the latest attempt of each check, so two checks of one name are two different checks.
-- One automatic rerun per head; pass-on-rerun is recorded as a flake. A test flaking in two changes → `needs-owner` quarantine proposal (never an auto-executed task).
+- One automatic rerun per head; pass-on-rerun is recorded as a flake. A test flaking in two changes → `needs-owner` quarantine proposal (never an auto-executed task) (not built: M4).
 - CI failure → Executor CI-fix attempt (bounded, see [Bounds](#bounds)).
 
 ### review
 
 - The reviewer set comes from the risk class ([policy.md](policy.md#risk-classes)).
-- Reviewers run in parallel on the same head, each in a fresh container, read-only, with no repository-controlled agent configuration and no executor transcript.
+- Reviewers run in parallel (not built: M4) on the same head, each in a fresh container, read-only, with no repository-controlled agent configuration and no executor transcript.
 - Any hard-stop checklist item `unassessed` means the review inputs were incomplete: that reviewer is rerun once with complete inputs (this counts as its invalid-result retry, see [Bounds](#bounds)), then `needs-owner`. It never causes a correction batch, and the input-gap `P1` that accompanies it is not routed to `fixing`. A clear repeat never hides another blocking finding of a [revert](#revert). For a normal change it still can, because the second result replaces the first one as a whole, until Task 28b of the [M3 plan](../plans/2026-12-22-m3-real-execution.md).
 - Blocking findings ([policy.md](policy.md#findings)) → `fixing`.
-- P2 → one follow-up task per change (`ddf:followup`, auto-picked at lowest priority, risk class at least the parent's).
-- P3 → appended to the project's standing minors task, never executed.
+- P2 → one follow-up task per change (`ddf:followup`, auto-picked at lowest priority, risk class at least the parent's); until M4 the finding is only stored (not built: M4).
+- P3 → appended to the project's standing minors task, never executed (not built: M4).
 - Findings on a follow-up task never become further follow-ups: they go to minors.
 
 ### fixing
@@ -130,7 +130,7 @@ Rationale: [spec §8.3](../specs/2026-11-03-ddf-v1-design.md#83-workspaces-and-p
 
 ### revert
 
-- If the integration branch's CI is red on the DDF merge commit itself (after one rerun), DDF opens a revert change of risk class `revert` and reopens the task.
+- If the integration branch's CI is red on the DDF merge commit itself (after one rerun; a crash, a lost answer or a failed store write can cause a second one, and the guard is (not built: M4)), DDF opens a revert change of risk class `revert` and reopens the task.
 - A second DDF-attributed red within 24 h, across the project → global pause (reason `revert-red`, lifted only by `ddf resume` or `/resume`) and Telegram alert.
 - Red caused by a human merge is not attributed to DDF. The merge of a revert has one exception, described below.
 - The daemon drives the open revert change itself while the reverted task waits in `ready` with exactly the flag `needs-owner`: checks with one rerun per head, one R1 review with the hard-stop checklist, the [merge gate](policy.md#merge-gate), the pinned merge. The task does not move, its flag stays, and the forge task stays open. The transitions of [Merge refusals](#merge-refusals) do not apply to it.
@@ -175,7 +175,7 @@ Gate refusals map to transitions ([spec §5.2](../specs/2026-11-03-ddf-v1-design
 | flag or global pause | stay |
 | change converted to draft or closed by a human | `hold`, notify |
 | task closed by a human | leaves the conveyor (`hold`, no forge write); open change left for the human. Proven by reading the task's state (`closed` or `missing`), not by its absence from the candidate list: a task that is open but not listed stays on the conveyor and gets no step in that tick, and a read error ends the tick |
-| mergeable state unknown, forge read error | stay, backoff |
+| mergeable state unknown, forge read error | stay, backoff: the next tick tries again; growing waits (not built: M4) |
 | change not found on the forge | stay, then `needs-owner` once the CI wait of its head is over; the same in `ci`, `review` and `fixing`. An adapter answers not found only after a complete read, otherwise with an error: after the wait, one wrong answer flags a healthy task |
 | head moved during merge | `ci` for the new head |
 
