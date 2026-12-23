@@ -37,7 +37,7 @@ const (
 	ActionSync           Action = "sync"            // sync the branch with the base
 	ActionCreateChildren Action = "create-children" // create the Planner's children
 	ActionRerunReviewer  Action = "rerun-reviewer"  // rerun Outcome.Roles with complete inputs
-	ActionAddReviewer    Action = "add-reviewer"    // add Outcome.Roles to the reviewer set
+	ActionAddReviewer    Action = "add-reviewer"    // run Outcome.Roles as the raised class asks: added, or again at deep
 	ActionMerge          Action = "merge"           // squash merge pinned to the head
 	ActionLeave          Action = "leave"           // leave the conveyor; open change left alone
 )
@@ -49,7 +49,7 @@ type Outcome struct {
 	SetHitStop bool            // set the sticky hit_stop bit
 	Action     Action
 	Roles      []model.Role    // the reviewers of ActionRerunReviewer or ActionAddReviewer
-	Risk       model.RiskClass // the raised risk class of ActionAddReviewer
+	Risk       model.RiskClass // the raised risk class of a review outcome, with any Action; empty for none
 	AskedHead  string          // the head to record as asked about
 	Reason     string
 }

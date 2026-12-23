@@ -101,7 +101,7 @@ Rationale: [spec §8.3](../specs/2026-11-03-ddf-v1-design.md#83-workspaces-and-p
 
 ### review
 
-- The reviewer set comes from the risk class ([policy.md](policy.md#risk-classes)).
+- The reviewer set comes from the risk class ([policy.md](policy.md#risk-classes)). A `raiseRisk` above the current class, by any reviewer, is stored at once with whatever outcome the review has; the set of the raised class then reviews the head again (after a blocking finding, the next head), and an earlier result of R2 below `deep` stays as history. Any other raise is ignored.
 - Reviewers run in parallel (not built: M4) on the same head, each in a fresh container, read-only, with no repository-controlled agent configuration and no executor transcript.
 - Any hard-stop checklist item `unassessed` means the review inputs were incomplete: that reviewer is rerun once with complete inputs (this counts as its invalid-result retry, see [Bounds](#bounds)), then `needs-owner`. It never causes a correction batch, and the input-gap `P1` that accompanies it is not routed to `fixing`. A clear repeat never hides another blocking finding of a [revert](#revert). For a normal change it still can, because the second result replaces the first one as a whole, until Task 28b of the [M3 plan](../plans/2026-12-22-m3-real-execution.md).
 - Blocking findings ([policy.md](policy.md#findings)) → `fixing`.

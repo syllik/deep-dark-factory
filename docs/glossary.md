@@ -51,7 +51,7 @@ The initial execution or one correction batch as published by the Publisher (one
 See [lifecycle.md#revision](concepts/lifecycle.md#revision), [roles.md#publisher](concepts/roles.md#publisher), [lifecycle.md#bounds](concepts/lifecycle.md#bounds).
 
 **risk class**
-The class (`docs`, `low`, `standard`, `sensitive`, `revert`) computed deterministically from the diff and the project profile; it decides the reviewer set. The Planner or R1 may raise it; nothing lowers it.
+The class (`docs`, `low`, `standard`, `sensitive`, `revert`) computed deterministically from the diff and the project profile; it decides the reviewer set. The Planner or a reviewer may raise it; nothing lowers it.
 See [policy.md#risk-classes](concepts/policy.md#risk-classes), [spec §6.2](specs/2026-11-03-ddf-v1-design.md#62-risk-classes-and-reviewers).
 
 **run**

@@ -286,10 +286,18 @@ func (e *Engine) step(ctx context.Context, it tickTask, dec scheduler.Decision) 
 }
 
 // apply writes outcome o to t with one UpdateTask and its event; an outcome
-// that changes nothing writes nothing. It returns the stored task.
+// that changes nothing writes nothing. o.Risk only ever raises the class. It
+// returns the stored task.
 func (e *Engine) apply(ctx context.Context, t model.Task, o lifecycle.Outcome, run *runInfo) (model.Task, error) {
 	next := t
 	evType := ""
+	if o.Risk != "" {
+		risk, err := policy.Raise(t.Risk, o.Risk)
+		if err != nil {
+			return model.Task{}, fmt.Errorf("apply: raise risk: %w", err)
+		}
+		next.Risk = risk
+	}
 	if o.State != "" && o.State != t.State {
 		next.State = o.State
 		evType = eventTransition
@@ -311,6 +319,12 @@ func (e *Engine) apply(ctx context.Context, t model.Task, o lifecycle.Outcome, r
 			evType = eventFlag
 		}
 	}
+	if next.Risk != t.Risk {
+		if evType == "" {
+			evType = eventRisk
+		}
+		e.deps.Logger.Info("risk class raised", "key", string(t.Key), "from", string(t.Risk), "to", string(next.Risk))
+	}
 	if evType == "" {
 		return t, nil
 	}
@@ -324,25 +338,6 @@ func (e *Engine) apply(ctx context.Context, t model.Task, o lifecycle.Outcome, r
 	}
 	if err := e.deps.Store.UpdateTask(ctx, next, ev); err != nil {
 		return model.Task{}, fmt.Errorf("apply: %w", err)
-	}
-	return next, nil
-}
-
-// applyRisk stores risk as the task's risk class with one UpdateTask and a
-// risk event. It returns the stored task.
-func (e *Engine) applyRisk(ctx context.Context, t model.Task, risk model.RiskClass, run *runInfo) (model.Task, error) {
-	now := e.deps.Clock.Now()
-	next := t
-	next.Risk = risk
-	next.UpdatedAt = now
-	ev := model.Event{Key: t.Key, Type: eventRisk, At: now}
-	if run != nil {
-		ev.Role = run.role
-		ev.Model = run.usage.ModelID
-		ev.Usage = &model.Usage{InputTokens: run.usage.InputTokens, OutputTokens: run.usage.OutputTokens}
-	}
-	if err := e.deps.Store.UpdateTask(ctx, next, ev); err != nil {
-		return model.Task{}, fmt.Errorf("apply risk: %w", err)
 	}
 	return next, nil
 }
