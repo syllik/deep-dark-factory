@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -86,9 +87,72 @@ func (r *Runner) Run(ctx context.Context, dir string, stdin []byte, args ...stri
 	return out, nil
 }
 
+// ErrMemoryLimit is a RunLimited git that failed because it was out of memory.
+var ErrMemoryLimit = errors.New("git is out of memory")
+
+// RunLimited is Run with the data memory of the git process limited to
+// maxBytes, for a git that reads untrusted content. The limit is in place
+// before git gets the first byte of stdin. On systems other than Linux
+// nothing is enforced. A non-zero exit whose stderr excerpt says out of memory
+// is ErrMemoryLimit as well as a *CommandError; a limit that cannot be set is
+// neither.
+func (r *Runner) RunLimited(ctx context.Context, dir string, maxBytes uint64, stdin []byte, args ...string) ([]byte, error) {
+	out, err := r.runWith(ctx, dir, stdin, nil, args, func(cmd *exec.Cmd) error {
+		return runLimited(cmd, func(pid int) error { return limitMemory(pid, maxBytes) })
+	})
+	var ce *CommandError
+	if errors.As(err, &ce) && strings.Contains(strings.ToLower(ce.Stderr), "out of memory") {
+		return nil, fmt.Errorf("%w: %w", ErrMemoryLimit, err)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// runLimited is cmd.Run with limit called on the started process before any
+// stdin reaches it. If limit fails, the process is killed and waited for.
+func runLimited(cmd *exec.Cmd, limit func(pid int) error) error {
+	limited := make(chan struct{})
+	cmd.Stdin = gatedReader{open: limited, r: cmd.Stdin}
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	err := limit(cmd.Process.Pid)
+	if err != nil {
+		err = fmt.Errorf("limit memory: %w", err)
+		if kErr := cmd.Process.Kill(); kErr != nil && !errors.Is(kErr, os.ErrProcessDone) {
+			err = errors.Join(err, fmt.Errorf("kill: %w", kErr))
+		}
+	}
+	// Wait also waits for the copy of stdin, so the gate opens on every path.
+	close(limited)
+	waitErr := cmd.Wait()
+	if err != nil {
+		return err // the exit of a killed git says nothing about its input
+	}
+	return waitErr
+}
+
+// gatedReader blocks every Read of r until open is closed.
+type gatedReader struct {
+	open <-chan struct{}
+	r    io.Reader
+}
+
+func (g gatedReader) Read(p []byte) (int, error) {
+	<-g.open
+	return g.r.Read(p)
+}
+
 // run is Run with extra "KEY=value" environment entries, each keyed by an
 // identityKey. On a *CommandError it also returns git's stdout.
 func (r *Runner) run(ctx context.Context, dir string, stdin []byte, extraEnv, args []string) ([]byte, error) {
+	return r.runWith(ctx, dir, stdin, extraEnv, args, (*exec.Cmd).Run)
+}
+
+// runWith is run with execute in place of (*exec.Cmd).Run.
+func (r *Runner) runWith(ctx context.Context, dir string, stdin []byte, extraEnv, args []string, execute func(*exec.Cmd) error) ([]byte, error) {
 	sub := subcommand(args)
 	if err := checkGlobalOptions(args); err != nil {
 		return nil, fmt.Errorf("git %s: %w", sub, err)
@@ -114,7 +178,7 @@ func (r *Runner) run(ctx context.Context, dir string, stdin []byte, extraEnv, ar
 	var stdout bytes.Buffer
 	stderr := &headWriter{max: stderrLimit}
 	cmd.Stdout, cmd.Stderr = &stdout, stderr
-	err := cmd.Run()
+	err := execute(cmd)
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return nil, fmt.Errorf("git %s: %w", sub, ctxErr)
 	}

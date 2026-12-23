@@ -1,6 +1,7 @@
 package git_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"os"
@@ -167,5 +168,58 @@ func TestRun_GlobalOptions(t *testing.T) {
 			t.Errorf("Run(%s) = %v, git started: %v; want refused %v", c.args, err, statErr == nil, c.refused)
 		}
 		_ = os.Remove(marker)
+	}
+}
+
+func TestRunLimited(t *testing.T) {
+	r, _ := newRunner(t)
+	const limit = 256 << 20
+	args := []string{"hash-object", "--stdin"}
+	want, err := r.Run(t.Context(), t.TempDir(), []byte("x\n"), args...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := r.RunLimited(t.Context(), t.TempDir(), limit, []byte("x\n"), args...)
+	if err != nil || !bytes.Equal(got, want) {
+		t.Errorf("RunLimited = %q, %v; want %q", got, err, want)
+	}
+	_, err = r.RunLimited(t.Context(), newSourceRepo(t, r), limit, nil, "rev-parse", "--verify", "nosuchref^{commit}")
+	var ce *git.CommandError
+	if !errors.As(err, &ce) || ce.ExitCode != 128 || errors.Is(err, git.ErrMemoryLimit) {
+		t.Errorf("rev-parse of a missing ref = %v; want a CommandError without ErrMemoryLimit", err)
+	}
+	if _, err := r.RunLimited(t.Context(), t.TempDir(), limit, nil, "-C", "/tmp", "status"); !errors.Is(err, git.ErrGlobalOption) {
+		t.Errorf("RunLimited with -C = %v, want ErrGlobalOption", err)
+	}
+}
+
+func TestRunLimited_OutOfMemoryMessage(t *testing.T) {
+	cases := []struct {
+		name, script string
+		memory       bool
+	}{
+		{"malloc", "echo 'fatal: Out of memory, malloc failed (tried to allocate 9 bytes)' >&2; exit 128", true},
+		{"zlib", "echo 'error: inflate: out of memory (x)' >&2; exit 1", true},
+		{"other failure", "echo 'error: patch failed' >&2; exit 1", false},
+		{"zero exit", "echo 'warning: out of memory' >&2", false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			p := filepath.Join(t.TempDir(), "git")
+			writeFile(t, p, "#!/bin/sh\ncase \"$*\" in *' version') echo 'git version 2.56.0'; exit 0;; esac\n"+c.script+"\n", 0o755)
+			r, err := git.NewRunner(t.Context(), p, filepath.Join(t.TempDir(), "state"))
+			if err != nil {
+				t.Fatalf("NewRunner: %v", err)
+			}
+			_, plain := r.Run(t.Context(), t.TempDir(), nil, "status")
+			_, err = r.RunLimited(t.Context(), t.TempDir(), 256<<20, nil, "status")
+			var ce *git.CommandError
+			if errors.Is(err, git.ErrMemoryLimit) != c.memory || errors.As(err, &ce) != (plain != nil) {
+				t.Errorf("RunLimited = %v (%+v); want ErrMemoryLimit %v", err, ce, c.memory)
+			}
+			if errors.Is(plain, git.ErrMemoryLimit) {
+				t.Errorf("Run = %v, want no ErrMemoryLimit", plain)
+			}
+		})
 	}
 }

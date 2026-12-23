@@ -1052,6 +1052,20 @@ Source: planner result of #226 (https://github.com/syllik/deep-dark-factory/issu
 
 - 2026-12-23 AGENT-DEFAULT: What does the rule 'only wire.go imports adapters' cover? → Non-test files under internal/daemon. cmd/ddfd is left out, because it will wire the host adapters for secrets, lock, clock and IDs. Task: #253.
 
+## 2026-12-23 Memory limit of git on an untrusted patch (Issue #269)
+
+Source: planner result of #269 (https://github.com/syllik/deep-dark-factory/issues/269#issuecomment-7998093056).
+
+This section replaces two statements of the #108 section: that the total memory of the git process is not bounded, and that no process limit is used. The rest of the #108 section still holds.
+
+- 2026-12-23 AGENT-DEFAULT: How is the memory bounded: a limit on the process, an account in Go, or both? → A limit on the git process only: RLIMIT_DATA through prlimit(2) on Linux. The kernel enforces it for every kind of entry and every git version, and read-only mapped pack files do not count, which was the problem with RLIMIT_AS in #108. An account of base blob sizes would also work on macOS, but it does not see git's line tables, the leaks of older versions or the line diff, and 'git apply --numstat' does not print the source of a copy. This replaces the statement of #108 that the total memory of the git process is not bounded. Task: #269.
+- 2026-12-23 AGENT-DEFAULT: What holds on macOS? → No process limit. macOS has no call to limit another process, the Go standard library cannot set a limit between fork and exec, and the code conventions forbid a shell wrapper. Only MaxPatchBytes and MaxBinaryBytes hold there. The macOS profile comes with M5; before its first use this must be solved or accepted. Task: #269.
+- 2026-12-23 AGENT-DEFAULT: Which git calls get the limit? → Both 'git apply' calls and the two 'diff-tree -M' calls of ChangedPaths. The line diff of diff-tree needs tens of bytes per line, so a tiny patch that adds a large file of newlines would pass git apply and exhaust the host in the next call. Calls that read only trees, the index or commits stay without a limit. Task: #269.
+- 2026-12-23 AGENT-DEFAULT: How large is the limit, and which patches does it refuse? → 512 MiB for each git process, one process at a time per Apply. It leaves room for a modified binary file at the scan limit of 64 MiB and for the index of a very large repository, and it protects a host with 1 to 2 GB better than 1 GiB. Patches near MaxBinaryBytes and text files of tens of MiB with very short lines are refused; a human makes such changes. The sizes are estimates from Git's source. Task: #269.
+- 2026-12-23 AGENT-DEFAULT: Which refusal reason does a patch over the limit get? → too-large, when git's stderr says that it is out of memory. If that message is not in the kept excerpt, a git apply call gives does-not-apply, and the changed-paths step gives an error. Nothing is published in any case. No new reason is added, so the Publisher and the daemon stay unchanged. Task: #269.
+- 2026-12-23 AGENT-DEFAULT: Is the limit in place before git can use memory? → For git apply yes: the patch reaches git on stdin only after the limit is set. For diff-tree, which has no stdin, there is a moment between the start and the prlimit call. Memory taken in it counts, and every later growth over the limit fails. If the limit cannot be set, git is killed and no decision is made. Task: #269.
+- 2026-12-23 AGENT-DEFAULT: What stays unbounded? → The memory of the daemon process for git's output, which grows with the number of entries (by estimate up to several hundred MB for a crafted patch); the CPU time of a crafted patch; later git calls on content that already passed Apply; and every call on macOS. Disk writes of git apply are bounded as a side effect, because git writes objects only after all results fit in memory. Task: #269.
+
 ## 2026-12-23 Bound on inflated binary hunks (Issue #108)
 
 Source: planner result of #108 (https://github.com/syllik/deep-dark-factory/issues/108#issuecomment-7990363190).

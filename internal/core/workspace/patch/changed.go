@@ -17,6 +17,11 @@ import (
 // unmerged entry, an unknown mode, a malformed record) is an error, never a
 // partial list.
 func ChangedPaths(ctx context.Context, r *git.Runner, dir, from, to string) ([]policy.ChangedPath, error) {
+	return changedPathsLimited(ctx, r, dir, from, to, MaxGitMemory)
+}
+
+// changedPathsLimited is ChangedPaths with maxMemory in place of MaxGitMemory.
+func changedPathsLimited(ctx context.Context, r *git.Runner, dir, from, to string, maxMemory uint64) ([]policy.ChangedPath, error) {
 	if !validSHA(from) || !validSHA(to) {
 		return nil, fmt.Errorf("changed paths of %q..%q: %w", from, to, git.ErrInvalidSHA)
 	}
@@ -28,7 +33,7 @@ func ChangedPaths(ctx context.Context, r *git.Runner, dir, from, to string) ([]p
 	var out [2][]byte
 	for i, args := range [][]string{{"--raw", "-M", "--no-abbrev"}, {"--numstat", "-M"}} {
 		var err error
-		if out[i], err = r.Run(ctx, dir, nil, append(append([]string{"diff-tree", "-r", "-z"}, args...), from, to)...); err != nil {
+		if out[i], err = r.RunLimited(ctx, dir, maxMemory, nil, append(append([]string{"diff-tree", "-r", "-z"}, args...), from, to)...); err != nil {
 			return nil, fmt.Errorf("changed paths: %w", err)
 		}
 	}
