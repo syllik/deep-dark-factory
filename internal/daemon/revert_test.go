@@ -19,8 +19,9 @@ import (
 	"github.com/syllik/deep-dark-factory/test/fakes"
 )
 
-// ciForge overrides the checks of chosen commits ("red", "running" or
-// "pending", which is no check at all), counts check reads and reruns per
+// ciForge overrides the checks of chosen commits ("red", "running", "mixed",
+// which is the same check once passed and once failed, or "pending", which is
+// no check at all), counts check reads and reruns per
 // commit, can fail Revert and ReopenTask and records the change IDs Revert
 // returns. The head of a new revert change is "pending" until a test sets
 // another state, so DDF does not review or merge it on its own. afterRerun,
@@ -68,6 +69,11 @@ func (f *ciForge) ReadChecks(ctx context.Context, head string) ([]ports.Check, e
 	switch state {
 	case "red":
 		return []ports.Check{{Name: "verify", HeadSHA: head, Completed: true}}, nil
+	case "mixed":
+		return []ports.Check{
+			{Name: "verify", HeadSHA: head, Completed: true, Passed: true},
+			{Name: "verify", HeadSHA: head, Completed: true},
+		}, nil
 	case "running":
 		return []ports.Check{{Name: "verify", HeadSHA: head}}, nil
 	case "pending":
@@ -672,6 +678,106 @@ func seedDoneMerged(t *testing.T, e *engEnv, sha string) model.TaskKey {
 		t.Fatal(err)
 	}
 	return key
+}
+
+// changesStore changes the ListChanges result of the task key.
+type changesStore struct {
+	daemon.Store
+	key    model.TaskKey
+	change func([]model.Change) ([]model.Change, error)
+}
+
+func (s *changesStore) ListChanges(ctx context.Context, key model.TaskKey) ([]model.Change, error) {
+	cs, err := s.Store.ListChanges(ctx, key)
+	if err != nil || s.change == nil || key != s.key {
+		return cs, err
+	}
+	return s.change(cs)
+}
+
+// Inconsistent stored changes of a parked task do not stop the scan of the
+// other tasks; everything else still ends the tick.
+func TestTick_RevertScanInconsistentChanges(t *testing.T) {
+	errRead := errors.New("injected list changes fault")
+	twoUnmerged := func(cs []model.Change) ([]model.Change, error) {
+		for _, id := range []string{"unmerged-1", "unmerged-2"} {
+			c := cs[0]
+			c.ID, c.MergeSHA, c.MergedAt, c.Open = id, "", nil, true
+			cs = append(cs, c)
+		}
+		return cs, nil
+	}
+	revertWithoutTime := func(cs []model.Change) ([]model.Change, error) {
+		c := cs[0]
+		c.ID, c.Kind, c.MergeSHA, c.MergedAt = "seeded-revert", model.ChangeKindRevert, strings.Repeat("d", 40), nil
+		return append(cs, c), nil
+	}
+	for _, tc := range []struct {
+		name    string
+		state   model.TaskState
+		flags   []model.TaskFlag
+		pending bool
+		change  func([]model.Change) ([]model.Change, error)
+		// warn is in the Warn line of the skipped task, fails in the tick error.
+		warn, fails string
+	}{
+		{name: "review with hold", state: model.TaskStateReview, flags: []model.TaskFlag{model.TaskFlagHold},
+			change: twoUnmerged, warn: "both unmerged"},
+		{name: "done with needs-owner", state: model.TaskStateDone, flags: []model.TaskFlag{model.TaskFlagNeedsOwner},
+			change: twoUnmerged, warn: "both unmerged"},
+		{name: "done with a pending intent", state: model.TaskStateDone, pending: true, change: twoUnmerged, warn: "both unmerged"},
+		{name: "revert without a merge time", state: model.TaskStateDone, flags: []model.TaskFlag{model.TaskFlagNeedsOwner},
+			change: revertWithoutTime, warn: "revertChangeId=seeded-revert"},
+		{name: "done", state: model.TaskStateDone, change: twoUnmerged, fails: "both unmerged"},
+		{name: "done, revert without a merge time", state: model.TaskStateDone, change: revertWithoutTime, fails: "without a merge time"},
+		{name: "read error of a parked task", state: model.TaskStateReview, flags: []model.TaskFlag{model.TaskFlagHold},
+			change: func([]model.Change) ([]model.Change, error) { return nil, errRead }, fails: errRead.Error()},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			logs := &syncBuffer{}
+			var cs *changesStore
+			e, cf, _ := revertEnv(t, func(s *daemon.Settings, d *daemon.Deps) {
+				withLogs(logs)(s, d)
+				cs = &changesStore{Store: d.Store}
+				d.Store = cs
+			})
+			_, sha := doneWithMerge(t, e)
+			cf.set(sha, "red")
+			key := seedDoneMerged(t, e, strings.Repeat("c", 40))
+			seeded := getTask(t, e, key)
+			seeded.State, seeded.Flags = tc.state, tc.flags
+			if err := e.store.UpdateTask(t.Context(), seeded, model.Event{Key: key, Type: "seeded", At: e.clock.Now()}); err != nil {
+				t.Fatal(err)
+			}
+			if tc.pending {
+				in := model.Intent{ID: "held", Key: key, Operation: model.IntentOperationPostReview, Status: model.IntentStatusPending,
+					Marker: daemon.Marker(key), Args: []byte(`{}`), CreatedAt: e.clock.Now()}
+				if err := e.store.CreateIntent(t.Context(), in); err != nil {
+					t.Fatal(err)
+				}
+			}
+			cs.key, cs.change = key, tc.change
+
+			err := e.engine.Tick(t.Context())
+			if tc.fails != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.fails) {
+					t.Fatalf("tick error = %v, want one with %q", err, tc.fails)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("tick: %v", err)
+			}
+			if n := cf.rerunCount(sha); n != 1 {
+				t.Errorf("reruns of the red merge commit = %d, want 1", n)
+			}
+			if !slices.ContainsFunc(strings.Split(logs.String(), "\n"), func(l string) bool {
+				return strings.Contains(l, "level=WARN") && strings.Contains(l, "key="+string(key)) && strings.Contains(l, tc.warn)
+			}) {
+				t.Errorf("no warning for task %s with %q; logs:\n%s", key, tc.warn, logs.String())
+			}
+		})
+	}
 }
 
 func TestTick_RevertScanDryRun(t *testing.T) {

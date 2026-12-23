@@ -2,7 +2,7 @@
 
 Purpose: the task-by-task plan for milestone M3: real agents in real, isolated containers, driven by the daemon through `forge-local`.
 
-Status: accepted (Issue #207, PR #213); extended by Issue #223 with the findings of the M2 milestone audit and by Issue #232 with review points and owner decision D4; made more precise on limits, requeue and provider rows by Issue #238, and on credential failures, limit events and closed reverts by Issue #245; 13 of the 16 owner decisions are made, D19, D21 and D24 are open ([Owner decisions](#owner-decisions))
+Status: accepted (Issue #207, PR #213); extended by Issue #223 with the findings of the M2 milestone audit and by Issue #232 with review points and owner decision D4; made more precise on limits, requeue and provider rows by Issue #238, and on credential failures, limit events and closed reverts by Issue #245, and on the repeated review of Task 28b by Issue #251; 13 of the 16 owner decisions are made, D19, D21 and D24 are open ([Owner decisions](#owner-decisions))
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking. Subagents never commit, push or change GitHub; the orchestrator session commits, opens PRs and closes Issues. Every task runs by [manual mode](../orchestrator/manual-mode.md) and the owner merges. Code follows the [code conventions](../development/code-conventions.md).
 
@@ -730,15 +730,15 @@ This task does not touch `run.go`: the `Deep` and `Workspace` fields it sets exi
 
 ### Task 28b: Daemon: stored steps instead of in-memory loops
 
-**Files:** Modify `internal/daemon/{fixing,review,revertchange,sync,tick}.go` and tests.
+**Files:** Modify `internal/daemon/{fixing,review,revertchange,sync,tick}.go`, `internal/core/lifecycle/verdicts.go` and tests; `docs/concepts/lifecycle.md`.
 **Risk class:** `standard`; **raise**. **Depends on:** 28a.
 
 - [ ] **Step 1:** `runBatch` runs the Executor again after a red local gate inside one loop (`daemon/fixing.go:204-249`). Make it a step that reads the stored gate failure (Task 10).
 - [ ] **Step 2:** Add the `fixing` path for a task **without** a change. Today it goes to needs-owner ("task in fixing has no stored change", `daemon/fixing.go`), so the first red gate of a task would stop at the owner.
 - [ ] **Step 3:** `review` runs R1 and R2 in one step (`daemon/review.go:133-150`). Make each reviewer its own step; route when all results are stored.
-- [ ] **Step 4:** A reviewer whose latest review on the head has an `unassessed` checklist item runs **once** more, then `needs-owner` (`docs/concepts/lifecycle.md:107`). `RouteReview` asks for the rerun and leaves the state unchanged (`lifecycle/verdicts.go:256-257`); with stored results nothing else would start it, and the task would stay in `review` for good. Today the next tick runs all reviewers again (`daemon/review.go:159-161`), and no daemon or e2e test covers it.
+- [ ] **Step 4:** A reviewer whose latest review on the head has an `unassessed` checklist item runs **once** more, then `needs-owner` (`docs/concepts/lifecycle.md:107`). `RouteReview` asks for the rerun and leaves the state unchanged (`lifecycle/verdicts.go:256-257`); with stored results nothing else would start it, and the task would stay in `review` for good. Today the next tick runs all reviewers again (`daemon/review.go:159-161`), and no daemon or e2e test covers it. The repeat must not hide the first result (#251): a hard-stop finding or checklist `hit` next to an `unassessed` item goes to `needs-owner` with `hit_stop` and no repeat, and any other blocking finding that cannot be the input gap is not lost when the repeat is clear. This changes the documented order of `RouteReview` and its test `unassessed reruns reviewer before findings`. The step decides between `fixing`, `needs-owner` and keeping the first result, also when R1 and R2 disagree.
 - [ ] **Step 5:** `r2DifferentProvider`: the R2 step fills the field of Task 26 with the provider of the Executor run of the reviewed head; entries of another row with the same host are skipped by `Select` (Task 17a); with no other entry the task waits.
-- [ ] **Verify:** verify; the existing e2e suite passes; a restart between a red gate and the next run continues with the same failure text and base, for a first revision too; `unassessed` once then complete goes on, `unassessed` twice goes to `needs-owner`, and only that reviewer reruns; R2 runs on another provider, and waits when there is none.
+- [ ] **Verify:** verify; the existing e2e suite passes; a restart between a red gate and the next run continues with the same failure text and base, for a first revision too; `unassessed` once then complete goes on, `unassessed` twice goes to `needs-owner`, and only that reviewer reruns; `unassessed` next to a hard stop, and next to a security High finding, each followed by a clear repeat, does not reach `merge` (#251); R2 runs on another provider, and waits when there is none.
 
 ### Task 29a: Daemon: runs beside the tick, internal events
 

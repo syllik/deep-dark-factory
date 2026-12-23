@@ -72,8 +72,12 @@ type mergeCommit struct {
 //
 // paused is the tick's pause read: while paused no check run starts, but an
 // in-flight revert still converges. Commits DDF did not merge are never read,
-// so a human merge is never attributed. Any error ends the tick, except a
-// failed revert, which flags the task for the owner.
+// so a human merge is never attributed, with the one exception in
+// daemonMerged. Any error ends the tick, except a failed revert, which flags
+// the task for the owner, and inconsistent stored changes of a parked task: one
+// that is not in done, has needs-owner or has a pending intent. Those are
+// logged and skipped, so the merge of its revert is not watched until the rows
+// are repaired.
 func (e *Engine) revertScan(ctx context.Context, paused bool) error {
 	if e.settings.Mode != ports.WriteModeLive {
 		return nil
@@ -93,8 +97,13 @@ func (e *Engine) revertScan(ctx context.Context, paused bool) error {
 	}
 	var commits []mergeCommit
 	for _, t := range tasks {
+		parked := t.State != model.TaskStateDone || slices.Contains(t.Flags, model.TaskFlagNeedsOwner) || held[t.Key]
 		tc, err := e.storedChanges(ctx, t.Key)
 		if err != nil {
+			if parked && errors.Is(err, errInconsistentChanges) {
+				e.deps.Logger.Warn("revert scan skips a parked task", "key", string(t.Key), "err", err)
+				continue
+			}
 			return fmt.Errorf("revert scan: %w", err)
 		}
 		for _, r := range tc.reverts {
@@ -102,6 +111,11 @@ func (e *Engine) revertScan(ctx context.Context, paused bool) error {
 				continue
 			}
 			if r.MergedAt == nil {
+				if parked {
+					e.deps.Logger.Warn("revert scan skips a revert change with a merge sha without a merge time",
+						"key", string(t.Key), "revertChangeId", r.ID)
+					continue
+				}
 				return fmt.Errorf("revert scan: revert change %s has a merge sha without a merge time", r.ID)
 			}
 			if now.Sub(*r.MergedAt) > lifecycle.RevertRedWindow {
@@ -115,7 +129,7 @@ func (e *Engine) revertScan(ctx context.Context, paused bool) error {
 				commits = append(commits, mergeCommit{task: t, change: r, action: mergeCommitRevert})
 			}
 		}
-		if t.State != model.TaskStateDone || slices.Contains(t.Flags, model.TaskFlagNeedsOwner) || held[t.Key] {
+		if parked {
 			continue
 		}
 		for i, c := range tc.merged {
@@ -230,7 +244,10 @@ func (e *Engine) flagOrphanRevert(ctx context.Context, mc mergeCommit) (bool, er
 }
 
 // daemonMerged reports whether DDF itself merged change c: a succeeded live
-// merge intent of its task has the merge SHA of c.
+// merge intent of its task has the merge SHA of c. A human merge between the
+// stored merge intent and a restart counts as DDF's own (reconcileRevertMerge):
+// no forge read says who merged, and the effect is at most one unneeded rerun
+// and a revert-red pause.
 func (e *Engine) daemonMerged(ctx context.Context, c model.Change) (bool, error) {
 	intents, err := e.deps.Store.ListIntents(ctx, c.Key)
 	if err != nil {
