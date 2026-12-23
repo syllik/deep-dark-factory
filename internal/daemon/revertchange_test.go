@@ -549,7 +549,7 @@ func (s *revertStepEnv) storeR1(t *testing.T, signer *signature.Signer, changeID
 		t.Fatal(err)
 	}
 	if err := s.store.CreateReview(ctx, model.Review{Key: s.key, ID: "stored-review", ChangeID: s.rv.ID, Role: model.RoleR1,
-		HeadSHA: s.rv.HeadSHA, Round: 1, Verdict: model.ReviewVerdictApprove, FindingsDigest: digest, SigVersion: 1,
+		HeadSHA: s.rv.HeadSHA, Round: 1, Verdict: model.ReviewVerdictApprove, FindingsDigest: digest, SigVersion: signature.Version,
 		KeyID: signer.KeyID(), Signature: sig, RunID: run.ID, CreatedAt: now,
 		HardStopChecklist: json.RawMessage(`[{"item":"secrets","status":"clear"}]`)}, nil); err != nil {
 		t.Fatal(err)

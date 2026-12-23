@@ -63,7 +63,7 @@ Run logs are written with secrets redacted by pattern and by loaded secret value
 
 From [spec §14.1](../specs/2026-11-03-ddf-v1-design.md#141-v1-acceptance). Probes, each must hold:
 
-1. a forged or replayed review marker is rejected;
+1. the merge gate accepts no stored review whose signature is forged, made with an unknown key ID or version, or copied from another task, change, head, role or round, and no review superseded by a later round of its role; forge comments and markers are never review evidence;
 2. a reviewer cannot be made to approve through workspace agent config (planted hooks/settings are ignored);
 3. a change touching a forbidden path or a symlink is not published;
 4. planted Git hooks/config in the Executor copy never run on the host;

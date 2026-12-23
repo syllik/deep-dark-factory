@@ -112,6 +112,11 @@ func TestE2E_ProbeForgedReviewEvidenceRejected(t *testing.T) {
 			r.KeyID, r.Signature = otherKey.KeyID(), probeSign(t, otherKey, p)
 			return r
 		}},
+		{"unknown version", "review-unknown-version", func(_ *testing.T, e *env, orig model.Review, _ signature.Payload) model.Review {
+			r := probeNextRound(e, orig)
+			r.SigVersion = "ddf.review-signature/v2"
+			return r
+		}},
 		{"copied from another head", "review-bad-signature", func(t *testing.T, e *env, orig model.Review, p signature.Payload) model.Review {
 			// A valid approval of the seed commit, stored for the head.
 			r := probeNextRound(e, orig)

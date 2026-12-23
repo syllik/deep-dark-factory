@@ -303,7 +303,7 @@ func (e *Engine) runReviewer(ctx context.Context, t model.Task, status lifecycle
 	if err := e.deps.Store.CreateReview(ctx, model.Review{
 		Key: t.Key, ID: reviewID, ChangeID: change.ID, Role: rv.Role, HeadSHA: head, Round: round,
 		Verdict: r.Verdict, BlockingCount: blocking, FindingsDigest: digest, RaiseRisk: r.RaiseRisk,
-		SigVersion: 1, KeyID: keyID, Signature: sig, RunID: ar.run.ID, HardStopChecklist: r.HardStopChecklist,
+		SigVersion: signature.Version, KeyID: keyID, Signature: sig, RunID: ar.run.ID, HardStopChecklist: r.HardStopChecklist,
 		CreatedAt: e.deps.Clock.Now(),
 	}, findings); err != nil {
 		return reviewed{}, nil, err

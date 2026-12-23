@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
 
@@ -52,7 +51,7 @@ func storedReviews(t *testing.T, e *engEnv, task model.Task, c model.Change) []m
 func verifyReview(t *testing.T, e *engEnv, task model.Task, c model.Change, r model.Review) {
 	t.Helper()
 	p := signature.Payload{
-		Version: "ddf.review-signature/v" + strconv.Itoa(r.SigVersion), KeyID: r.KeyID, TaskKey: task.Key,
+		Version: r.SigVersion, KeyID: r.KeyID, TaskKey: task.Key,
 		Forge: task.Forge, Repository: task.Repository, ChangeID: c.ID, Head: r.HeadSHA, Role: r.Role,
 		Round: r.Round, Verdict: r.Verdict, BlockingCount: r.BlockingCount, FindingsDigest: r.FindingsDigest,
 	}
@@ -75,7 +74,7 @@ func TestTick_ReviewRequestChangesToFixing(t *testing.T) {
 	}
 	r := rs[0]
 	if r.Role != model.RoleR1 || r.Round != 1 || r.Verdict != model.ReviewVerdictRequestChanges || r.BlockingCount != 1 ||
-		r.HeadSHA != c.HeadSHA || r.KeyID != e.signer.KeyID() || r.SigVersion != 1 {
+		r.HeadSHA != c.HeadSHA || r.KeyID != e.signer.KeyID() || r.SigVersion != signature.Version {
 		t.Errorf("stored review = %+v, want r1 round 1 REQUEST_CHANGES with 1 blocking on %s", r, c.HeadSHA)
 	}
 	fs, err := e.store.ListFindings(t.Context(), r.ID)

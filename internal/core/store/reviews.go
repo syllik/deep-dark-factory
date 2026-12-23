@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/syllik/deep-dark-factory/internal/core/model"
@@ -17,8 +16,8 @@ const (
 	tableReviews  = "reviews"
 	tableFindings = "findings"
 
-	// sigVersionPrefix is the text form of a signature version without its
-	// number (spec §6.6): version n is stored as sigVersionPrefix + n.
+	// sigVersionPrefix is the form every signature version has (spec §6.6),
+	// not a version: a number follows it.
 	sigVersionPrefix = "ddf.review-signature/v"
 
 	reviewColumns = "review_id, task_key, change_id, role, head_sha, round, verdict, blocking_count, findings_digest, " +
@@ -121,7 +120,7 @@ func (s *Store) CreateReview(ctx context.Context, r model.Review, findings []mod
 		}
 		if _, err := tx.ExecContext(ctx, insertReviewSQL,
 			r.ID, string(r.Key), r.ChangeID, string(r.Role), r.HeadSHA, r.Round, string(r.Verdict), r.BlockingCount,
-			r.FindingsDigest, nullText(r.RaiseRisk), sigVersionPrefix+strconv.Itoa(r.SigVersion), r.KeyID, r.Signature,
+			r.FindingsDigest, nullText(r.RaiseRisk), r.SigVersion, r.KeyID, r.Signature,
 			r.RunID, ms(r.CreatedAt), payload); err != nil {
 			return err
 		}
@@ -270,9 +269,10 @@ func checkReview(r model.Review, findings []model.Finding) error {
 			return fmt.Errorf("empty %s", f.name)
 		}
 	}
+	if err := checkSigVersion(r.SigVersion); err != nil {
+		return fmt.Errorf("sigVersion: %w", err)
+	}
 	switch {
-	case r.SigVersion < 1:
-		return fmt.Errorf("sigVersion %d, want >= 1", r.SigVersion)
 	case r.Round < 1:
 		return fmt.Errorf("round %d, want >= 1", r.Round)
 	case r.BlockingCount < 0:
@@ -314,36 +314,33 @@ func nextRound(row *sql.Row) (int, error) {
 	return int(highest) + 1, nil
 }
 
-// parseSigVersion decodes the text form of a signature version: the prefix
-// followed by a decimal n >= 1 with no sign and no leading zero.
-func parseSigVersion(v string) (int, error) {
+// checkSigVersion checks the form of a signature version: the prefix followed
+// by a decimal number >= 1 with no sign and no leading zero. Whether the
+// version is known is for the merge gate to decide.
+func checkSigVersion(v string) error {
 	digits, ok := strings.CutPrefix(v, sigVersionPrefix)
 	if !ok || digits == "" || digits[0] == '0' {
-		return 0, decodeErr(tableReviews, "sig_version", fmt.Errorf("value %q", v))
+		return fmt.Errorf("value %q", v)
 	}
 	for _, c := range digits {
 		if c < '0' || c > '9' {
-			return 0, decodeErr(tableReviews, "sig_version", fmt.Errorf("value %q", v))
+			return fmt.Errorf("value %q", v)
 		}
 	}
-	n, err := strconv.Atoi(digits)
-	if err != nil {
-		return 0, decodeErr(tableReviews, "sig_version", err)
-	}
-	return n, nil
+	return nil
 }
 
 // scanReview decodes one reviews row, failing closed on any unknown value.
 func scanReview(row scanner) (model.Review, error) {
 	var (
-		r                                       model.Review
-		key, role, verdict, sigVersion, payload string
-		raiseRisk                               sql.NullString
-		round, blockingCount, created           int64
-		err                                     error
+		r                             model.Review
+		key, role, verdict, payload   string
+		raiseRisk                     sql.NullString
+		round, blockingCount, created int64
+		err                           error
 	)
 	if err := row.Scan(&r.ID, &key, &r.ChangeID, &role, &r.HeadSHA, &round, &verdict, &blockingCount,
-		&r.FindingsDigest, &raiseRisk, &sigVersion, &r.KeyID, &r.Signature, &r.RunID, &created, &payload); err != nil {
+		&r.FindingsDigest, &raiseRisk, &r.SigVersion, &r.KeyID, &r.Signature, &r.RunID, &created, &payload); err != nil {
 		return model.Review{}, err
 	}
 	if r.Key, err = parseCol(tableReviews, "task_key", key, model.ParseTaskKey); err != nil {
@@ -358,8 +355,8 @@ func scanReview(row scanner) (model.Review, error) {
 	if r.RaiseRisk, err = parseNullCol(tableReviews, "raise_risk", raiseRisk, model.ParseRiskClass); err != nil {
 		return model.Review{}, err
 	}
-	if r.SigVersion, err = parseSigVersion(sigVersion); err != nil {
-		return model.Review{}, err
+	if err := checkSigVersion(r.SigVersion); err != nil {
+		return model.Review{}, decodeErr(tableReviews, "sig_version", err)
 	}
 	if round < 1 {
 		return model.Review{}, decodeErr(tableReviews, "round", fmt.Errorf("value %d, want >= 1", round))

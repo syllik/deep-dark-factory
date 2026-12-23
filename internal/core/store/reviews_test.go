@@ -32,7 +32,7 @@ func reviewSetup(t *testing.T) (*store.Store, string, model.TaskKey) {
 func newReview(key model.TaskKey, id string, role model.Role, round int) model.Review {
 	return model.Review{
 		Key: key, ID: id, ChangeID: "c1", Role: role, HeadSHA: "head1", Round: round,
-		Verdict: model.ReviewVerdictApprove, FindingsDigest: "sha256:f", SigVersion: 1, KeyID: "k1",
+		Verdict: model.ReviewVerdictApprove, FindingsDigest: "sha256:f", SigVersion: signature.Version, KeyID: "k1",
 		Signature: "sig", RunID: "run-" + string(role), CreatedAt: t0,
 	}
 }
@@ -112,6 +112,40 @@ func TestReview_RoundTrip(t *testing.T) {
 	}
 }
 
+// The version is stored and read back byte for byte, an unknown one
+// included, so that the gate can see and refuse it.
+func TestReview_SigVersionVerbatim(t *testing.T) {
+	for _, version := range []string{
+		// A literal, not signature.Version: it pins the bytes of existing rows.
+		"ddf.review-signature/v1",
+		"ddf.review-signature/v2",
+		"ddf.review-signature/v10",
+		"ddf.review-signature/v123456789012345678901234567890",
+	} {
+		t.Run(version, func(t *testing.T) {
+			s, path, key := reviewSetup(t)
+			r := newReview(key, "rv1", model.RoleR1, 1)
+			r.SigVersion = version
+			mustCreateReview(t, s, r)
+			var stored string
+			if err := rawDB(t, path).QueryRowContext(t.Context(), "SELECT sig_version FROM reviews WHERE review_id = 'rv1'").
+				Scan(&stored); err != nil {
+				t.Fatal(err)
+			}
+			if stored != version {
+				t.Errorf("stored sig_version = %q, want %q", stored, version)
+			}
+			got, err := s.GetReview(t.Context(), "rv1")
+			if err != nil {
+				t.Fatalf("GetReview: %v", err)
+			}
+			if got.SigVersion != version {
+				t.Errorf("GetReview SigVersion = %q, want %q", got.SigVersion, version)
+			}
+		})
+	}
+}
+
 func TestReview_NextRoundAndListOrder(t *testing.T) {
 	s, _, key := reviewSetup(t)
 	mustCreateChange(t, s, newChange(key, "c2"))
@@ -170,7 +204,12 @@ func TestReview_RefusedWritesNothing(t *testing.T) {
 		{"run of another role", func(r *model.Review, f []model.Finding) []model.Finding { r.RunID = "run-r2"; return f }, nil},
 		{"missing run", func(r *model.Review, f []model.Finding) []model.Finding { r.RunID = "nope"; return f }, store.ErrNotFound},
 		{"duplicate finding id", func(_ *model.Review, f []model.Finding) []model.Finding { f[1].ID = f[0].ID; return f }, nil},
-		{"sig version 0", func(r *model.Review, f []model.Finding) []model.Finding { r.SigVersion = 0; return f }, nil},
+		{"sig version empty", func(r *model.Review, f []model.Finding) []model.Finding { r.SigVersion = ""; return f }, nil},
+		{"sig version 1", func(r *model.Review, f []model.Finding) []model.Finding { r.SigVersion = "1"; return f }, nil},
+		{"sig version v0", func(r *model.Review, f []model.Finding) []model.Finding {
+			r.SigVersion = "ddf.review-signature/v0"
+			return f
+		}, nil},
 		{"round 0", func(r *model.Review, f []model.Finding) []model.Finding { r.Round = 0; return f }, nil},
 		{"empty signature", func(r *model.Review, f []model.Finding) []model.Finding { r.Signature = ""; return f }, nil},
 		{"unknown verdict", func(r *model.Review, f []model.Finding) []model.Finding { r.Verdict = "MAYBE"; return f }, nil},
@@ -221,6 +260,9 @@ func TestReview_DecodeFailsClosed(t *testing.T) {
 		{"reviews.sig_version v01", "UPDATE reviews SET sig_version = 'ddf.review-signature/v01'", false},
 		{"reviews.sig_version v+1", "UPDATE reviews SET sig_version = 'ddf.review-signature/v+1'", false},
 		{"reviews.sig_version no number", "UPDATE reviews SET sig_version = 'ddf.review-signature/v'", false},
+		{"reviews.sig_version empty", "UPDATE reviews SET sig_version = ''", false},
+		{"reviews.sig_version 1", "UPDATE reviews SET sig_version = '1'", false},
+		{"reviews.sig_version v1x", "UPDATE reviews SET sig_version = 'ddf.review-signature/v1x'", false},
 		{"reviews.round", "UPDATE reviews SET round = 0", false},
 		{"reviews.blocking_count", "UPDATE reviews SET blocking_count = -1", false},
 		{"reviews payload schema", `UPDATE reviews SET payload = '{"schema":"ddf.review/v2"}'`, false},
