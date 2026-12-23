@@ -124,10 +124,11 @@ type Review struct {
 	BlockingCount  int           `json:"blockingCount"`
 	FindingsDigest string        `json:"findingsDigest"`
 	RaiseRisk      RiskClass     `json:"raiseRisk,omitempty"`
-	SigVersion     int           `json:"sigVersion"`
-	KeyID          string        `json:"keyId"`
-	Signature      string        `json:"signature"`
-	RunID          string        `json:"runId"`
+	// SigVersion is the signature version string (spec §6.6), as signed and stored.
+	SigVersion string `json:"sigVersion"`
+	KeyID      string `json:"keyId"`
+	Signature  string `json:"signature"`
+	RunID      string `json:"runId"`
 	// HardStopChecklist is the reviewer result's checklist, kept verbatim.
 	HardStopChecklist json.RawMessage `json:"hardStopChecklist,omitempty"`
 	Summary           string          `json:"summary,omitempty"`

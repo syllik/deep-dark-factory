@@ -972,6 +972,21 @@ Source: planner result of #87 (https://github.com/syllik/deep-dark-factory/issue
 - 2026-12-23 AGENT-DEFAULT: What does WantsRun mean for a task whose run is in flight? → It must be false. The run in flight is counted in RunningContainers; the caller guarantees this, and Decide does not check it. Task: #87.
 - 2026-12-23 AGENT-DEFAULT: Does the spec change because its priority order does not name a rerun in running? → No. The spec is silent on this case and not contradicted, so only item 1 of the priority order in docs/concepts/lifecycle.md is made precise. Task: #87.
 
+## 2026-12-23 Review signature version as a string (Issue #132)
+
+Source: planner result of #132 (https://github.com/syllik/deep-dark-factory/issues/132#issuecomment-7997912611).
+
+This section replaces the #143 line on how `model.Review.SigVersion` (int) is stored and closes the follow-up named in the #124 line on copies of the old wording.
+
+- 2026-12-23 AGENT-DEFAULT: Is SigVersion a named type with a Parse function or a plain string? → A plain string. gate.Review.Version and signature.Payload.Version are plain strings too, and the set of stored versions is not closed: the gate must be able to see and refuse an unknown one. Task: #132.
+- 2026-12-23 AGENT-DEFAULT: Does the store accept only the exact version string of the signature package, any text, or the form? → The form, as before (#143): the fixed prefix and a decimal number of at least 1 without a leading zero, else ErrDecode on read and a refusal on write. A well-formed unknown version is returned as it is, so the gate refuses it with review-unknown-version, as spec 6.6 says. An exact comparison would turn that refusal into a read error, and accepting any text would loosen a check that exists. Task: #132.
+- 2026-12-23 AGENT-DEFAULT: Where is the one place of the version string? → signature.Version. The daemon stores that constant and passes the stored value on to the gate. The store keeps only the prefix as the form of the column and does not import the signature package. Task: #132.
+- 2026-12-23 AGENT-DEFAULT: What happens to a stored version number that is too large for an int? → It was a decode error and is now a well-formed unknown version, which the gate refuses. Both are fail closed, and the store no longer needs the number. Task: #132.
+- 2026-12-23 AGENT-DEFAULT: Does the changed JSON type of sigVersion in model.Review need a compatibility rule? → No. Nothing stores or prints a review as JSON; the store uses columns and its own payload type. Task: #132.
+- 2026-12-23 AGENT-DEFAULT: Is the plan of the finished milestone M2 changed? → Only in the two places that restate the signature rule against spec 6.6 and 14.1 (Review Focus 3 and the canonical JSON row), with a follow-up note. The Issue names this document in its done criteria, and current documents still link to it. Otherwise the plan stays as a record. Task: #132.
+- 2026-12-23 AGENT-DEFAULT: Are the words signed marker comment in forge-github.md and spec 10.2 changed? → No. Both call the comment a projection, which agrees with spec 6.6, and forge-github is built in M4. Task: #132.
+- 2026-12-23 AGENT-DEFAULT: Is a new end-to-end case for an unknown signature version part of this task? → Yes, one table case. Spec 14.1 probe 1 names it, no end-to-end case covers it, and it protects the line of merge.go that this task changes. Task: #132.
+
 ## 2026-12-23 Host adapters for secrets, instance lock, clock and IDs (Issue #247)
 
 Source: planner result of #247 (https://github.com/syllik/deep-dark-factory/issues/247#issuecomment-7966091939).

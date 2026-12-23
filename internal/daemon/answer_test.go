@@ -160,7 +160,7 @@ func signReview(t *testing.T, e *engEnv, task model.Task, c model.Change, role m
 	}
 	if err := e.store.CreateReview(ctx, model.Review{
 		Key: task.Key, ID: runID + "-review", ChangeID: c.ID, Role: role, HeadSHA: head, Round: round,
-		Verdict: model.ReviewVerdictApprove, FindingsDigest: digest, SigVersion: 1, KeyID: e.signer.KeyID(),
+		Verdict: model.ReviewVerdictApprove, FindingsDigest: digest, SigVersion: signature.Version, KeyID: e.signer.KeyID(),
 		Signature: sig, RunID: runID, CreatedAt: e.clock.Now(),
 	}, nil); err != nil {
 		t.Fatalf("store review: %v", err)

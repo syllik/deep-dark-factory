@@ -10,6 +10,8 @@ Status: accepted 2026-11-05 (#24); Go rewrite (Issues #32, #37) accepted when th
 
 > **Follow-up #76 (2026-11-15).** Changed: Architecture (subpackages), Tasks 4, 6a, 8a, 8b and 11 for the PR #75 review findings: changed paths, owner-approved hard-stop entries, the `hit_stop` refusal row, `.opencode/` and `.claude/` as forbidden paths, the `sensitive` git helper.
 
+> **Follow-up #132 (2026-12-23).** Changed: Review Focus 3 and the canonical JSON row of Reuse, to match spec §6.6 and §14.1.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking. Subagents never commit, push or change GitHub; the orchestrator session commits, opens PRs and closes Issues. Every task runs by [manual mode](../orchestrator/manual-mode.md) and the owner merges. Code follows the [code conventions](../development/code-conventions.md).
 
 **Goal:** Implement the offline core of [spec §4.1](../specs/2026-11-03-ddf-v1-design.md#41-core-no-network-no-forge-no-provider) (all modules except `context`, which is M3), plus `forge-local`, `sandbox-fake`, a fake agent and the daemon wiring needed to run the whole lifecycle in tests: offline, with no network, forge or provider ([spec §14](../specs/2026-11-03-ddf-v1-design.md#14-milestones), M2 row).
@@ -59,7 +61,7 @@ Status: accepted 2026-11-05 (#24); Go rewrite (Issues #32, #37) accepted when th
 
 1. Core importing an adapter, the daemon, `test/**`, network or provider packages: the import-boundary test (Task 2) fails.
 2. `EvaluateMerge` returning `Merge` on any partial condition: one test per refusal reason of [spec §6.6](../specs/2026-11-03-ddf-v1-design.md#66-merge-gate), fail-closed on read errors.
-3. Review signatures: Ed25519 over the canonical JSON exactly as §6.6, key ID and version checked, a replayed or forged marker rejected ([§14.1](../specs/2026-11-03-ddf-v1-design.md#141-v1-acceptance) probe 1), the key only injected through the secrets port.
+3. Review signatures: Ed25519 over the canonical JSON exactly as §6.6, key ID and version checked, a stored review with a forged signature, or one copied from another task, change, head, role or round, rejected, markers never review evidence ([§14.1](../specs/2026-11-03-ddf-v1-design.md#141-v1-acceptance) probe 1), the key only injected through the secrets port.
 4. Patch apply: symlink, `..` or absolute path, `.git/` path and forbidden path refused before any forge write ([spec §8.3](../specs/2026-11-03-ddf-v1-design.md#83-workspaces-and-publication), probes 3 and 4).
 5. An intent written before every forge write and reconciled by task-key marker on restart; no blind retry ([lifecycle.md](../concepts/lifecycle.md#store-and-intents), probe 7).
 6. Bounds and pause reasons exactly as [lifecycle.md#bounds](../concepts/lifecycle.md#bounds) and [#global-pause](../concepts/lifecycle.md#global-pause); only `runtime` lifts automatically.
@@ -81,7 +83,7 @@ Versions, licenses and maintenance were read on 2026-11-06 from the Go module pr
 | Static analysis beyond `go vet` | `honnef.co/go/tools` (staticcheck) v0.8.2 (2026.2.2, MIT), `go tool staticcheck` (OD-4) | `github.com/golangci/golangci-lint/v2` v2.15.0 (GPL-3.0, large tree) | Finds unused results, deprecated calls and dead code that `go vet` misses. |
 | Vulnerability check | `golang.org/x/vuln` v1.9.0 (BSD-3-Clause), `go tool govulncheck`, CI check `vulncheck` (OD-12) | `golang/govulncheck-action`; GitHub dependency review (needs the dependency graph, a repository setting) | Reports only vulnerabilities the code can reach; no extra action. |
 | CLI argument parsing | not needed in M2; `flag` when the CLI comes (M4) | `spf13/cobra` | The standard library suffices for the [§4.3](../specs/2026-11-03-ddf-v1-design.md#43-entry-points) commands. |
-| Canonical JSON for signatures | own function: sorted keys, UTF-8; strings, integers, booleans, null, arrays, objects only; refuses anything else; `encoding/json` escapes `<`, `>`, `&` unless `SetEscapeHTML(false)`, so the function sets it and a test pins it | an RFC 8785 library | The signed payload is fixed and small; no dependency inside sensitive signature code; RFC 8785 number rules are not needed (no floats). |
+| Canonical JSON for signatures | own function, RFC 8785 restricted as in [spec §6.6](../specs/2026-11-03-ddf-v1-design.md#66-merge-gate): keys sorted, UTF-8, no whitespace; objects, arrays, strings and non-negative integers only; refuses anything else | an RFC 8785 library | The signed payload is fixed and small; no dependency inside sensitive signature code; RFC 8785 number rules are not needed (no floats). |
 | Ed25519, SHA-256, random IDs | `crypto/ed25519`, `crypto/sha256`, `crypto/rand` | none | Standard library. |
 | Git access | `git` CLI via `os/exec` | `go-git/go-git` | go-git has no `git apply` with the needed refusals and no `patch-id --verbatim`; one more large tree in sensitive code. |
 | Import-boundary test | own test in `test/boundaries/` over `go list -deps -json ./...` output per verify target, standard library only (OD-16) | `fe3dback/go-arch-lint` v1.19.1 (MIT); depguard through golangci-lint | A handful of rules do not justify a dev dependency tree; revisit if the rules grow. |

@@ -200,7 +200,7 @@ func TestTick_MergeGateRefusesForgedReview(t *testing.T) {
 	}
 	if err := e.store.CreateReview(t.Context(), model.Review{
 		Key: task.Key, ID: "forged-review", ChangeID: c.ID, Role: model.RoleR1, HeadSHA: c.HeadSHA, Round: 2,
-		Verdict: model.ReviewVerdictApprove, FindingsDigest: digest, SigVersion: 1, KeyID: forger.KeyID(),
+		Verdict: model.ReviewVerdictApprove, FindingsDigest: digest, SigVersion: signature.Version, KeyID: forger.KeyID(),
 		Signature: sig, RunID: runs[i].ID, CreatedAt: e.clock.Now(),
 	}, nil); err != nil {
 		t.Fatalf("store forged review: %v", err)
