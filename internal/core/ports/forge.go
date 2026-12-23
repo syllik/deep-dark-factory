@@ -211,7 +211,8 @@ type Forge interface {
 	PostReview(ctx context.Context, mode WriteMode, r ReviewPost) error
 	// Merge merges changeID only if its head equals headSHA, else returns
 	// ErrHeadMoved, and ErrBehindBase when the base moved on; it returns the
-	// merge commit SHA.
+	// merge commit SHA. An adapter that starts the checks of the merge commit
+	// itself starts them before it reports the change as merged.
 	Merge(ctx context.Context, mode WriteMode, changeID, headSHA string) (string, error)
 	// Revert opens a change that reverts mergeSHA for the task key, or returns
 	// ErrRevertConflict.

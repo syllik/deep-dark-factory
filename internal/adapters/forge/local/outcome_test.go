@@ -296,22 +296,126 @@ func TestMerge_FailedPush(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			fx := newMergeFixture(t)
 			fx.reopenIntercepted(t, body)
+			heads := fx.e.checkHeads(t)
 			_, err := fx.f.Merge(ctx, ports.WriteModeLive, fx.change.ID, fx.change.HeadSHA)
 			wantPlainUnknown(t, err)
 			if rec := fx.e.readChange(t, fx.change.ID); rec["state"] != "open" {
 				t.Errorf("change state = %v, want open", rec["state"])
+			}
+			if got := fx.e.checkHeads(t); !slices.Equal(got, heads) {
+				t.Errorf("checks heads = %v, want %v", got, heads)
 			}
 		})
 	}
 	t.Run("base moved", func(t *testing.T) {
 		fx := newMergeFixture(t)
 		fx.reopenIntercepted(t, "child refs/heads/main; realpush")
+		heads := fx.e.checkHeads(t)
 		_, err := fx.f.Merge(ctx, ports.WriteModeLive, fx.change.ID, fx.change.HeadSHA)
 		wantOutcome(t, err, true)
 		if !errors.Is(err, ports.ErrBehindBase) || errors.Is(err, ports.ErrHeadMoved) {
 			t.Fatalf("merge = %v, want ErrBehindBase only", err)
 		}
+		if got := fx.e.checkHeads(t); !slices.Equal(got, heads) {
+			t.Errorf("checks heads = %v, want %v", got, heads)
+		}
 	})
+}
+
+// mergeReadOnly merges the change of fx while the storage directory dir is
+// read-only, which must fail as unknown after the push landed. It returns the
+// merge commit and leaves dir writable again.
+func (fx *mergeFixture) mergeReadOnly(t *testing.T, dir string) string {
+	t.Helper()
+	if os.Geteuid() == 0 {
+		t.Skip("directory modes do not restrict root")
+	}
+	p := fx.e.path(dir)
+	if err := os.Chmod(p, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(p, 0o700) }) // lets TempDir remove it
+	_, err := fx.f.Merge(ctx, ports.WriteModeLive, fx.change.ID, fx.change.HeadSHA)
+	wantPlainUnknown(t, err)
+	if err := os.Chmod(p, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	merge := fx.e.remoteTip(t, integrationBranch)
+	if got := fx.e.parents(t, merge); !slices.Equal(got, []string{fx.e.mainSHA}) {
+		t.Fatalf("integration tip parents = %v, want the merge on [%s]", got, fx.e.mainSHA)
+	}
+	if got, want := fx.e.treeOn(t, merge), fx.e.treeOn(t, fx.change.HeadSHA); got != want {
+		t.Fatalf("integration tip tree = %s, want head tree %s", got, want)
+	}
+	fx.wantUnmerged(t)
+	return merge
+}
+
+// wantUnmerged asserts that the change record is open and names no merge.
+func (fx *mergeFixture) wantUnmerged(t *testing.T) {
+	t.Helper()
+	rec := fx.e.readChange(t, fx.change.ID)
+	if _, ok := rec["mergeSha"]; ok || rec["state"] != "open" {
+		t.Errorf("change record = state %v mergeSha %v, want open without one", rec["state"], rec["mergeSha"])
+	}
+}
+
+// wantMergeRefused asserts that a repeated Merge is refused, not as a typed
+// refusal, and changes neither the storage nor the remote.
+func (fx *mergeFixture) wantMergeRefused(t *testing.T) {
+	t.Helper()
+	before, refs := snapshot(t, fx.e.root()), fx.e.remoteRefs(t)
+	_, err := fx.f.Merge(ctx, ports.WriteModeLive, fx.change.ID, fx.change.HeadSHA)
+	wantOutcome(t, err, true)
+	if errors.Is(err, ports.ErrBehindBase) || errors.Is(err, ports.ErrHeadMoved) {
+		t.Errorf("second merge = %v, want a plain refusal", err)
+	}
+	sameSnapshot(t, before, snapshot(t, fx.e.root()))
+	if got := fx.e.remoteRefs(t); got != refs {
+		t.Errorf("remote refs changed: before %q, after %q", refs, got)
+	}
+}
+
+// A landed merge without a check attempt is never recorded as merged.
+func TestMerge_AttemptWriteFails(t *testing.T) {
+	fx := newMergeFixture(t)
+	heads := fx.e.checkHeads(t)
+	fx.mergeReadOnly(t, "checks")
+	if got := fx.e.checkHeads(t); !slices.Equal(got, heads) {
+		t.Errorf("checks heads = %v, want %v", got, heads)
+	}
+	fx.wantMergeRefused(t)
+}
+
+// The failed record write leaves the files of a stop between the two writes:
+// the attempt runs, also after a restart, and the change stays open.
+func TestMerge_StopBeforeRecord(t *testing.T) {
+	fx := newMergeFixture(t)
+	merge := fx.mergeReadOnly(t, "changes")
+	wantAttempts := func(want ...string) {
+		t.Helper()
+		if n := fx.e.attemptCount(t, merge); n != len(want) {
+			t.Fatalf("attempts of the merge = %d, want %d", n, len(want))
+		}
+		for i, status := range want {
+			if got := fx.e.readAttempt(t, merge, i+1)["status"]; got != status {
+				t.Errorf("attempt %d = %v, want %s", i+1, got, status)
+			}
+		}
+	}
+	wantAttempts("running")
+
+	fx.f = fx.e.open(t)
+	wantAttempts("lost", "running")
+	runChecks(t, fx.f)
+	wantAttempts("lost", "passed")
+	wantCheck(t, readChecks(t, fx.f, merge), merge, true, true)
+	fx.wantUnmerged(t)
+	fx.wantMergeRefused(t)
+
+	fx.f = fx.e.open(t)
+	wantAttempts("lost", "passed")
+	fx.wantUnmerged(t)
 }
 
 func TestUpdateBranchFromBase_LostPushAnswer(t *testing.T) {

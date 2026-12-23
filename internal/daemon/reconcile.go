@@ -519,7 +519,7 @@ func (e *Engine) adoptRevert(ctx context.Context, key model.TaskKey, sha string)
 	}
 	if !found || slices.ContainsFunc(slices.Concat(tc.merged, tc.reverts), func(c model.Change) bool { return c.ID == info.ID }) {
 		v := notApplied
-		v.flag = fmt.Sprintf("revert of merge commit %s failed", sha)
+		v.flag = fmt.Sprintf("revert of merge commit %s failed; a revert branch without a change record may be on the remote", sha)
 		return v, nil
 	}
 	if !info.Open || tc.current != nil || info.ID == "" || info.Branch == "" || info.HeadSHA == "" {

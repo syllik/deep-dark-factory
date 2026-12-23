@@ -397,20 +397,23 @@ func (e *Engine) pauseRevertRed(ctx context.Context, sha, detail string, now tim
 // openRevert opens the revert change of merge commit sha of t through the
 // revert intent, stores it as a change of kind revert and resumes at the
 // reopen step. A revert change that is already open but not stored is adopted
-// without a write (adoptRevert); when an earlier revert write succeeded but its
-// change cannot be adopted, t goes to the owner without a second write. A
-// refused revert flags t for the owner, stores no change and reports done false
-// with no error, so the scan goes on; so does, without a flag, a revert whose
-// intent stays pending: reconcile decides it.
+// without a write (adoptRevert). When an earlier revert write succeeded, there
+// is no second one: a change that is not its exact revert sends t to the owner,
+// and one git cannot read is read again on the next tick, until
+// flagOrphanRevert ends the wait. A refused revert flags t for the owner,
+// stores no change and reports done false with no error, so the scan goes on;
+// so does, without a flag, a revert whose intent stays pending: reconcile
+// decides it.
 func (e *Engine) openRevert(ctx context.Context, t model.Task, sha string) (done bool, err error) {
 	v, err := e.adoptRevert(ctx, t.Key, sha)
-	if err != nil && !errors.Is(err, errUnreadableCommit) {
+	unread := errors.Is(err, errUnreadableCommit)
+	if err != nil && !unread {
 		return false, err
 	}
-	if err != nil {
+	if unread {
 		e.deps.Logger.Warn("open change of the task cannot be read", "key", string(t.Key), "mergeSha", sha, "err", err)
 	}
-	if err == nil && v.status == model.IntentStatusSucceeded {
+	if !unread && v.status == model.IntentStatusSucceeded {
 		if err := e.resumeReverted(ctx, t, sha, v.out.ObjectID); err != nil {
 			return false, err
 		}
@@ -418,6 +421,8 @@ func (e *Engine) openRevert(ctx context.Context, t model.Task, sha string) (done
 	}
 	if in, found, err := e.succeededRevert(ctx, t.Key, sha); err != nil {
 		return false, err
+	} else if found && unread {
+		return false, nil
 	} else if found {
 		reason := fmt.Sprintf("revert change %s of merge commit %s was opened but cannot be adopted", in.ObjectID, sha)
 		_, err := e.apply(ctx, t, *ownerOutcome(statusOf(t), reason), nil)

@@ -107,7 +107,8 @@ A forge-local task source ([spec §4.5](../specs/2026-11-03-ddf-v1-design.md#45-
 - The compare-and-swap rule under [Rules](#rules) applies.
 - The squash commit has the change head's tree and the integration tip as its only parent; its message is the change title and body as stored.
 - The push carries a compare-and-swap lease on the integration branch's old SHA, after checking that the change head equals the evaluated head. A moved head → `ErrHeadMoved`.
-- Merge returns the merge commit SHA, records the change as `merged` and starts a check attempt for the merge commit.
+- After the push, merge first starts the check attempt of the merge commit, then records the change as `merged` and returns the merge commit SHA. So a change recorded as `merged` always has a check attempt.
+- When the daemon stops before the second write, or one of the two fails and leaves the record `open`, the merge has landed but is not recorded. It is never adopted or merged again, and [reconciliation](../concepts/lifecycle.md#store-and-intents) sends the task to `needs-owner`. A check attempt of such a merge still runs, also after a restart, but nothing reads its result.
 
 ## Failed push
 
