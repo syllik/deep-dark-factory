@@ -146,9 +146,12 @@ Rationale: [spec §8.3](../specs/2026-11-03-ddf-v1-design.md#83-workspaces-and-p
   - the gate refuses the review, or finds a hard stop or path policy. A hard stop or path policy also sets `hit_stop`; owner approvals of hard-stop entries of the reverted task do not count for its revert.
 - If CI is red on the merge commit of a revert that DDF itself merged, within 24 h of that merge and after one rerun, that is the second DDF-attributed red: global pause `revert-red` and alert, once per merge commit. DDF never reverts a revert, and it does not watch a revert merged by a human. Two limits:
   - If the daemon stops after it stored the merge intent and before the forge call, and a human merges the revert before the restart, the merge counts as DDF's own, because it does not show who made it. The effect is at most one unneeded rerun and a `revert-red` pause, never a merge or a second revert.
-  - A revert merge whose call returned an error but was applied is recorded later by Git proof (patch-id on the integration branch), but its CI is not watched, until #226.
+  - A revert merge whose call returned an error but was applied is recorded later by one of the two merge proofs below, but its CI is not watched, until #226.
 - The reverted task waits in `ready` with `needs-owner`, and the daemon asks one [owner question](#owner-answers) of category `reverted`. An answer starts the re-run only once the revert change is merged; one given earlier is taken on the first tick that sees the merge.
-- The revert counts as merged when its stored change has a merge SHA, or when the forge no longer reports it open and a first-parent commit of the integration branch after the first parent of the stored revert head has the revert's patch-id; that commit is then stored as its merge SHA. A revert closed without a merge starts no re-run: the task keeps waiting with `needs-owner`.
+- The revert counts as merged when its stored change has a merge SHA, or when one of two proofs holds; the commit it names is then stored as its merge SHA:
+  - the forge reports the change with the stored head as merged, with a merge SHA that is on the integration branch;
+  - the forge no longer reports it open, and a first-parent commit of the integration branch after the first parent of the stored revert head has the revert's patch-id.
+- A revert closed without a merge starts no re-run: the task keeps waiting with `needs-owner`.
 - The re-run keeps the spec and acceptance, has no new Planner run, and publishes a new change on its own branch. Change 1 uses `ddf/task-<first 12 hex of the task key>`; change n >= 2 adds the suffix `-<n>`, where n is 1 plus the task's stored merged changes of kind `change`. If that change is reverted too, the same rules apply to the next one.
 - A revert that DDF could not open or record leaves the task in `done` with `needs-owner`; no question is asked and an answer does nothing.
 
@@ -172,7 +175,7 @@ Gate refusals map to transitions ([spec §5.2](../specs/2026-11-03-ddf-v1-design
 | `hit_stop` set (§6.6 condition 2) and no other row applies, including the owner-answered revision and a head already asked about | stay, no new `needs-owner`: the change waits at `propose` for a human to merge or close it (§6.4) |
 | flag or global pause | stay |
 | change converted to draft or closed by a human | `hold`, notify |
-| task closed by a human | leaves the conveyor (`hold`, no forge write); open change left for the human |
+| task closed by a human | leaves the conveyor (`hold`, no forge write); open change left for the human. Proven by reading the task's state (`closed` or `missing`), not by its absence from the candidate list: a task that is open but not listed stays on the conveyor and gets no step in that tick, and a read error ends the tick |
 | mergeable state unknown, forge read error | stay, backoff |
 | head moved during merge | `ci` for the new head |
 

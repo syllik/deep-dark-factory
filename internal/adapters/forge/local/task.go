@@ -226,6 +226,38 @@ func (f *Forge) ReadAnswers(ctx context.Context, source model.TaskSource) ([]por
 	return out, nil
 }
 
+// ReadTaskState returns the state of the record source names, or
+// SourceStateMissing when the file of that record does not exist. Everything
+// else, a missing tasks directory included, is an error.
+func (f *Forge) ReadTaskState(ctx context.Context, source model.TaskSource) (ports.SourceState, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	r, err := f.resolve(source)
+	if errors.Is(err, os.ErrNotExist) {
+		if _, err := os.Stat(f.path(tasksDir)); err != nil {
+			return "", fmt.Errorf("read task state: %w", err)
+		}
+		return ports.SourceStateMissing, nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("read task state: %w", err)
+	}
+	state, err := parseTaskState(r.State)
+	if err != nil {
+		return "", fmt.Errorf("read task state: %w", err)
+	}
+	switch state {
+	case stateOpen:
+		return ports.SourceStateOpen, nil
+	case stateClosed:
+		return ports.SourceStateClosed, nil
+	}
+	return "", fmt.Errorf("read task state: unknown state %q", state)
+}
+
 // CreateTask writes an open task record carrying the ddf:task-key marker of
 // t.Key, or returns the source of the existing record with that marker
 // (agentDefault 11).

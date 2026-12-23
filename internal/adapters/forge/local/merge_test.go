@@ -131,7 +131,7 @@ func TestMerge_BehindBase(t *testing.T) {
 	fx.e.commitOn(t, integrationBranch, "b.txt", "b\n")
 	refs, heads := fx.e.remoteRefs(t), fx.e.checkHeads(t)
 	_, err := fx.f.Merge(ctx, ports.WriteModeLive, fx.change.ID, fx.change.HeadSHA)
-	if !errors.Is(err, local.ErrBehindBase) || errors.Is(err, ports.ErrHeadMoved) {
+	if !errors.Is(err, ports.ErrBehindBase) || errors.Is(err, ports.ErrHeadMoved) {
 		t.Fatalf("merge = %v, want ErrBehindBase only", err)
 	}
 	fx.unchanged(t, refs, heads)
@@ -143,12 +143,12 @@ func TestMerge_HeadMoved(t *testing.T) {
 	newHead := fx.e.commitOn(t, "feat/a", "a2.txt", "a2\n")
 	refs, heads := fx.e.remoteRefs(t), fx.e.checkHeads(t)
 	_, err := fx.f.Merge(ctx, ports.WriteModeLive, fx.change.ID, fx.change.HeadSHA)
-	if !errors.Is(err, ports.ErrHeadMoved) || errors.Is(err, local.ErrBehindBase) {
+	if !errors.Is(err, ports.ErrHeadMoved) || errors.Is(err, ports.ErrBehindBase) {
 		t.Fatalf("merge of the old head = %v, want ErrHeadMoved only", err)
 	}
 	fx.unchanged(t, refs, heads)
 	_, err = fx.f.Merge(ctx, ports.WriteModeLive, fx.change.ID, newHead)
-	if !errors.Is(err, ports.ErrHeadMoved) || errors.Is(err, local.ErrBehindBase) {
+	if !errors.Is(err, ports.ErrHeadMoved) || errors.Is(err, ports.ErrBehindBase) {
 		t.Fatalf("merge of a head other than the record head = %v, want ErrHeadMoved only", err)
 	}
 	fx.unchanged(t, refs, heads)
@@ -161,7 +161,7 @@ func TestMerge_LeaseRefusesMovedBase(t *testing.T) {
 	var moved string
 	local.SetBeforeMergePush(fx.f, func() { moved = fx.e.commitOn(t, integrationBranch, "b.txt", "b\n") })
 	_, err := fx.f.Merge(ctx, ports.WriteModeLive, fx.change.ID, fx.change.HeadSHA)
-	if !errors.Is(err, local.ErrBehindBase) || errors.Is(err, ports.ErrHeadMoved) {
+	if !errors.Is(err, ports.ErrBehindBase) || errors.Is(err, ports.ErrHeadMoved) {
 		t.Fatalf("merge = %v, want ErrBehindBase only", err)
 	}
 	if got := fx.e.remoteTip(t, integrationBranch); got != moved {
@@ -180,7 +180,7 @@ func TestMerge_LeaseRefusesMovedHead(t *testing.T) {
 	heads := fx.e.checkHeads(t)
 	local.SetBeforeMergePush(fx.f, func() { fx.e.commitOn(t, "feat/a", "a2.txt", "a2\n") })
 	_, err := fx.f.Merge(ctx, ports.WriteModeLive, fx.change.ID, fx.change.HeadSHA)
-	if !errors.Is(err, ports.ErrHeadMoved) || errors.Is(err, local.ErrBehindBase) {
+	if !errors.Is(err, ports.ErrHeadMoved) || errors.Is(err, ports.ErrBehindBase) {
 		t.Fatalf("merge = %v, want ErrHeadMoved only", err)
 	}
 	if got := fx.e.remoteTip(t, integrationBranch); got != oldTip {
@@ -248,7 +248,7 @@ func TestMerge_Refusals(t *testing.T) {
 		if err == nil {
 			t.Fatal("merge of the integration tip succeeded")
 		}
-		if errors.Is(err, local.ErrBehindBase) || errors.Is(err, ports.ErrHeadMoved) {
+		if errors.Is(err, ports.ErrBehindBase) || errors.Is(err, ports.ErrHeadMoved) {
 			t.Errorf("merge = %v, want a plain error", err)
 		}
 		mergeFixture{e: e, f: f, change: info}.unchanged(t, refs, heads)
@@ -264,7 +264,7 @@ func TestMerge_Refusals(t *testing.T) {
 		if err == nil {
 			t.Fatal("merge succeeded after a simulated crash")
 		}
-		if errors.Is(err, local.ErrBehindBase) || errors.Is(err, ports.ErrHeadMoved) {
+		if errors.Is(err, ports.ErrBehindBase) || errors.Is(err, ports.ErrHeadMoved) {
 			t.Errorf("merge = %v, want a plain error", err)
 		}
 		fx.unchanged(t, refs, heads)
@@ -274,7 +274,7 @@ func TestMerge_Refusals(t *testing.T) {
 		gitOut(t, fx.e.git, fx.e.remote, "update-ref", "-d", "refs/heads/feat/a")
 		refs, heads := fx.e.remoteRefs(t), fx.e.checkHeads(t)
 		_, err := fx.f.Merge(ctx, ports.WriteModeLive, fx.change.ID, fx.change.HeadSHA)
-		if err == nil || errors.Is(err, local.ErrBehindBase) || errors.Is(err, ports.ErrHeadMoved) {
+		if err == nil || errors.Is(err, ports.ErrBehindBase) || errors.Is(err, ports.ErrHeadMoved) {
 			t.Fatalf("merge = %v, want a plain error", err)
 		}
 		fx.unchanged(t, refs, heads)

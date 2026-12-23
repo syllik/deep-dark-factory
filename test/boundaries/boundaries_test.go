@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"go/parser"
+	"go/token"
 	"io"
 	"io/fs"
 	"os"
@@ -14,6 +16,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -69,7 +72,8 @@ type listedPackage struct {
 }
 
 // entry is one violation: rule ID, package path relative to the module and
-// the offending import path (for core-build: empty package, file path).
+// the offending import path (for core-build: empty package, file path; for
+// daemon-adapters: file path instead of the package).
 type entry struct{ rule, pkg, imp string }
 
 func (e entry) String() string { return fmt.Sprintf("%s %s -> %s", e.rule, e.pkg, e.imp) }
@@ -151,6 +155,8 @@ func TestBoundaries_Fixtures(t *testing.T) {
 		{"core-pure", "internal/core/scheduler", "math/rand/v2"},
 		{"core-pure", "internal/core/scheduler", "os/signal"},
 		{"test-tree", "internal/daemon", v + "test/fakes"},
+		{"daemon-adapters", "internal/daemon/tagged.go", v + "internal/adapters/forge/a"},
+		{"daemon-adapters", "internal/daemon/sub/wire.go", v + "internal/adapters/notify/b"},
 		{"core-thirdparty", "internal/core/ids", "github.com/google/uuid"},
 		{"core-thirdparty", "internal/core/model", "github.com/bmatcuk/doublestar/v4"},
 		{"core-thirdparty", "internal/core/config", "github.com/bmatcuk/doublestar/v4"},
@@ -363,6 +369,9 @@ func check(t *testing.T, root, mainPath string, runs [][]*listedPackage) []entry
 	for _, e := range coreBuild(t, root, runs) {
 		found[e] = true
 	}
+	for _, e := range daemonAdapters(t, root, mainPath) {
+		found[e] = true
+	}
 	var out []entry
 	for e := range found {
 		out = append(out, e)
@@ -477,6 +486,55 @@ func coreBuild(t *testing.T, root string, runs [][]*listedPackage) []entry {
 	})
 	if err != nil {
 		t.Fatalf("walk internal/core under %s: %v", root, err)
+	}
+	return out
+}
+
+// daemonWire is the only non-test file under internal/daemon that may import
+// an adapter (spec §4.4).
+const daemonWire = "internal/daemon/wire.go"
+
+// daemonAdapters reports each adapter import of a non-test .go file under
+// internal/daemon other than daemonWire. It parses the files itself, so a file
+// that no go list run compiles counts too.
+func daemonAdapters(t *testing.T, root, mainPath string) []entry {
+	t.Helper()
+	dir := filepath.Join(root, "internal", "daemon")
+	var out []entry
+	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		if path == dir && errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+			return nil
+		}
+		r, err := filepath.Rel(root, path)
+		if err != nil {
+			return err
+		}
+		if r = filepath.ToSlash(r); r == daemonWire {
+			return nil
+		}
+		f, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.ImportsOnly)
+		if err != nil {
+			return err
+		}
+		for _, spec := range f.Imports {
+			q, err := strconv.Unquote(spec.Path.Value)
+			if err != nil {
+				return fmt.Errorf("%s: import %s: %w", r, spec.Path.Value, err)
+			}
+			if under(q, mainPath+"/internal/adapters") {
+				out = append(out, entry{"daemon-adapters", r, q})
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("walk internal/daemon under %s: %v", root, err)
 	}
 	return out
 }

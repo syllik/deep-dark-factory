@@ -440,3 +440,71 @@ func TestPermissions(t *testing.T) {
 		t.Errorf("walked only %d entries", seen)
 	}
 }
+
+func TestReadTaskState(t *testing.T) {
+	e := newEnv(t)
+	f := e.open(t)
+	src := createTask(t, f, testKey(t, "1"), "One")
+	want := func(src model.TaskSource, want ports.SourceState) {
+		t.Helper()
+		if got, err := f.ReadTaskState(ctx, src); err != nil || got != want {
+			t.Errorf("state of %s = %q, %v; want %q", src.SourceID, got, err, want)
+		}
+	}
+	want(src, ports.SourceStateOpen)
+	if err := f.CloseTask(ctx, ports.WriteModeLive, src, ""); err != nil {
+		t.Fatal(err)
+	}
+	want(src, ports.SourceStateClosed)
+	want(source("task", 99), ports.SourceStateMissing)
+}
+
+func TestReadTaskState_UnreadableIsAnError(t *testing.T) {
+	refuse := func(t *testing.T, f *local.Forge, src model.TaskSource) {
+		t.Helper()
+		if got, err := f.ReadTaskState(ctx, src); err == nil || got != "" {
+			t.Errorf("state = %q, %v; want an error and no state", got, err)
+		}
+	}
+	for _, tc := range []struct {
+		name string
+		mod  func(*model.TaskSource)
+	}{
+		{"foreign forge", func(s *model.TaskSource) { s.Forge = "github" }},
+		{"foreign repository", func(s *model.TaskSource) { s.Repository = "other" }},
+		{"unknown kind", func(s *model.TaskSource) { s.SourceKind = "issue" }},
+		{"kind not matching the record", func(s *model.TaskSource) { s.SourceKind = "request" }},
+		{"id not canonical", func(s *model.TaskSource) { s.SourceID = "01" }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(t)
+			f := e.open(t)
+			src := createTask(t, f, testKey(t, "1"), "One")
+			tc.mod(&src)
+			refuse(t, f, src)
+		})
+	}
+	t.Run("undecodable record", func(t *testing.T) {
+		e := newEnv(t)
+		f := e.open(t)
+		src := createTask(t, f, testKey(t, "1"), "One")
+		e.writeFile(t, "tasks/1.json", []byte("{"))
+		refuse(t, f, src)
+	})
+	t.Run("record is not a regular file", func(t *testing.T) {
+		e := newEnv(t)
+		f := e.open(t)
+		if err := os.Mkdir(e.path("tasks", "1.json"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		refuse(t, f, source("task", 1))
+	})
+	t.Run("no tasks directory", func(t *testing.T) {
+		e := newEnv(t)
+		f := e.open(t)
+		if err := os.RemoveAll(e.path("tasks")); err != nil {
+			t.Fatal(err)
+		}
+		refuse(t, f, source("task", 1))
+	})
+}

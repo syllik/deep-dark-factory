@@ -429,6 +429,10 @@ func (f *stubForge) ReadAnswers(context.Context, model.TaskSource) ([]ports.Answ
 	return nil, errors.New("not used")
 }
 
+func (f *stubForge) ReadTaskState(context.Context, model.TaskSource) (ports.SourceState, error) {
+	return "", errors.New("not used")
+}
+
 func (f *stubForge) CreateTask(_ context.Context, mode ports.WriteMode, _ ports.NewTask) (model.TaskSource, error) {
 	f.record("CreateTask", mode)
 	return model.TaskSource{SourceID: "7"}, nil

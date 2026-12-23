@@ -58,10 +58,10 @@
 //
 // A reverted task runs again on a second change (spec §5.2). The answer step
 // stores one question of category reverted for it and reads the answers only
-// once the revert change is merged, which git proves (the forge port cannot
-// tell a merged change from a closed one): the search checks each commit after
-// the base of the revert once, and a commit git cannot read holds only that
-// task. An allowed answer clears
+// once the revert change is merged: the forge reports its stored head as merged
+// with a commit on the integration branch, or a git search finds its patch
+// there. The search checks each commit after the base of the revert once, and a
+// commit git cannot read holds only that task. An allowed answer clears
 // needs-owner; the scheduler then admits the task as usual, without a new
 // Planner run. change.go decides which stored change is the current one: the
 // unmerged change of kind change. A merged change is never worked on again,

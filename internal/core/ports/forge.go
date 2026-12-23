@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/syllik/deep-dark-factory/internal/core/model"
@@ -52,6 +53,53 @@ func (wm *WriteMode) UnmarshalText(b []byte) error {
 // equals the pinned SHA (spec §5.2, head moved during merge).
 var ErrHeadMoved = errors.New("change head moved")
 
+// ErrBehindBase is returned, wrapped, by Forge.Merge when the integration
+// branch is not an ancestor of the pinned head, or moved during the merge. An
+// error never matches both ErrBehindBase and ErrHeadMoved.
+var ErrBehindBase = errors.New("change is behind its base")
+
+// ErrWorkflowChanged is returned, wrapped, by Forge.UpdateBranchFromBase when
+// the base changed the CI configuration, so it is not merged in.
+var ErrWorkflowChanged = errors.New("base changed the workflow configuration")
+
+// ErrRevertConflict is returned, wrapped, by Forge.Revert when undoing the
+// merge on the current integration tip conflicts. Nothing is pushed or
+// recorded.
+var ErrRevertConflict = errors.New("revert conflicts with the integration branch")
+
+// SyncConflictError is returned by Forge.UpdateBranchFromBase when merging the
+// integration branch into the change head conflicts. Nothing is pushed.
+type SyncConflictError struct {
+	// Paths are the conflicting paths, sorted and unique.
+	Paths []string
+}
+
+func (e *SyncConflictError) Error() string {
+	return "merging the base conflicts on " + strings.Join(e.Paths, ", ")
+}
+
+// SourceState is the state of the forge object a task came from.
+type SourceState string
+
+// SourceState values.
+const (
+	SourceStateOpen   SourceState = "open"
+	SourceStateClosed SourceState = "closed"
+	// SourceStateMissing means that the forge positively says that the object
+	// does not exist.
+	SourceStateMissing SourceState = "missing"
+)
+
+// ParseSourceState returns the SourceState spelled s; an unknown or empty value is an error.
+func ParseSourceState(s string) (SourceState, error) {
+	return parseEnum("source state", s, []SourceState{SourceStateOpen, SourceStateClosed, SourceStateMissing})
+}
+
+// UnmarshalText implements encoding.TextUnmarshaler through ParseSourceState.
+func (st *SourceState) UnmarshalText(b []byte) error {
+	return unmarshalEnum(st, b, ParseSourceState)
+}
+
 // Identity is a forge or notify account: an intake actor, an answer author,
 // a reviewer or a message sender.
 type Identity struct {
@@ -73,13 +121,20 @@ type NewTask struct {
 	Labels      []string
 }
 
-// ChangeInfo is the forge's view of a change.
+// ChangeInfo is the forge's view of a change. A closed change has both Open
+// and Merged false.
 type ChangeInfo struct {
 	ID, Branch, HeadSHA, Body string
 	Open                      bool
 	// Draft reports a change marked as draft on the forge; the merge gate
 	// refuses it.
 	Draft bool
+	// Merged means that the forge itself reports the change as merged; then
+	// Open is false and MergeSHA is the full SHA of the commit on the base
+	// branch. An adapter that cannot name the SHA returns an error, never
+	// Merged with an empty MergeSHA.
+	Merged   bool
+	MergeSHA string
 }
 
 // PublishRequest opens or updates the change of a task for a pushed head.
@@ -123,18 +178,24 @@ type Forge interface {
 	FindChangeByTaskKey(ctx context.Context, key model.TaskKey) (change ChangeInfo, found bool, err error)
 	ReadChecks(ctx context.Context, headSHA string) ([]Check, error)
 	ReadAnswers(ctx context.Context, source model.TaskSource) ([]Answer, error)
+	// ReadTaskState reads the current state of the object source names. An
+	// unreadable or ambiguous answer is an error, never SourceStateMissing.
+	ReadTaskState(ctx context.Context, source model.TaskSource) (SourceState, error)
 
 	CreateTask(ctx context.Context, mode WriteMode, t NewTask) (model.TaskSource, error)
 	PublishChange(ctx context.Context, mode WriteMode, r PublishRequest) (ChangeInfo, error)
 	UpdateChangeBody(ctx context.Context, mode WriteMode, changeID, body string) error
-	// UpdateBranchFromBase returns the new head SHA.
+	// UpdateBranchFromBase returns the new head SHA. It refuses with
+	// *SyncConflictError, ErrWorkflowChanged or ErrHeadMoved.
 	UpdateBranchFromBase(ctx context.Context, mode WriteMode, changeID string) (string, error)
 	RerunChecks(ctx context.Context, mode WriteMode, headSHA string) error
 	PostReview(ctx context.Context, mode WriteMode, r ReviewPost) error
 	// Merge merges changeID only if its head equals headSHA, else returns
-	// ErrHeadMoved; it returns the merge commit SHA.
+	// ErrHeadMoved, and ErrBehindBase when the base moved on; it returns the
+	// merge commit SHA.
 	Merge(ctx context.Context, mode WriteMode, changeID, headSHA string) (string, error)
-	// Revert opens a change that reverts mergeSHA for the task key.
+	// Revert opens a change that reverts mergeSHA for the task key, or returns
+	// ErrRevertConflict.
 	Revert(ctx context.Context, mode WriteMode, key model.TaskKey, mergeSHA string) (ChangeInfo, error)
 	CloseTask(ctx context.Context, mode WriteMode, source model.TaskSource, comment string) error
 	ReopenTask(ctx context.Context, mode WriteMode, source model.TaskSource, comment string) error

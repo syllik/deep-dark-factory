@@ -8,7 +8,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/syllik/deep-dark-factory/internal/adapters/forge/local"
 	"github.com/syllik/deep-dark-factory/internal/core/lifecycle"
 	"github.com/syllik/deep-dark-factory/internal/core/model"
 	"github.com/syllik/deep-dark-factory/internal/core/ports"
@@ -164,9 +163,9 @@ func (e *Engine) syncChange(ctx context.Context, key model.TaskKey, change model
 	}
 
 	newHead, intentID, err := e.intents.Forge(e.deps.Forge).UpdateBranchFromBase(ctx, key, change.ID, change.Branch, head)
-	var conflict *local.SyncConflictError
+	var conflict *ports.SyncConflictError
 	switch {
-	case errors.Is(err, local.ErrWorkflowChanged):
+	case errors.Is(err, ports.ErrWorkflowChanged):
 		return baseSync{result: lifecycle.SyncResultForgeRefusedWorkflows}, nil
 	case errors.As(err, &conflict):
 		log.Info("forge reports a conflict with the base", "paths", conflict.Paths)

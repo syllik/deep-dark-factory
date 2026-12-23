@@ -10,6 +10,7 @@ import (
 
 	"github.com/syllik/deep-dark-factory/internal/core/lifecycle"
 	"github.com/syllik/deep-dark-factory/internal/core/model"
+	"github.com/syllik/deep-dark-factory/internal/core/ports"
 	"github.com/syllik/deep-dark-factory/internal/core/store"
 	"github.com/syllik/deep-dark-factory/internal/core/workspace/git"
 )
@@ -142,11 +143,11 @@ func (e *Engine) askReverted(ctx context.Context, t model.Task, qs []model.Quest
 
 // revertMerged reports whether the revert change that question q of t asks
 // about is merged. A stored merge SHA is enough. Otherwise a revert still
-// open on the forge is not merged. The forge port cannot tell a merged change
-// from a closed one (#226), so for any other the integration branch is the
-// proof (revertCommit), and a merge found there is stored on the revert
-// change. Without that proof, or while a commit is unreadable, the task stays
-// flagged.
+// open on the forge is not merged. For any other the merge the forge reports
+// is the proof (forgeMerge), else the integration branch is (revertCommit),
+// which also covers a revert that a human landed with plain Git and then
+// closed. The proven merge is stored on the revert change. Without a proof, or
+// while a commit is unreadable, the task stays flagged.
 func (e *Engine) revertMerged(ctx context.Context, t model.Task, q model.Question, log *slog.Logger) (bool, error) {
 	tc, err := e.storedChanges(ctx, t.Key)
 	if err != nil {
@@ -169,7 +170,10 @@ func (e *Engine) revertMerged(ctx context.Context, t model.Task, q model.Questio
 		log.Info("reverted task waits for the merge of its revert change")
 		return false, nil
 	}
-	sha, found, err := e.revertCommit(ctx, merged, revert)
+	sha, found, err := e.forgeMerge(ctx, revert, info)
+	if err == nil && !found {
+		sha, found, err = e.revertCommit(ctx, merged, revert)
+	}
 	if errors.Is(err, errUnreadableCommit) {
 		log.Warn("the merge of the revert change cannot be searched; the task stays with the owner", "err", err)
 		return false, nil
@@ -201,6 +205,31 @@ func unreadable(ctx context.Context, what string, err error) error {
 		return fmt.Errorf("%s: %w", what, ctxErr)
 	}
 	return fmt.Errorf("%s: %w: %w", what, errUnreadableCommit, err)
+}
+
+// forgeMerge returns the merge commit that the forge reports in info for the
+// stored change: ok only when info is that change at its stored head, merged,
+// and its merge commit is on the fetched integration branch. A git error on
+// that commit wraps errUnreadableCommit.
+func (e *Engine) forgeMerge(ctx context.Context, stored model.Change, info ports.ChangeInfo) (sha string, ok bool, err error) {
+	if !info.Merged || info.ID != stored.ID || info.HeadSHA != stored.HeadSHA {
+		return "", false, nil
+	}
+	if err := e.deps.Git.Fetch(ctx, e.settings.CloneDir); err != nil {
+		return "", false, err
+	}
+	tip, err := e.integrationTip(ctx)
+	if err != nil {
+		return "", false, err
+	}
+	contains, err := e.isAncestor(ctx, info.MergeSHA, tip)
+	if err != nil {
+		return "", false, unreadable(ctx, "merge reported by the forge", err)
+	}
+	if !contains {
+		return "", false, nil
+	}
+	return info.MergeSHA, true, nil
 }
 
 // revertCommit returns the oldest commit on the first-parent history of the
