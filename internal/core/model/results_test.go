@@ -68,6 +68,14 @@ func TestValidate_RejectsInvalidResults(t *testing.T) {
 		{"reviewer finding with empty priorId", model.ResultKindReviewer, `{"schema":"ddf.reviewer.result/v1","role":"r1","verdict":"APPROVE","findings":[{"id":"r1-1","priorId":"","severity":"P3","category":"docs","evidence":"e"}]}`},
 		{"reviewer duplicate finding id", model.ResultKindReviewer, strings.Replace(validReviewer, `"id":"r1-2"`, `"id":"r1-1"`, 1)},
 		{"reviewer duplicate priorId", model.ResultKindReviewer, strings.Replace(validReviewer, `"priorId":"r1-4"`, `"priorId":"r1-3"`, 1)},
+		{"duplicate member with equal values", model.ResultKindPlanner, strings.Replace(validPlanner, `"verdict":"READY"`, `"verdict":"READY","verdict":"READY"`, 1)},
+		{"duplicate member in verify", model.ResultKindExecutor, strings.Replace(validExecutor, `"passed":true`, `"passed":false,"passed":true`, 1)},
+		{"duplicate member in a wontFix item", model.ResultKindExecutor, strings.Replace(validExecutor, `"summary":"s"`,
+			`"summary":"s","wontFix":[{"findingId":"a","reason":"x","reason":"y"}]`, 1)},
+		{"duplicate member with an escaped name", model.ResultKindExecutor, strings.Replace(validExecutor, `"verdict":"COMPLETE"`,
+			`"verdict":"COMPLETE","\u0076erdict":"COMPLETE"`, 1)},
+		{"duplicate member in a replaced value", model.ResultKindExecutor, strings.Replace(validExecutor, `"verify":`,
+			`"verify":{"commands":[],"passed":true,"passed":true},"verify":`, 1)},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			if err := v.Validate(tt.kind, []byte(tt.data)); !errors.Is(err, model.ErrInvalidResult) {
@@ -84,6 +92,10 @@ func TestValidate_RejectsInvalidResults(t *testing.T) {
 	}
 	if err := v.Validate(model.ResultKindExecutor, []byte(validExecutor)); err != nil {
 		t.Errorf("valid executor: %v", err)
+	}
+	badUTF8 := strings.Replace(validExecutor, `"summary":"s"`, "\"summary\":\"s\xff\"", 1)
+	if err := v.Validate(model.ResultKindExecutor, []byte(badUTF8)); err != nil {
+		t.Errorf("valid executor with an invalid UTF-8 byte: %v", err)
 	}
 }
 
@@ -118,8 +130,12 @@ func TestValidate_ErrorHoldsNoResultText(t *testing.T) {
 		{"duplicate priorId", model.ResultKindReviewer,
 			reviewer(finding(`"id":"a","priorId":"`+marker+`"`) + "," + finding(`"id":"b","priorId":"`+marker+`"`)),
 			"validate reviewer result: invalid role result: findings[1]: duplicate priorId"},
-		{"undecodable findings", model.ResultKindReviewer, reviewer(finding(`"id":{"` + marker + `":1},"id":"a"`)),
-			"validate reviewer result: invalid role result: decode findings"},
+		{"duplicate member in a finding", model.ResultKindReviewer, reviewer(finding(`"id":{"` + marker + `":1},"id":"a"`)),
+			"parse reviewer result: invalid role result: duplicate member"},
+		{"duplicated name", model.ResultKindPlanner, planner + `,"` + marker + `":1,"` + marker + `":1}`,
+			"parse planner result: invalid role result: duplicate member"},
+		{"first value of a duplicate member", model.ResultKindPlanner, strings.Replace(planner, `"verdict":`, `"verdict":"`+marker+`","verdict":`, 1) + `}`,
+			"parse planner result: invalid role result: duplicate member"},
 		{"broken JSON", model.ResultKindExecutor, `{"` + marker + `":` + marker,
 			"parse executor result: invalid role result: not exactly one JSON value"},
 		{"trailing data", model.ResultKindPlanner, planner + `} "` + marker + `"`,

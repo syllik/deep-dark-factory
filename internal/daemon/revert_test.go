@@ -1127,3 +1127,172 @@ func TestTick_RevertMergedByHumanRedNoAction(t *testing.T) {
 		t.Errorf("pause set = %v, want empty", p)
 	}
 }
+
+// wantPaused checks that the pause set is only revert-red, or empty.
+func (r *rerunEnv) wantPaused(t *testing.T, paused bool) {
+	t.Helper()
+	var want []model.PauseReason
+	if paused {
+		want = []model.PauseReason{model.PauseReasonRevertRed}
+	}
+	if p := pauseSet(t, r.engEnv); !slices.Equal(p, want) {
+		t.Fatalf("pause set = %v, want %v; logs:\n%s", p, want, r.logs.String())
+	}
+}
+
+// wantCommitEvents checks the number of global events of type typ for sha.
+func (r *rerunEnv) wantCommitEvents(t *testing.T, typ, sha string, want int) {
+	t.Helper()
+	n := 0
+	for _, ev := range globalEvents(t, r.engEnv, typ) {
+		if slices.Equal(ev.Commits, []string{sha}) {
+			n++
+		}
+	}
+	if n != want {
+		t.Errorf("%s events for %s = %d, want %d", typ, sha, n, want)
+	}
+}
+
+func (r *rerunEnv) resume(t *testing.T) {
+	t.Helper()
+	if _, err := r.engine.Resume(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// secondRed runs the second change of a reverted task to a red merge commit
+// that was rerun once; the next tick routes it as the second red.
+func (r *rerunEnv) secondRed(t *testing.T) string {
+	t.Helper()
+	r.answered(t)
+	r.scriptRun("hello two\n")
+	r.until(t, model.TaskStateDone)
+	r.red(t)
+	return r.lastMerge(t)
+}
+
+// thirdRed seeds a done task with a red merge commit that was rerun once.
+func (r *rerunEnv) thirdRed(t *testing.T) string {
+	t.Helper()
+	sha := strings.Repeat("c", 40)
+	seedDoneMerged(t, r.engEnv, sha)
+	if err := r.store.AppendEvent(t.Context(), model.Event{Type: "merge-ci-rerun", Commits: []string{sha}, At: r.clock.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	r.ci.set(sha, "red")
+	return sha
+}
+
+// The revert-red pause is set once per merge commit, also while the opened
+// revert of that commit cannot be read and the commit is routed in every tick.
+func TestTick_RevertRedPauseOncePerCommit(t *testing.T) {
+	const pauseEvent = "pause-revert-red"
+	// unreadable returns a paused env whose second revert is open on the forge,
+	// not stored, and has a head git cannot read. restore sets the head back.
+	unreadable := func(t *testing.T) (r *rerunEnv, sha string, reverts int, restore func()) {
+		t.Helper()
+		r = newRerunEnv(t, nil)
+		sha = r.secondRed(t)
+		reverts = r.forgeWrites(model.IntentOperationRevert)
+		r.crash(t, "after resolve revert")
+		info, found, err := r.forge.FindChangeByTaskKey(t.Context(), r.key)
+		if err != nil || !found {
+			t.Fatalf("forge change: %v, %v", found, err)
+		}
+		editChangeRecord(t, r.engEnv, info.ID, "headSha", strings.Repeat("e", 40))
+		r.restartNow(t, nil)
+		r.next(t)
+		r.wantPaused(t, true)
+		r.wantState(t, model.TaskStateDone)
+		return r, sha, reverts, func() { editChangeRecord(t, r.engEnv, info.ID, "headSha", info.HeadSHA) }
+	}
+	t.Run("resume holds", func(t *testing.T) {
+		r, sha, reverts, restore := unreadable(t)
+		r.resume(t)
+		for range 2 {
+			r.next(t)
+			r.wantPaused(t, false)
+		}
+		r.restartNow(t, nil)
+		r.next(t)
+		r.wantPaused(t, false)
+		r.wantCommitEvents(t, pauseEvent, sha, 1)
+		if n := r.forgeWrites(model.IntentOperationRevert) - reverts; n != 1 {
+			t.Errorf("revert calls for the second merge = %d, want 1", n)
+		}
+		r.wantState(t, model.TaskStateDone)
+		stored := len(r.changesOf(t, model.ChangeKindRevert))
+		restore()
+		wantReadyOwner(t, r.next(t))
+		if n := len(r.changesOf(t, model.ChangeKindRevert)); n != stored+1 {
+			t.Errorf("stored reverts = %d, want %d", n, stored+1)
+		}
+		if n := r.forgeWrites(model.IntentOperationRevert) - reverts; n != 1 {
+			t.Errorf("revert calls after the adoption = %d, want 1", n)
+		}
+		r.wantPaused(t, false)
+	})
+	t.Run("a third red commit pauses again", func(t *testing.T) {
+		r, sha, _, _ := unreadable(t)
+		r.resume(t)
+		third := r.thirdRed(t)
+		r.next(t)
+		r.wantPaused(t, true)
+		r.wantCommitEvents(t, pauseEvent, third, 1)
+		r.wantCommitEvents(t, pauseEvent, sha, 1)
+	})
+	t.Run("a third red commit while paused", func(t *testing.T) {
+		r, sha, _, _ := unreadable(t)
+		third := r.thirdRed(t)
+		r.next(t)
+		r.wantPaused(t, true)
+		r.wantCommitEvents(t, pauseEvent, third, 1)
+		r.resume(t)
+		for range 2 {
+			r.next(t)
+			r.wantPaused(t, false)
+		}
+		r.wantCommitEvents(t, pauseEvent, third, 1)
+		r.wantCommitEvents(t, pauseEvent, sha, 1)
+	})
+}
+
+func TestTick_RevertRedEventWriteFails(t *testing.T) {
+	const pauseEvent, mergeEvent = "pause-revert-red", "revert-merge-red"
+	t.Run("change route", func(t *testing.T) {
+		r := newRerunEnv(t, nil)
+		sha := r.secondRed(t)
+		intents := len(r.intentsOf(t, model.IntentOperationRevert))
+		r.cs.failEvent = pauseEvent
+		r.failTick(t)
+		r.wantPaused(t, true)
+		r.wantCommitEvents(t, pauseEvent, sha, 0)
+		if n := len(r.intentsOf(t, model.IntentOperationRevert)); n != intents {
+			t.Errorf("revert intents = %d, want %d", n, intents)
+		}
+		r.revertPaused(t)
+		r.wantPaused(t, true)
+		r.wantCommitEvents(t, pauseEvent, sha, 1)
+	})
+	t.Run("revert change route", func(t *testing.T) {
+		s := newRevertStepEnv(t, nil)
+		s.reviewed(t)
+		s.next(t)
+		s.wantMerged(t)
+		sha := s.stored(t).MergeSHA
+		s.ci.set(sha, "red")
+		s.next(t) // the rerun
+		s.cs.failEvent = mergeEvent
+		s.failTick(t)
+		s.wantPaused(t, true)
+		s.wantCommitEvents(t, mergeEvent, sha, 0)
+		s.resume(t)
+		for range 2 {
+			s.next(t)
+			s.wantPaused(t, false)
+		}
+		s.wantCommitEvents(t, pauseEvent, sha, 1)
+		s.wantCommitEvents(t, mergeEvent, sha, 1)
+	})
+}

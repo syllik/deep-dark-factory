@@ -226,9 +226,9 @@ func (e *Engine) decideRun(status lifecycle.Status, r model.Run, kind model.Resu
 	return d, nil
 }
 
-// decodeResult decodes the validated result data of kind into v. The JSON
-// error is dropped: a result with a duplicate member passes the schema with
-// its last value, while an enum decoder refuses the first one and quotes it.
+// decodeResult decodes the validated result data of kind into v. Validate has
+// refused what a decoder would refuse, so an error here is a second line of
+// defence. The JSON error is dropped, because it can quote the result.
 func decodeResult(kind model.ResultKind, data []byte, v any) error {
 	if err := json.Unmarshal(data, v); err != nil {
 		return fmt.Errorf("decode %s result: %w", kind, model.ErrInvalidResult)
