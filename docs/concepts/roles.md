@@ -31,7 +31,7 @@ Tier rules:
 - Input: the task text and a bounded brief built from the integration branch.
 - Verdicts: `READY`, `DECOMPOSE`, `ASK`, `REJECT`; transitions in [lifecycle.md](lifecycle.md#planning).
 - May raise the risk class; never lowers it ([policy.md](policy.md#risk-classes)).
-- Tier chosen before the class is known: `deep` when the task text names a path the profile classes `sensitive` (a `risk.sensitive` glob, a `ciEntrypoints` entry, a forbidden path or a default hard-stop glob), otherwise `standard`. A pass below `deep` that returns `READY` proposing `sensitive` is discarded and the Planner re-runs once at `deep`; the re-run counts toward `maxRunsPerTask` and is not the invalid-result retry ([lifecycle.md](lifecycle.md#bounds)). A class raised to `sensitive` after planning (at publishing or by R1) does not re-run the Planner.
+- Tier chosen before the class is known: `deep` when the task text names a path the profile classes `sensitive` (a `risk.sensitive` glob, a `ciEntrypoints` entry, a forbidden path or a default hard-stop glob), otherwise `standard`. A pass below `deep` that returns `READY` proposing `sensitive` is discarded and the Planner re-runs once at `deep`; the re-run counts toward `maxRunsPerTask` and is not the invalid-result retry ([lifecycle.md](lifecycle.md#bounds)). A class raised to `sensitive` after planning (at publishing or by a reviewer) does not re-run the Planner.
 - May propose `AGENT-DEFAULT` decisions when the spec is ambiguous but product intent is clear.
 - Writes the spec in English regardless of the task's language.
 - Bounds: 30 min timeout, 1 retry on invalid result ([lifecycle.md](lifecycle.md#bounds)).
@@ -53,7 +53,7 @@ Tier rules:
 - Role id `r1`; required for every risk class ([policy.md](policy.md#risk-classes)).
 - Judges the diff, the spec, the acceptance criteria and the CI results; does not execute repository code or any command.
 - Runs in a fresh read-only container, with no repository-controlled agent configuration and no executor transcript.
-- May raise the risk class to `standard` or `sensitive` (adds R2).
+- May raise the risk class to `standard` or `sensitive` (adds R2, or runs R2 again at `deep`; [lifecycle.md](lifecycle.md#review)).
 - When R2 is not in the set, also runs the hard-stop checklist.
 - Output: findings ([policy.md](policy.md#findings)) and `APPROVE` / `REQUEST_CHANGES`.
 - Bounds: 1 h timeout, 1 retry on invalid result.
@@ -61,7 +61,8 @@ Tier rules:
 ## Reviewer-security
 
 - Prompt: [`prompts/reviewer-security.md`](../../prompts/reviewer-security.md).
-- Role id `r2`; required for `standard` and `sensitive` (at `deep`), or when R1 raises the class.
+- Role id `r2`; required for `standard` and `sensitive` (at `deep`), or when a reviewer raises the class.
+- May raise the risk class to `sensitive`; it then runs again at `deep` ([lifecycle.md](lifecycle.md#review)).
 - Focus: security, data, hard stops; always returns the hard-stop checklist.
 - Same isolation as R1: read/search only, no command execution, fresh read-only container.
 - With `reviewers.r2DifferentProvider: true`, runs on a different provider than the Executor: the routing entries' `provider` is compared, not adapter or model ([routing.md](routing.md#selection-and-fallback)).

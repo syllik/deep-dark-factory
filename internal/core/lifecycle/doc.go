@@ -51,7 +51,9 @@
 // hard-stop checklist as typed items; ParseChecklist decodes the verbatim JSON
 // kept in model.Review.HardStopChecklist into them. A missing or empty
 // checklist from a reviewer with HardStopChecklist is ErrInvalidInput, so it
-// never reaches merge, fixing or needs-owner.
+// never reaches merge, fixing or needs-owner. A RaiseRisk of any reviewer
+// above the class of that set is in Outcome.Risk of every review outcome, and
+// it keeps the task from merge until the raised set has reviewed.
 //
 // The package keeps no state: the caller passes the heads already asked
 // about for a hard stop or path policy, and an Outcome names the head to

@@ -58,7 +58,9 @@ func (e *Engine) mergeBase(ctx context.Context, a, b string) (string, error) {
 
 // review runs the required reviewers of a task in review on its change head,
 // one after another, stores each signed review, projects it to the forge and
-// routes the results.
+// routes the results. The raises of the stored reviews of the change count
+// before the reviewer set is computed: a tick that ended between a review and
+// its task write must not lose one.
 func (e *Engine) review(ctx context.Context, it tickTask) error {
 	t := it.task
 	forge := e.deps.Forge
@@ -88,6 +90,24 @@ func (e *Engine) review(ctx context.Context, it tickTask) error {
 		_, err := e.apply(ctx, t, *ownerOutcome(status, "change head moved outside DDF"), nil)
 		return err
 	}
+	reviews, err := e.deps.Store.ListReviews(ctx, t.Key, change.ID)
+	if err != nil {
+		return err
+	}
+	risk := t.Risk
+	for _, r := range reviews {
+		if r.RaiseRisk == "" {
+			continue
+		}
+		if risk, err = policy.Raise(risk, r.RaiseRisk); err != nil {
+			return fmt.Errorf("review: raise risk by review %s: %w", r.ID, err)
+		}
+	}
+	if risk != t.Risk {
+		if t, err = e.apply(ctx, t, lifecycle.Outcome{State: t.State, Risk: risk}, nil); err != nil {
+			return err
+		}
+	}
 	required, err := policy.Reviewers(t.Risk)
 	if err != nil {
 		return fmt.Errorf("review: %w", err)
@@ -97,10 +117,6 @@ func (e *Engine) review(ctx context.Context, it tickTask) error {
 		return err
 	}
 	diff, err := e.reviewDiff(ctx, head)
-	if err != nil {
-		return err
-	}
-	reviews, err := e.deps.Store.ListReviews(ctx, t.Key, change.ID)
 	if err != nil {
 		return err
 	}
@@ -140,14 +156,11 @@ func (e *Engine) review(ctx context.Context, it tickTask) error {
 	switch o.Action {
 	case lifecycle.ActionRerunReviewer:
 		log.Info("reviewers to rerun", "roles", fmt.Sprint(o.Roles), "reason", o.Reason)
-		return nil
+		_, err := e.apply(ctx, t, o, last)
+		return err
 	case lifecycle.ActionAddReviewer:
-		risk, err := policy.Raise(t.Risk, o.Risk)
-		if err != nil {
-			return fmt.Errorf("review: raise risk: %w", err)
-		}
-		log.Info("reviewer added", "roles", fmt.Sprint(o.Roles), "risk", string(risk))
-		_, err = e.applyRisk(ctx, t, risk, last)
+		log.Info("reviewer added", "roles", fmt.Sprint(o.Roles), "risk", string(o.Risk))
+		_, err := e.apply(ctx, t, o, last)
 		return err
 	case lifecycle.ActionNone:
 		_, err := e.apply(ctx, t, o, last)

@@ -203,11 +203,96 @@ func TestRouteReview(t *testing.T) {
 		check(t, got, err, lifecycle.Outcome{State: model.TaskStateReview, Action: lifecycle.ActionAddReviewer,
 			Roles: []model.Role{model.RoleR2}, Risk: model.RiskClassStandard, Reason: "r1 raised risk to standard"})
 	})
-	t.Run("r1 raiseRisk with r2 present merges", func(t *testing.T) {
-		r := approve(model.RoleR1, "h1")
-		r.RaiseRisk = model.RiskClassSensitive
-		got, err := lifecycle.RouteReview(rv, "h1", both, []lifecycle.ReviewResult{r, ok(approve(model.RoleR2, "h1"))})
-		check(t, got, err, lifecycle.Outcome{State: model.TaskStateMerge})
+	deep := reviewers(t, model.RiskClassSensitive) // R2 runs at deep
+	raise := func(r lifecycle.ReviewResult, c model.RiskClass) lifecycle.ReviewResult {
+		r.RaiseRisk = c
+		return r
+	}
+	// approvals approves with both reviewers, each with its raise.
+	approvals := func(r1, r2 model.RiskClass) []lifecycle.ReviewResult {
+		return []lifecycle.ReviewResult{raise(approve(model.RoleR1, "h1"), r1), raise(ok(approve(model.RoleR2, "h1")), r2)}
+	}
+	addR2 := func(c model.RiskClass, by string) lifecycle.Outcome {
+		return lifecycle.Outcome{State: model.TaskStateReview, Action: lifecycle.ActionAddReviewer,
+			Roles: []model.Role{model.RoleR2}, Risk: c, Reason: by + " raised risk to " + string(c)}
+	}
+	const standard, sensitive = model.RiskClassStandard, model.RiskClassSensitive
+	t.Run("raiseRisk to sensitive reruns r2 at deep", func(t *testing.T) {
+		for _, tc := range []struct {
+			name   string
+			r1, r2 model.RiskClass
+			by     string
+		}{
+			{"by r1", sensitive, "", "r1"},
+			{"by r2", "", sensitive, "r2"},
+			{"by both", sensitive, sensitive, "r1"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				got, err := lifecycle.RouteReview(rv, "h1", both, approvals(tc.r1, tc.r2))
+				check(t, got, err, addR2(sensitive, tc.by))
+			})
+		}
+	})
+	t.Run("raiseRisk to sensitive without r2 adds r2", func(t *testing.T) {
+		got, err := lifecycle.RouteReview(rv, "h1", r1only, []lifecycle.ReviewResult{raise(ok(approve(model.RoleR1, "h1")), sensitive)})
+		check(t, got, err, addR2(sensitive, "r1"))
+	})
+	t.Run("highest raiseRisk wins", func(t *testing.T) {
+		got, err := lifecycle.RouteReview(rv, "h1", both, approvals(standard, sensitive))
+		check(t, got, err, addR2(sensitive, "r2"))
+	})
+	t.Run("raiseRisk not above the class merges", func(t *testing.T) {
+		for _, tc := range []struct {
+			name   string
+			set    []policy.Reviewer
+			r1, r2 model.RiskClass
+		}{
+			{"standard set, standard by r1", both, standard, ""},
+			{"standard set, standard by r2", both, "", standard},
+			{"sensitive set, standard by r1", deep, standard, ""},
+			{"sensitive set, standard by r2", deep, "", standard},
+			{"sensitive set, standard by both", deep, standard, standard},
+			{"sensitive set, sensitive by r1", deep, sensitive, ""},
+			{"sensitive set, sensitive by r2", deep, "", sensitive},
+			{"sensitive set, sensitive by both", deep, sensitive, sensitive},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				got, err := lifecycle.RouteReview(rv, "h1", tc.set, approvals(tc.r1, tc.r2))
+				check(t, got, err, lifecycle.Outcome{State: model.TaskStateMerge})
+			})
+		}
+	})
+	t.Run("raiseRisk is kept next to another outcome", func(t *testing.T) {
+		again := p1
+		again.ID, again.PriorID = "f2", "f1"
+		prior := p1
+		prior.Blocking = true
+		loop := ok(requestChanges(model.RoleR2, "h1", again))
+		loop.Prior, loop.HasPrior = []model.Finding{prior}, true
+		for _, tc := range []struct {
+			name string
+			r2   lifecycle.ReviewResult
+			want lifecycle.Outcome
+		}{
+			{"unassessed item", withChecklist(approve(model.RoleR2, "h1"), lifecycle.ChecklistUnassessed),
+				lifecycle.Outcome{State: model.TaskStateReview, Action: lifecycle.ActionRerunReviewer,
+					Roles: []model.Role{model.RoleR2}, Reason: "hard-stop checklist item unassessed"}},
+			{"hard stop", ok(requestChanges(model.RoleR2, "h1", hs)),
+				lifecycle.Outcome{State: model.TaskStateReview, Flag: model.TaskFlagNeedsOwner, SetHitStop: true, Reason: "hard stop found in review"}},
+			{"loop guard", loop,
+				lifecycle.Outcome{State: model.TaskStateReview, Flag: model.TaskFlagNeedsOwner,
+					Reason: "fix loop: r2 findings[0] continues a blocking prior finding"}},
+			{"blocking finding", ok(requestChanges(model.RoleR2, "h1", p1)), lifecycle.Outcome{State: model.TaskStateFixing}},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				r1 := approve(model.RoleR1, "h1")
+				got, err := lifecycle.RouteReview(rv, "h1", both, []lifecycle.ReviewResult{r1, tc.r2})
+				check(t, got, err, tc.want)
+				tc.want.Risk = sensitive
+				got, err = lifecycle.RouteReview(rv, "h1", both, []lifecycle.ReviewResult{raise(r1, sensitive), tc.r2})
+				check(t, got, err, tc.want)
+			})
+		}
 	})
 	t.Run("all approve to merge", func(t *testing.T) {
 		r := approve(model.RoleR1, "h1")

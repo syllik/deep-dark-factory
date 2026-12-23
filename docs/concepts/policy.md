@@ -30,7 +30,7 @@ Rationale: [spec §6.2](../specs/2026-11-03-ddf-v1-design.md#62-risk-classes-and
 Rules:
 
 1. The class is computed from the diff and the profile.
-2. The Planner may raise it; R1 may raise it (adds R2). Nothing lowers it.
+2. The Planner may raise it; R1 or R2 may raise it (adds R2, or runs R2 again at `deep`). Nothing lowers it.
 3. When R2 is not in the set, R1 also runs the hard-stop checklist.
 4. Paths in the project's `ciEntrypoints` force `sensitive` (see [Forbidden paths](#forbidden-paths)).
 

@@ -111,7 +111,7 @@ type ReviewResult struct {
 	Head      string
 	Verdict   model.ReviewVerdict
 	Findings  []model.Finding
-	RaiseRisk model.RiskClass // empty, standard or sensitive; honoured from R1
+	RaiseRisk model.RiskClass // empty, standard or sensitive; counts from any reviewer
 	Checklist []ChecklistItem
 	// Prior is the findings of the prior review of the same role; HasPrior
 	// is false for the first review of that role (or R2 added later), and
@@ -191,8 +191,13 @@ func summarize(r ReviewResult, head string) (reviewSummary, error) {
 // checklist hit raises needs-owner with hit_stop; a blocking finding whose
 // PriorID names a finding that was blocking in that reviewer's Prior raises
 // needs-owner (loop guard, without hit_stop); a blocking finding goes to
-// fixing; an R1 raiseRisk without R2 in the set adds R2; else every result
-// approves and the task goes to merge.
+// fixing; a raise reviews the head again with R2 as the raised class asks
+// (added, or again at deep); else every result approves and the task goes to
+// merge.
+//
+// A raise is a RaiseRisk of any reviewer above the class of the required set.
+// Outcome.Risk carries the highest one with every outcome; any other
+// RaiseRisk is ignored.
 func RouteReview(s Status, head string, required []policy.Reviewer, results []ReviewResult) (Outcome, error) {
 	if err := validate(s); err != nil {
 		return Outcome{}, err
@@ -240,6 +245,7 @@ func RouteReview(s Status, head string, required []policy.Reviewer, results []Re
 		sums[i] = sum
 	}
 
+	raised, raisedBy := raisedRisk(required, byRole)
 	var rerun []model.Role
 	hardStop, blocking, loop := false, false, ""
 	for i, sum := range sums {
@@ -254,19 +260,44 @@ func RouteReview(s Status, head string, required []policy.Reviewer, results []Re
 	}
 	switch {
 	case len(rerun) > 0:
-		return Outcome{State: s.State, Action: ActionRerunReviewer, Roles: rerun, Reason: "hard-stop checklist item unassessed"}, nil
+		return Outcome{State: s.State, Action: ActionRerunReviewer, Roles: rerun, Risk: raised, Reason: "hard-stop checklist item unassessed"}, nil
 	case hardStop:
 		o := ownerOutcome(s, "hard stop found in review")
-		o.SetHitStop = true
+		o.SetHitStop, o.Risk = true, raised
 		return o, nil
 	case loop != "":
-		return ownerOutcome(s, "fix loop: "+loop), nil
+		o := ownerOutcome(s, "fix loop: "+loop)
+		o.Risk = raised
+		return o, nil
 	case blocking:
-		return Outcome{State: model.TaskStateFixing}, nil
-	}
-	if r1, ok := byRole[model.RoleR1]; ok && r1.RaiseRisk != "" && !slices.Contains(roles, model.RoleR2) {
-		return Outcome{State: s.State, Action: ActionAddReviewer, Roles: []model.Role{model.RoleR2}, Risk: r1.RaiseRisk, Reason: "r1 raised risk to " + string(r1.RaiseRisk)}, nil
+		return Outcome{State: model.TaskStateFixing, Risk: raised}, nil
+	case raised != "":
+		return Outcome{State: s.State, Action: ActionAddReviewer, Roles: []model.Role{model.RoleR2}, Risk: raised,
+			Reason: string(raisedBy) + " raised risk to " + string(raised)}, nil
 	}
 	// Every result is APPROVE here: a REQUEST_CHANGES has a blocking finding.
 	return Outcome{State: model.TaskStateMerge}, nil
+}
+
+// raisedRisk returns the highest RaiseRisk above the class of the required
+// set and the first reviewer that asked for it; both are empty without one.
+func raisedRisk(required []policy.Reviewer, byRole map[model.Role]ReviewResult) (raised model.RiskClass, by model.Role) {
+	// The set is an exact function of the class: R2 joins at standard and
+	// runs at deep at sensitive.
+	rank := 0
+	for _, rv := range required {
+		if rv.Role == model.RoleR2 {
+			rank = 1
+			if rv.Deep {
+				rank = 2
+			}
+		}
+	}
+	for _, rv := range required {
+		r := byRole[rv.Role].RaiseRisk
+		if n := slices.Index([]model.RiskClass{model.RiskClassStandard, model.RiskClassSensitive}, r) + 1; n > rank {
+			raised, by, rank = r, rv.Role, n
+		}
+	}
+	return raised, by
 }

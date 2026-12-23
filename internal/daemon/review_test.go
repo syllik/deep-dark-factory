@@ -1,14 +1,20 @@
 package daemon_test
 
 import (
+	"errors"
+	"fmt"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 
+	"github.com/syllik/deep-dark-factory/internal/core/config"
 	"github.com/syllik/deep-dark-factory/internal/core/model"
 	"github.com/syllik/deep-dark-factory/internal/core/policy/signature"
 	"github.com/syllik/deep-dark-factory/internal/core/ports"
+	"github.com/syllik/deep-dark-factory/internal/daemon"
 	"github.com/syllik/deep-dark-factory/test/fakes"
+	"github.com/syllik/deep-dark-factory/test/faults"
 )
 
 const (
@@ -164,5 +170,223 @@ func TestTick_ReviewHardStopNeedsOwner(t *testing.T) {
 	rs := storedReviews(t, e, task, c)
 	if len(rs) != 1 || rs[0].BlockingCount != 1 {
 		t.Errorf("stored reviews = %+v, want one with 1 blocking finding", rs)
+	}
+}
+
+const deepModel = "fake-deep-model"
+
+// withDeepTier adds a deep tier entry whose model differs from the standard
+// one.
+func withDeepTier(s *daemon.Settings, _ *daemon.Deps) {
+	s.Routing.Tiers.Deep = []config.Entry{{Adapter: "fake", Provider: engProvider, Model: deepModel}}
+}
+
+// reviewStep is a reviewer result of role with a raise (empty for none), one
+// checklist item of status item and at most one P1 finding of category.
+func reviewStep(role model.Role, raise model.RiskClass, item string, category model.FindingCategory) fakes.AgentStep {
+	verdict, finding, risk := "APPROVE", "", ""
+	if category != "" {
+		verdict = "REQUEST_CHANGES"
+		finding = fmt.Sprintf(`{"id":"f1","severity":"P1","category":%q,"evidence":"hello.txt is not right."}`, category)
+	}
+	if raise != "" {
+		risk = fmt.Sprintf(`"raiseRisk":%q,`, raise)
+	}
+	return fakes.AgentStep{Result: fmt.Appendf(nil,
+		`{"schema":"ddf.reviewer.result/v1","role":%q,"verdict":%q,%s"findings":[%s],"hardStopChecklist":[{"item":"secrets","status":%q}]}`,
+		role, verdict, risk, finding, item)}
+}
+
+// approveRaise is a clean APPROVE of role with a raise.
+func approveRaise(role model.Role, raise model.RiskClass) fakes.AgentStep {
+	return reviewStep(role, raise, "clear", "")
+}
+
+// standardInReview brings a task of class standard to review.
+func standardInReview(t *testing.T, e *engEnv) {
+	t.Helper()
+	e.addInbox(t)
+	e.agent.Script(model.RolePlanner, fakes.AgentStep{Result: []byte(strings.Replace(plannerReady,
+		`"riskProposal":"low"`, `"riskProposal":"standard"`, 1))})
+	e.agent.Script(model.RoleExecutor, fakes.AgentStep{Result: []byte(executorComplete),
+		Edits: []fakes.FileEdit{{Path: "hello.txt", Content: []byte("hello\n")}}})
+	if task := e.tickUntil(t, 12, model.TaskStateReview); task.Risk != model.RiskClassStandard {
+		t.Fatalf("task risk = %s, want standard", task.Risk)
+	}
+}
+
+// r2Runs returns "head model" of every stored r2 run in start order.
+func r2Runs(t *testing.T, e *engEnv) []string {
+	t.Helper()
+	runs, err := e.store.ListRuns(t.Context(), e.key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	for _, r := range runs {
+		if r.Role == model.RoleR2 {
+			out = append(out, r.HeadSHA+" "+r.Routing.Model)
+		}
+	}
+	return out
+}
+
+// checkTask checks state, risk class and flags of task.
+func checkTask(t *testing.T, task model.Task, state model.TaskState, risk model.RiskClass, flags ...model.TaskFlag) {
+	t.Helper()
+	if task.State != state || task.Risk != risk || !slices.Equal(task.Flags, flags) {
+		t.Fatalf("task = %s risk %s %v, want %s risk %s %v", task.State, task.Risk, task.Flags, state, risk, flags)
+	}
+}
+
+func TestTick_ReviewRaiseToSensitiveRunsR2Deep(t *testing.T) {
+	const sensitive = model.RiskClassSensitive
+	for _, tc := range []struct {
+		name   string
+		r1, r2 model.RiskClass
+	}{
+		{"raised by r1", sensitive, ""},
+		{"raised by r2", "", sensitive},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEngEnv(t, ports.WriteModeLive, func(s *daemon.Settings, d *daemon.Deps) {
+				mergeIntegration(s, d)
+				withDeepTier(s, d)
+			})
+			standardInReview(t, e)
+			e.agent.Script(model.RoleR1, approveRaise(model.RoleR1, tc.r1), approveRaise(model.RoleR1, sensitive))
+			e.agent.Script(model.RoleR2, approveRaise(model.RoleR2, tc.r2), approveRaise(model.RoleR2, sensitive))
+
+			checkTask(t, tickOnce(t, e), model.TaskStateReview, sensitive)
+			events, err := e.store.ListEvents(t.Context(), e.key)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if ev := events[len(events)-1]; ev.Type != "risk" || ev.Role != model.RoleR2 {
+				t.Errorf("last event = %+v, want a risk event of the r2 run", ev)
+			}
+
+			checkTask(t, tickOnce(t, e), model.TaskStateMerge, sensitive)
+			task := e.tickUntil(t, 3, model.TaskStateDone)
+			c := storedChange(t, e, task.Key)
+			if got, want := r2Runs(t, e), []string{c.HeadSHA + " fake-model", c.HeadSHA + " " + deepModel}; !slices.Equal(got, want) {
+				t.Errorf("r2 runs = %v, want %v", got, want)
+			}
+			var rounds []int
+			for _, r := range storedReviews(t, e, task, c) {
+				verifyReview(t, e, task, c, r)
+				if r.Role == model.RoleR2 && r.HeadSHA == c.HeadSHA {
+					rounds = append(rounds, r.Round)
+				}
+			}
+			if slices.Sort(rounds); !slices.Equal(rounds, []int{1, 2}) {
+				t.Errorf("r2 rounds on the head = %v, want 1 and 2", rounds)
+			}
+		})
+	}
+}
+
+func TestTick_ReviewRaiseSurvivesFixing(t *testing.T) {
+	e := newEngEnv(t, ports.WriteModeLive, withDeepTier)
+	standardInReview(t, e)
+	first := storedChange(t, e, e.key).HeadSHA
+	e.agent.Script(model.RoleR1, approveRaise(model.RoleR1, model.RiskClassSensitive), approveRaise(model.RoleR1, ""))
+	e.agent.Script(model.RoleR2, reviewStep(model.RoleR2, "", "clear", model.FindingCategoryCorrectness), approveRaise(model.RoleR2, ""))
+	e.agent.Script(model.RoleExecutor, executorFix("hello world\n"))
+
+	checkTask(t, tickOnce(t, e), model.TaskStateFixing, model.RiskClassSensitive)
+	checkTask(t, e.tickUntil(t, 5, model.TaskStateMerge), model.TaskStateMerge, model.RiskClassSensitive)
+	second := storedChange(t, e, e.key).HeadSHA
+	if first == second {
+		t.Fatalf("change head = %s, want a new head after the correction", second)
+	}
+	if got, want := r2Runs(t, e), []string{first + " fake-model", second + " " + deepModel}; !slices.Equal(got, want) {
+		t.Errorf("r2 runs = %v, want %v", got, want)
+	}
+}
+
+func TestTick_ReviewRaiseSurvivesLostTaskWrite(t *testing.T) {
+	e := newEngEnv(t, ports.WriteModeLive, withDeepTier)
+	standardInReview(t, e)
+	e.agent.Script(model.RoleR1, approveRaise(model.RoleR1, model.RiskClassSensitive), approveRaise(model.RoleR1, ""))
+	e.agent.Script(model.RoleR2, approveRaise(model.RoleR2, ""), approveRaise(model.RoleR2, ""))
+
+	inj, err := faults.New(faults.Fault{Port: faults.PortStore, Method: "UpdateTask", N: 1, Kind: faults.KindFail})
+	if err != nil {
+		t.Fatal(err)
+	}
+	faulty := e.newEngine(t, func(_ *daemon.Settings, d *daemon.Deps) { d.Store = inj.Store(d.Store) })
+	if err := faulty.Tick(t.Context()); !errors.Is(err, faults.ErrInjected) || !inj.Fired() {
+		t.Fatalf("tick = %v, fired %v; want the injected fault", err, inj.Fired())
+	}
+	e.reopenStore(t)
+	checkTask(t, getTask(t, e, e.key), model.TaskStateReview, model.RiskClassStandard)
+
+	e.engine = e.newEngine(t, nil)
+	checkTask(t, tickOnce(t, e), model.TaskStateMerge, model.RiskClassSensitive)
+	head := storedChange(t, e, e.key).HeadSHA
+	if got, want := r2Runs(t, e), []string{head + " fake-model", head + " " + deepModel}; !slices.Equal(got, want) {
+		t.Errorf("r2 runs = %v, want %v", got, want)
+	}
+}
+
+func TestTick_ReviewRaiseKeptOnRerunAndHardStop(t *testing.T) {
+	lowInReview := func(t *testing.T) *engEnv {
+		e := newEngEnv(t, ports.WriteModeLive, withDeepTier)
+		e.addInbox(t)
+		e.scriptHappyPath()
+		if task := e.tickUntil(t, 12, model.TaskStateReview); task.Risk != model.RiskClassLow {
+			t.Fatalf("task risk = %s, want low", task.Risk)
+		}
+		return e
+	}
+	t.Run("unassessed item", func(t *testing.T) {
+		e := lowInReview(t)
+		e.agent.Script(model.RoleR1, reviewStep(model.RoleR1, model.RiskClassStandard, "unassessed", model.FindingCategoryCorrectness),
+			approveRaise(model.RoleR1, ""))
+		e.agent.Script(model.RoleR2, approveRaise(model.RoleR2, ""))
+		checkTask(t, tickOnce(t, e), model.TaskStateReview, model.RiskClassStandard)
+		if got := r2Runs(t, e); len(got) != 0 {
+			t.Fatalf("r2 runs = %v, want none yet", got)
+		}
+		tickOnce(t, e)
+		if got := r2Runs(t, e); len(got) != 1 {
+			t.Errorf("r2 runs = %v, want one", got)
+		}
+	})
+	t.Run("hard stop", func(t *testing.T) {
+		e := lowInReview(t)
+		e.agent.Script(model.RoleR1, reviewStep(model.RoleR1, model.RiskClassSensitive, "hit", model.FindingCategoryHardStop))
+		task := tickOnce(t, e)
+		checkTask(t, task, model.TaskStateReview, model.RiskClassSensitive, model.TaskFlagNeedsOwner)
+		if !task.HitStop {
+			t.Error("hit_stop not set")
+		}
+	})
+}
+
+func TestTick_ReviewRaiseWithoutDeepTierNeverMerges(t *testing.T) {
+	e := newEngEnv(t, ports.WriteModeLive, func(s *daemon.Settings, d *daemon.Deps) {
+		mergeIntegration(s, d)
+		// Planner, executor, r1 and r2, then two more r1 runs.
+		s.Limits.MaxRunsPerTask = 6
+	})
+	standardInReview(t, e)
+	e.agent.Script(model.RoleR1, approveRaise(model.RoleR1, model.RiskClassSensitive),
+		approveRaise(model.RoleR1, ""), approveRaise(model.RoleR1, ""))
+	e.agent.Script(model.RoleR2, approveRaise(model.RoleR2, ""))
+	checkTask(t, tickOnce(t, e), model.TaskStateReview, model.RiskClassSensitive)
+	for range 2 {
+		if err := e.engine.Tick(t.Context()); err == nil || !strings.Contains(err.Error(), "deep-tier entry for role r2") {
+			t.Fatalf("tick = %v, want a missing deep-tier entry", err)
+		}
+		checkTask(t, getTask(t, e, e.key), model.TaskStateReview, model.RiskClassSensitive)
+	}
+	checkTask(t, tickOnce(t, e), model.TaskStateReview, model.RiskClassSensitive, model.TaskFlagNeedsOwner)
+	if got := r2Runs(t, e); len(got) != 1 {
+		t.Errorf("r2 runs = %v, want only the first", got)
+	}
+	if n := countCreates(e, model.IntentOperationMerge); n != 0 {
+		t.Errorf("merge intents = %d, want 0", n)
 	}
 }
