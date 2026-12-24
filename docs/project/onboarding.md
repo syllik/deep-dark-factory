@@ -12,6 +12,7 @@ Status: implemented in M4
 - The operator adds the project to `projects.yaml` with `maxAutonomy: propose` and the allow-listed humans ([config-reference.md](../operator/config-reference.md#project)).
 - GitHub projects: the three DDF Apps are installed on the repository ([forge-github.md](../adapters/forge-github.md)). Plain Git projects: a `file://` or `ssh://` remote ([forge-local.md](../adapters/forge-local.md)).
 - The repository has an integration branch (dev/staging). DDF never merges anywhere else.
+- A project with private code: the conditions of [security-model.md](../operator/security-model.md#before-a-private-project) hold. Such a project comes last.
 
 ## `ddf init` flow
 
