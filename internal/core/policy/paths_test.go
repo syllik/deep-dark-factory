@@ -53,6 +53,11 @@ func TestCheckPaths(t *testing.T) {
 			[]string{".github/a", ".github/b"}, nil,
 			[]policy.HardStopEntry{{Path: "Dockerfile", Deleted: true}, {Path: "helm/x", Deleted: true}, {Path: "k8s/a.yaml", Mode: policy.ModeRegular, BlobID: blob("b")}, {Path: "k8s/b.yaml", Mode: policy.ModeRegular, BlobID: blob("a")}},
 			[]policy.HardStopEntry{{Path: "Dockerfile", Deleted: true}, {Path: "helm/x", Deleted: true}, {Path: "k8s/a.yaml", Mode: policy.ModeRegular, BlobID: blob("b")}, {Path: "k8s/b.yaml", Mode: policy.ModeRegular, BlobID: blob("a")}}},
+		{"§6.5: nested .codex and .cursor directories, look-alikes not", prof(),
+			[]policy.ChangedPath{add("a/.codex/config.toml", 1), del("b/.cursor/rules/r.mdc", 1), add("c/.cursorrules", 1), add("c/codex/x", 1)}, nil,
+			[]string{"a/.codex/config.toml", "b/.cursor/rules/r.mdc"}, nil, nil, nil},
+		{"§6.5: rename out of a nested .cursor directory lists the old side", prof(),
+			[]policy.ChangedPath{ren("a/.cursor/rules/r.mdc", "docs/r.md", 0, 0)}, nil, []string{"a/.cursor/rules/r.mdc"}, nil, nil, nil},
 		{"clean change passes", prof(), []policy.ChangedPath{add("a/AGENTS.md", 1), mod("src/x.go", 1, 1)}, nil, nil, nil, nil, nil},
 	}
 	for _, tt := range tests {

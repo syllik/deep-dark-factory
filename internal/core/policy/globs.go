@@ -50,7 +50,7 @@ func forbiddenGlobs() []string {
 		".woodpecker.yml", ".woodpecker.yaml", ".drone.yml", ".travis.yml", "bitbucket-pipelines.yml",
 		"azure-pipelines.yml", "Jenkinsfile", "docs/CODEOWNERS",
 		// spec §6.5: agent configuration directories at any depth.
-		"**/.opencode/**", "**/.claude/**",
+		"**/.opencode/**", "**/.claude/**", "**/.codex/**", "**/.cursor/**",
 	}
 }
 
