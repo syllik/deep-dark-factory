@@ -1052,6 +1052,25 @@ Source: planner result of #226 (https://github.com/syllik/deep-dark-factory/issu
 
 - 2026-12-23 AGENT-DEFAULT: What does the rule 'only wire.go imports adapters' cover? → Non-test files under internal/daemon. cmd/ddfd is left out, because it will wire the host adapters for secrets, lock, clock and IDs. Task: #253.
 
+## 2026-12-24 Protection of source code in the M3 plan (Issue #286)
+
+Source: planner result of #286 (https://github.com/syllik/deep-dark-factory/issues/286#issuecomment-8022399365).
+
+- 2026-12-24 Owner decision (Issue #286): The controls of the M3 plan stay as they are, with three additions. (1) A limit on the total bytes that one run may send to the provider; at the limit the run is stopped and the owner is told. (2) A project with private code comes last, after the fixture project and DDF itself, after the audit of #258 and after the probes show that attempts to send code out are refused. (3) A private project that needs package downloads does not run before the fetch-only filter exists. The risk of a leak is not accepted as a whole. What remains: the model provider sees the code that an agent reads, and the filter gives no full guarantee. Task: #286.
+- 2026-12-24 AGENT-DEFAULT: What does the limit of traffic per run count? → Request line, headers and body of every request that the sidecar forwards to the provider, retries and repeated context included. Responses, TLS overhead and refused requests do not count. It is checked before a request is sent, so the limit is never passed. Task: #286.
+- 2026-12-24 AGENT-DEFAULT: Where is the limit set? → As the optional key limits.maxSendBytesPerRun in the operator's routing.yaml, with a product default. Task 17a already changes that schema. The operator may lower or raise it, as with the disk floor; it cannot be switched off and a project cannot set it. One value holds for all roles. Task: #286.
+- 2026-12-24 AGENT-DEFAULT: Where does the default number come from? → From Task 1, which measures request sizes with the scripted provider and records them in its facts document. Task 39 compares it with real runs. This change names no number. Task: #286.
+- 2026-12-24 AGENT-DEFAULT: How is a run stopped at the limit? → The sidecar refuses the request, writes one send-limit event as its last line and exits; the runner sees the event and kills the cell. Nothing can leave between the two, and the key is gone with the sidecar. Task: #286.
+- 2026-12-24 AGENT-DEFAULT: Does a valid result count when the run reached the limit? → No. The run fails. Otherwise a hostile run could send code up to the limit and hide it behind a valid result. Task: #286.
+- 2026-12-24 AGENT-DEFAULT: Which outcome does the run get? → The class fatal with its own marker, not a fifth failure class. The task gets needs-owner with its own cause. There is no pause, no cooling, no fallback to another entry and no repeat by itself, also when the limit was reached while the daemon was down. The owner may requeue the task. Task: #286.
+- 2026-12-24 AGENT-DEFAULT: Is the limit per run or also per task? → Per run, as decided by the owner. Because a run at the limit is never repeated by itself, a task cannot reach the limit again without the owner. Task: #286.
+- 2026-12-24 AGENT-DEFAULT: How is a private project recognised? → By an operator rule: a project is private when any part of its repository or history cannot be read by everyone without a login, and in doubt it is private. No key and no check in code, because DDF cannot tell on a plain Git remote, and a key would only repeat what the operator says. Task: #286.
+- 2026-12-24 AGENT-DEFAULT: When does a project count as connected? → As soon as it is listed in projects.yaml of a ddfd that can start an agent with a real model. A dry run counts too, because dry-run stops forge writes and not the agents. Task: #286.
+- 2026-12-24 AGENT-DEFAULT: Is the accepted risk written now or by M3 Task 2? → Both. The specification and security-model.md get a bullet now that says the controls are planned and not built. Task 2 replaces it by the exact wording in its Step 7. Task: #286.
+- 2026-12-24 AGENT-DEFAULT: Where are the operator's conditions kept? → In one section of security-model.md. The specification, the plan and onboarding.md link it. Task: #286.
+- 2026-12-24 AGENT-DEFAULT: What must the operator do about retention and training use? → Read the provider's rules for the account in use, accept them for this code, and switch training use off where the account allows it. DDF names no fact about a provider. Task: #286.
+- 2026-12-24 AGENT-DEFAULT: Do the three decisions get D-numbers in the plan? → No. Like the audit rule of #258 they are named by their Issue, so the counts of the plan stay right. Task: #286.
+
 ## 2026-12-24 Four decided documentation points (Issue #280)
 
 Source: planner result of #280 (https://github.com/syllik/deep-dark-factory/issues/280#issuecomment-8020883220).

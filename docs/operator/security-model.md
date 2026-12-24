@@ -94,10 +94,25 @@ From [spec §15](../specs/2026-11-03-ddf-v1-design.md#15-accepted-risks-v1):
 - A run container holds only the credential of its routed adapter, received through the credential source ([§8.4](../specs/2026-11-03-ddf-v1-design.md#84-containers)). A real pay-per-token provider key never enters a run container: the per-run token implementation of the credential source is in place before the first pay-per-token key is loaded. Agent CLI subscription tokens that cannot be proxied stay visible inside their routed adapter's container; this is an accepted risk, on a dedicated account. Publishing any of them is not accepted ([§8.4](../specs/2026-11-03-ddf-v1-design.md#84-containers) redaction).
 - Run-container egress is restricted per adapter from M3 ([§8.4](../specs/2026-11-03-ddf-v1-design.md#84-containers)): an agent run reaches only its routed adapter's provider endpoint, and Executor runs, the local gate and `forge-local` CI also reach the project's declared registries. Before M3 this restriction is not yet enforced.
 - Even with the M3 egress restriction, egress is allowed per host, not per method, so the reachable endpoints remain an exfiltration channel for the credential inside the container: a declared registry that accepts uploads (for example `npm publish` with an auth token the run supplies itself) is reachable from Executor runs, the local gate and `forge-local` CI, and the routed provider endpoint accepts requests under any account's key. A credential usable from outside the run (an agent CLI subscription token) can leave through either. The [§8.4](../specs/2026-11-03-ddf-v1-design.md#84-containers) redaction covers only DDF's own forge writes and notifications, not these channels. This is an accepted risk, on the dedicated account: a pay-per-token provider key never enters a run container and a per-run token is valid only against the control-plane endpoint, and a registry is added only by a human-merged change to `.ddf/project.yaml` ([§6.7](../specs/2026-11-03-ddf-v1-design.md#67-project-profile)).
+- **Source code.** The channels above can also carry the source code of a project. This risk is not accepted as a whole. The controls against it (one fixed provider host, a request filter, a limit on the bytes one run may send) are planned for M3 and not built yet ([M3 plan](../plans/2026-12-22-m3-real-execution.md)). Accepted is only what remains with them: the model provider sees the code that an agent reads, and the filter gives no full guarantee, because data inside an ordinary request passes it. Until the [conditions for a private project](#before-a-private-project) hold, no project with private code is connected.
 - IPv6 egress is not filtered in V1; the isolation probe fails if a container gets a global IPv6 route.
 - DDF runs on one host and is available only while that host is on. The reference host is an always-on Linux host ([§14.1](../specs/2026-11-03-ddf-v1-design.md#141-v1-acceptance)).
 - Private repositories on plans without rulesets have no forge-side protection; there the merge gate is the only enforcement.
 - Project CI executes agent-written code; mitigated only by the prerequisites in §8.5.
+
+## Before a private project
+
+Owner decision (#286, [spec §14](../specs/2026-11-03-ddf-v1-design.md#14-milestones)). The order is: the fixture project, then DDF itself, whose code is public, and last a project with private code.
+
+A project is private when any part of its repository, its history included, cannot be read by everyone without a login. In doubt it is private. It counts as connected as soon as it is listed in the `projects.yaml` of a `ddfd` that can start an agent with a real model, a dry run included. This is an operator rule: DDF does not know which project is private and checks none of these conditions. All of them must hold first:
+
+1. **Audit.** The audit of the whole code base before the first real run is done and its P0 and P1 findings are fixed ([spec §14](../specs/2026-11-03-ddf-v1-design.md#14-milestones)).
+2. **Probes.** On the host and runtime profile that will run the project, the probes show that attempts to send code out are refused. These probes are planned for M3 ([plan](../plans/2026-12-22-m3-real-execution.md)); until they exist this condition is not met.
+3. **Downloads.** A project that needs package downloads (`registries`) waits until the fetch-only filter for registries exists. It is planned for M5.
+4. **Provider account.** Every provider named in `routing.yaml` is used through an account that only DDF uses, with a spending limit set at the provider.
+5. **Provider rules on data.** For each of these accounts the operator has read how long the provider keeps the data and whether it uses the data for training, and accepts both for this code. Where the account can switch training use off, it is off. A provider whose rules are not known is not used.
+
+A new host needs condition 2 again, a new provider or account conditions 4 and 5. What remains even then is named in [Accepted risks](#accepted-risks).
 
 ## Recommended forge settings
 
