@@ -1052,6 +1052,21 @@ Source: planner result of #226 (https://github.com/syllik/deep-dark-factory/issu
 
 - 2026-12-23 AGENT-DEFAULT: What does the rule 'only wire.go imports adapters' cover? → Non-test files under internal/daemon. cmd/ddfd is left out, because it will wire the host adapters for secrets, lock, clock and IDs. Task: #253.
 
+## 2026-12-24 Four decided documentation points (Issue #280)
+
+Source: planner result of #280 (https://github.com/syllik/deep-dark-factory/issues/280#issuecomment-8020883220).
+
+- 2026-12-24 Owner decision (Issue #280): (1) A session whose brief links a handoff starts from that one; if the tracking Issue holds a newer one, it stops and asks the owner. (2) An intent never holds a token, a key or a URL with a credential. (3) The merge watcher also notices an open PR that has fallen behind its base and sends it to step 8. (4) Time synchronisation is on and sleep is off on every host that runs `ddfd`. Task: #280.
+- 2026-12-24 Code check of decision 2 (Issue #280): Agent and human text is redacted before an intent is stored, the push intent holds no remote URL, and the outcome holds a fixed error class. `ForgeWrites.UpdateChangeBody` stores the body as given, but the daemon does not call it today. One gap: the pattern `url-credentials` needs a user and a password, so a URL with only a token before the `@` is not matched. If the token has no known form and was not loaded into the run, such a URL can reach the arguments of create-task, open-change and update-change, and the forge text itself. Task: #280.
+- 2026-12-24 AGENT-DEFAULT: Does the documented hook text change too, although the Issue names only handoff.md? → Yes, one fragment of the message. It dictates the brief of the rotation successor and tells it to continue at once, so the successor would skip the check for a newer handoff. No program logic changes; a copy that an operator has already installed keeps the old words until it is copied again. Task: #280.
+- 2026-12-24 AGENT-DEFAULT: Does the rule on a newer handoff cover only rotation successors? → No, every session whose brief links a handoff. A session without a link still starts from the newest handoff on the tracking Issue. Task: #280.
+- 2026-12-24 AGENT-DEFAULT: How does the watcher see that a PR is behind its base? → By the comparison of the base branch with the head (behind_by above 0). GitHub shows BEHIND in mergeStateStatus only when up-to-date branches are required, and the ruleset of this repository does not require them. Task: #280.
+- 2026-12-24 AGENT-DEFAULT: Does the condition for the ready comment change with the watcher? → Yes, it uses the same reading. Otherwise a PR could be handed to the owner while it is behind, and the watcher would void the ready comment at once. Task: #280.
+- 2026-12-24 AGENT-DEFAULT: Where is the clock requirement stated? → Only in docs/operator/setup.md, in its own section, with a link from the step before the first start. The spec and security-model.md stay as they are; the recovery after host sleep remains as a fallback. Task: #280.
+- 2026-12-24 AGENT-DEFAULT: Does setup.md name commands for time synchronisation and sleep? → No. The commands differ per system and nobody has verified them on the target hosts; the page states the requirement for both profiles. Task: #280.
+- 2026-12-24 AGENT-DEFAULT: Is the rule for intents repeated in lifecycle.md? → No. lifecycle.md links section 4.5 of the spec for tables and payloads, and the Issue asks for one place per decision. Task: #280.
+- 2026-12-24 AGENT-DEFAULT: What happens with the gap in the redaction of a URL that holds only a token? → It is recorded in the decision log and, by the orchestrator, in the minors Issue #50. The Issue forbids a code change here. The rule in the spec states the requirement and does not claim that the patterns find every form. Task: #280.
+
 ## 2026-12-24 Recorded documentation minors (Issue #278)
 
 Source: planner result of #278 (https://github.com/syllik/deep-dark-factory/issues/278#issuecomment-8008191630).
