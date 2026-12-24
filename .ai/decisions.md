@@ -1099,6 +1099,28 @@ This section replaces two statements of the #269 section: that only the git call
 - 2026-12-24 AGENT-DEFAULT: Where does the scan of binary hunks check the context? → At every hunk header line, not at every line. The longest work between two checks is one pass over a patch of at most 64 MiB, and an ordinary patch pays nothing. Task: #274.
 - 2026-12-24 AGENT-DEFAULT: Where is a raw # in a local remote refused? → In forge-local when it opens the project, together with every raw ?, with the same test that the duplicate check uses. The config loader still accepts the value and compares it as written, so its behaviour does not change. Task: #274.
 
+## 2026-12-24 ssh:// remotes in forge-local (Issue #285)
+
+Source: planner result of #285 (https://github.com/syllik/deep-dark-factory/issues/285#issuecomment-8022611727).
+
+This section replaces the #126 entry on refused ssh:// remotes and, for ssh URLs, the #102 entry on the spellings of a local remote, and it settles the mechanism that the #111 entry on the ssh:// credential left open.
+
+- 2026-12-24 Owner decision (#285): How does forge-local reach a repository on another machine? → Over ssh, with one dedicated key and one pinned known_hosts per project from the secrets directory, no ssh agent, and the guarantees of a file:// remote; a human merges the change. Task: #285.
+- 2026-12-24 AGENT-DEFAULT: Does ssh read the key from the secrets directory or from a temporary copy? → From the secrets directory. The secrets-file adapter checks the file and gives its path. A copy would put the key in a second place and would have to be removed after a crash. An agent is excluded by the owner, and an open descriptor cannot be passed because ssh closes all of them at start (from the OpenSSH source, unverified here). Task: #285.
+- 2026-12-24 AGENT-DEFAULT: How are the two files of a project named, and is there a configuration field? → ssh-key.<project id> and ssh-known-hosts.<project id>, by rule and without a field. Nothing can point a project to the key of another one, and the schema does not change. The project id has at most 48 characters for an ssh project. Task: #285.
+- 2026-12-24 AGENT-DEFAULT: How does git get the ssh options? → Through GIT_SSH_COMMAND with fixed options and checked paths. It needs no file that has to be written and removed. The shell that git uses sees no part of the URL, and paths with special characters are refused instead of quoted. Task: #285.
+- 2026-12-24 AGENT-DEFAULT: Is the user part of the URL required? → Yes. Without it ssh takes the name of the local account, a source that nobody configured. Task: #285.
+- 2026-12-24 AGENT-DEFAULT: Are IPv6 literals, percent-encoding and ~ supported in the URL? → No, they are refused. Git decodes the whole URL and the server expands ~, so the string that was checked would not be the one that is used. A host name covers IPv6. Task: #285.
+- 2026-12-24 AGENT-DEFAULT: How is the ssh program checked at start? → With ssh -G and the real options. It opens no connection and proves presence, options and the user entry in one step. The version text is not parsed. Task: #285.
+- 2026-12-24 AGENT-DEFAULT: What are the time limits? → 2 minutes for a fetch or push, 30 minutes for the first clone, 20 seconds to connect and about 45 seconds for a dead connection. They are constants. file:// calls get no limit, so their behaviour does not change. Task: #285.
+- 2026-12-24 AGENT-DEFAULT: Is there a memory or size limit for data from the server? → No, only the time limit. Git has no size limit for a fetch, and a memory limit would refuse large but valid repositories. The server is proven by its key and trusted like the directory of a file:// remote. The limit of this protection is documented. Task: #285.
+- 2026-12-24 AGENT-DEFAULT: Is a push that ran into the time limit classified by a fetch? → No. It is unknown at once. A fetch would probably wait for the same limit, and the server may still apply the push. Reconciliation decides later. Task: #285.
+- 2026-12-24 AGENT-DEFAULT: How does the operator see why ssh failed, when server text is not shown? → Two fixed hints, for a refused host key and a refused client key. The text from the server only selects a hint and is never shown. No decision depends on it. Task: #285.
+- 2026-12-24 AGENT-DEFAULT: Are leftover partial packs removed? → Yes, files named tmp_* in objects/pack after a failed ssh fetch. Garbage collection is off in the clean clone, so repeated failures on a slow line could fill the disk. Task: #285.
+- 2026-12-24 AGENT-DEFAULT: Does the duplicate check ignore the user of an ssh URL? → No. Some servers give each user other repositories under the same path, so two valid projects could be refused. The missed case is documented. Task: #285.
+- 2026-12-24 AGENT-DEFAULT: Do the tests use the sshd of the system or a server written in Go? → The sshd of the system. It is the real program, it exists on macOS and by package dependency on the hosted Ubuntu image, and golang.org/x/crypto is not needed as a new module. Task: #285.
+- 2026-12-24 AGENT-DEFAULT: What happens in the tests when sshd is missing? → They fail, as the tests do without git. A skip would hide that the security rules are not tested. Only root skips. Task: #285.
+
 ## 2026-12-24 .codex and .cursor forbidden at any depth (Issue #281)
 
 Source: planner result of #281 (https://github.com/syllik/deep-dark-factory/issues/281#issuecomment-8020848878).

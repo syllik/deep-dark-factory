@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
+	"time"
 
 	"github.com/syllik/deep-dark-factory/internal/adapters/forge/local"
 	"github.com/syllik/deep-dark-factory/internal/core/config"
@@ -20,6 +22,20 @@ import (
 // reviewSigningKeySecret is the Secrets port name of the daemon's
 // review-signing key (Task 12a agentDefault, Issue #144).
 const reviewSigningKeySecret = "review-signing-key"
+
+// The credential files of an ssh:// project in the secrets directory are named
+// by these prefixes and the project id.
+const (
+	sshKeySecretPrefix        = "ssh-key."
+	sshKnownHostsSecretPrefix = "ssh-known-hosts."
+)
+
+// Time limits of the git calls to an ssh:// remote. A tick waits for them, so
+// a fetch or push is short; the first clone has all the history to copy.
+const (
+	sshTimeout      = 2 * time.Minute
+	sshCloneTimeout = 30 * time.Minute
+)
 
 // defaultChangeTemplate is the change body template used when the project
 // sets no change.template (Task 12a agentDefault). It holds exactly the
@@ -65,6 +81,9 @@ type Config struct {
 	GitPath string
 	// GitStateDir is the git runner's private state directory.
 	GitStateDir string
+	// SSHPath is the absolute path of the OpenSSH client; needed only for an
+	// ssh:// remote.
+	SSHPath string
 	// Mode is the write mode of every forge write and push.
 	Mode ports.WriteMode
 	// Identity is the author and committer of every commit DDF writes.
@@ -139,6 +158,12 @@ func Open(ctx context.Context, cfg Config, p Ports) (_ *Daemon, err error) {
 	runner, err := git.NewRunner(ctx, cfg.GitPath, cfg.GitStateDir)
 	if err != nil {
 		return nil, fmt.Errorf("open daemon: git runner: %w", err)
+	}
+
+	if strings.HasPrefix(cp.Remote, "ssh://") {
+		if runner, err = sshRunner(ctx, runner, cfg.SSHPath, p.Secrets, cp.ID); err != nil {
+			return nil, fmt.Errorf("open daemon: ssh remote: %w", err)
+		}
 	}
 
 	st, err := store.Open(ctx, cfg.StorePath)
@@ -318,6 +343,29 @@ func reviewKeys(ctx context.Context, secrets ports.Secrets) (*signature.Signer, 
 		return nil, nil, err
 	}
 	return signer, verifier, nil
+}
+
+// sshRunner returns r with ssh and the credential files of the project id,
+// which secrets checks at every call to the remote.
+func sshRunner(ctx context.Context, r *git.Runner, sshPath string, secrets ports.Secrets, id string) (*git.Runner, error) {
+	files, ok := secrets.(ports.SecretFiles)
+	if !ok {
+		return nil, errors.New("the secrets port cannot give files")
+	}
+	return r.WithSSH(ctx, git.SSH{
+		Path: sshPath,
+		Files: func(ctx context.Context) (key, knownHosts string, err error) {
+			if key, err = files.File(ctx, sshKeySecretPrefix+id); err != nil {
+				return "", "", fmt.Errorf("key: %w", err)
+			}
+			if knownHosts, err = files.File(ctx, sshKnownHostsSecretPrefix+id); err != nil {
+				return "", "", fmt.Errorf("known_hosts: %w", err)
+			}
+			return key, knownHosts, nil
+		},
+		Timeout:      sshTimeout,
+		CloneTimeout: sshCloneTimeout,
+	})
 }
 
 // connectedProject returns the projects.yaml entry with id. A missing id is

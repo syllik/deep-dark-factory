@@ -10,8 +10,8 @@ import (
 	"strings"
 )
 
-// ErrUnsupportedURL is a clone source other than an absolute local path or a
-// file:// URL.
+// ErrUnsupportedURL is a clone source other than an absolute local path, a
+// file:// URL or, on a runner with SSH, an ssh URL ParseSSHURL accepts.
 var ErrUnsupportedURL = errors.New("unsupported repository url")
 
 // ErrInvalidSHA is a commit that is not a full lowercase hex SHA.
@@ -19,28 +19,69 @@ var ErrInvalidSHA = errors.New("invalid commit sha")
 
 // CleanClone makes the daemon's clean clone of url in dir: a bare repository
 // with no hooks or template files and no checkout. url must be an absolute
-// local path or a file:// URL; dir must be absolute and must not exist.
+// local path, a file:// URL or, on a runner with SSH, an ssh URL; dir must be
+// absolute and must not exist. A failed clone leaves no dir.
 func (r *Runner) CleanClone(ctx context.Context, url, dir string) error {
-	if !filepath.IsAbs(url) && !strings.HasPrefix(url, "file://") {
-		return fmt.Errorf("clean clone of %q: %w", url, ErrUnsupportedURL)
+	if err := r.checkCloneURL(url); err != nil {
+		return fmt.Errorf("clean clone: %w", err)
 	}
 	if err := absent(dir); err != nil {
 		return fmt.Errorf("clean clone: %w", err)
 	}
-	_, err := r.Run(ctx, filepath.Dir(dir), nil,
+	_, err := r.RunRemote(ctx, filepath.Dir(dir),
 		"clone", "--bare", "--no-local", "--no-tags", "--template="+r.emptyDir(), "--", url, dir)
 	if err != nil {
+		// absent proved that dir is not older than this clone.
+		if rmErr := os.RemoveAll(dir); rmErr != nil {
+			err = errors.Join(err, fmt.Errorf("remove failed clone: %w", rmErr))
+		}
 		return fmt.Errorf("clean clone: %w", err)
+	}
+	return nil
+}
+
+// checkCloneURL does not show url in its error: it may hold a password.
+func (r *Runner) checkCloneURL(url string) error {
+	if filepath.IsAbs(url) || strings.HasPrefix(url, "file://") {
+		return nil
+	}
+	if r.ssh == nil {
+		return ErrUnsupportedURL
+	}
+	if _, err := ParseSSHURL(url); err != nil {
+		return fmt.Errorf("%w: %w", ErrUnsupportedURL, err)
 	}
 	return nil
 }
 
 // Fetch refreshes the clean clone in dir so its branches equal the source's.
 func (r *Runner) Fetch(ctx context.Context, dir string) error {
-	_, err := r.Run(ctx, dir, nil,
+	_, err := r.RunRemote(ctx, dir,
 		"fetch", "--prune", "--no-tags", "--no-write-fetch-head", "origin", "+refs/heads/*:refs/heads/*")
 	if err != nil {
+		if r.ssh != nil {
+			err = errors.Join(err, removeTempPacks(dir))
+		}
 		return fmt.Errorf("fetch clean clone: %w", err)
+	}
+	return nil
+}
+
+// removeTempPacks removes the partial packs a stopped fetch can leave in the
+// bare repository dir. gc is off, so nothing else removes them.
+func removeTempPacks(dir string) error {
+	pack := filepath.Join(dir, "objects", "pack")
+	entries, err := os.ReadDir(pack)
+	if err != nil {
+		return fmt.Errorf("remove partial packs: %w", err)
+	}
+	for _, e := range entries {
+		if !strings.HasPrefix(e.Name(), "tmp_") || !e.Type().IsRegular() {
+			continue
+		}
+		if err := os.Remove(filepath.Join(pack, e.Name())); err != nil {
+			return fmt.Errorf("remove partial packs: %w", err)
+		}
 	}
 	return nil
 }

@@ -23,9 +23,10 @@ type gitPusher struct {
 // NewGitPusher returns a publisher.Pusher that pushes from the request's
 // clone with git. A live push is leased on the branch's old head (absent
 // when OldSHA is empty), so it never overwrites a head it did not expect;
-// dry-run only logs. The contract of ports.Forge writes holds: an error before
-// git push runs wraps ports.ErrNotApplied; every error of git push itself, a
-// refused lease too, leaves the outcome unknown.
+// dry-run only logs. The contract of ports.Forge writes holds: a refused
+// request wraps ports.ErrNotApplied; every error of the push call itself, a
+// refused lease, a time limit or a bad credential file too, leaves the outcome
+// unknown.
 func NewGitPusher(r *git.Runner, l *slog.Logger) publisher.Pusher {
 	return &gitPusher{git: r, logger: l}
 }
@@ -41,7 +42,7 @@ func (p *gitPusher) Push(ctx context.Context, mode ports.WriteMode, req publishe
 	}
 	// The lease is explicit, so an empty OldSHA requires the branch to be
 	// absent; it is never a plain or '+' refspec.
-	if _, err := p.git.Run(ctx, req.Clone, nil, "push",
+	if _, err := p.git.RunRemote(ctx, req.Clone, "push",
 		"--force-with-lease=refs/heads/"+req.Branch+":"+req.OldSHA,
 		"origin", req.NewSHA+":refs/heads/"+req.Branch); err != nil {
 		return fmt.Errorf("push %s to %s: %w", req.NewSHA, req.Branch, err)

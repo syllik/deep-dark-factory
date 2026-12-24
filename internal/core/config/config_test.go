@@ -199,6 +199,8 @@ func TestLoader_Projects_Duplicates(t *testing.T) {
 		{"percent-encoding", lo("a", "file:///srv/git/x"), lo("b", "file:///srv/git/%78"), dupLoc},
 		{"dot-dot trailing slash", lo("a", "file:///srv/a/../x"), lo("b", "file:///srv/a/../x/"), dupLoc},
 		{"ssh trailing slash", lo("a", "ssh://h/r.git"), lo("b", "ssh://h/r.git/"), dupLoc},
+		{"ssh host case", lo("a", "ssh://H/r"), lo("b", "ssh://h/r"), dupLoc},
+		{"ssh port 22", lo("a", "ssh://git@h:22/r"), lo("b", "ssh://git@h/r"), dupLoc},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			_, err := l.Projects(projectsDoc(tt.a, tt.b))
@@ -242,9 +244,10 @@ func TestLoader_Projects_DistinctLocations(t *testing.T) {
 		{"number sign", lo("a", "file:///srv/x"), lo("b", "file:///srv/x#")},
 		{"file host", lo("a", "file:///srv/x"), lo("b", "file://localhost/srv/x")},
 		{"decoded once", lo("a", "file:///srv/%2578"), lo("b", "file:///srv/%78")},
-		{"ssh host case", lo("a", "ssh://H/r"), lo("b", "ssh://h/r")},
 		{"ssh user", lo("a", "ssh://git@h/r"), lo("b", "ssh://h/r")},
 		{"ssh inner slash", lo("a", "ssh://h//r"), lo("b", "ssh://h/r")},
+		{"ssh port 2222", lo("a", "ssh://git@h:2222/r"), lo("b", "ssh://git@h/r")},
+		{"ssh path case", lo("a", "ssh://git@h/R"), lo("b", "ssh://git@h/r")},
 		{"github and local", gh("a", "o/r"), lo("b", "file:///o/r")},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

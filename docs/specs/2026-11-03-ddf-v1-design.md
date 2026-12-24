@@ -78,7 +78,7 @@ Rules:
 | Agent | `agent-claude-code`, `agent-opencode` | `run(role, entry, brief, workspace, limits, credentialSource) → (result, patch, usage)` or exactly one failure class: `credential`, `rate-limited` (with a reset time), `retryable` or `fatal`; the result is validated against the role schema (§7.3) |
 | Sandbox | `sandbox-docker` (container runtime per runtime profile, §8.1), `sandbox-fake` | create a run cell (container plus any volume or network it needs) labelled with task key and run ID, with limits and network rules; put content in (brief, role bundle, workspace copy); run; get files out (`result.json`, `change.patch`); kill; list resources by label (task key, run ID); destroy by task key, then verify by listing that nothing with that key remains; report host capacity (CPU, memory, disk). No operation takes a host path; how content moves is the adapter's matter (§8.3). An unverifiable teardown is a reported failure (journal + notification), never silent. |
 | Notify | `notify-cli`; `notify-telegram` deferred to V1.1 | send event; receive owner answers and commands with sender identity |
-| Secrets | `secrets-file` | read a named secret |
+| Secrets | `secrets-file` | read a named secret; check the file of a named secret and give its path to a host program that reads secrets only from files |
 
 ### 4.3 Entry points
 
@@ -91,7 +91,7 @@ Rules:
 - Trusted code = daemon + adapters on the host. Agents run only inside containers, receive a brief and a workspace copy, and return files in `/out`. They never hold forge credentials or the review-signing key.
 - **The daemon runs only from a maintainer-promoted ref** of this repository: a release tag (a maintainer-made tag on a `master` commit that passed CI), never the moving tip of the integration branch. Autonomous merges into DDF's integration branch therefore take effect only after a human tags a release.
 - V1 ships as one Go module (`internal/core`, `internal/adapters`, `internal/daemon`, `cmd/ddfd`, `cmd/ddf`; layout per the M2 plan) built into static binaries (`ddfd`, `ddf`) for linux and darwin on arm64 and amd64. Split only when a second consumer exists.
-- Stack: Go, toolchain pinned in `go.mod`, `CGO_ENABLED=0`; standard library first; an exhaustiveness analyzer for enum-like types runs as a required CI step; every dependency needs a recorded reason. Rationale and measurements: `docs/research/2026-11-runtime-and-language.md`; decision: `.ai/decisions.md` ADR 2 (2026-11-06). `internal/core/workspace` runs the `git` binary, so the control-plane image carries `git` (ADR 2 amendment, 2026-11-10).
+- Stack: Go, toolchain pinned in `go.mod`, `CGO_ENABLED=0`; standard library first; an exhaustiveness analyzer for enum-like types runs as a required CI step; every dependency needs a recorded reason. Rationale and measurements: `docs/research/2026-11-runtime-and-language.md`; decision: `.ai/decisions.md` ADR 2 (2026-11-06). `internal/core/workspace` runs the `git` binary, so the control-plane image carries `git` and, for `ssh://` remotes, the OpenSSH client (ADR 2 amendment, 2026-11-10).
 - Runtime model: hybrid. One long-lived control plane per host (`ddfd`, the store, the secrets) and a disposable per-task execution side (run containers, workspace copies) that is torn down when the task leaves the conveyor. Decision: `.ai/decisions.md` ADR 1 (2026-11-06); teardown record §4.5, recovery §9; full task-cell rules in Issue #33.
 
 ### 4.5 Store and intents
@@ -597,7 +597,7 @@ Post-review and rerun-checks never wait for the owner: without proof they are re
 
 ### 10.1 `forge-local`
 
-- Remote: any Git URL (`file://` bare repository or `ssh://`).
+- Remote: a `file://` bare repository or an `ssh://` repository. ssh uses one key and one pinned known_hosts per project from the secrets directory, only on the daemon host ([forge-local](../adapters/forge-local.md#ssh-credential)).
 - Tasks and requests: `ddf ask` or task files; allow-list = local operator.
 - Tasks, requests, answers, review projections and check results live in `forge-local`'s own storage: plain files in a directory of its own, never the DDF store and never through the `store` package, which no adapter imports (#43 decision 7). The file format is defined with plan Task 10.
 - The DDF store holds DDF's own canonical rows, signed reviews included, exactly as on any forge.
@@ -845,6 +845,7 @@ Answers, evidence and probe definitions: `docs/research/2026-11-m0-facts.md`; de
 - 2026-12-23 Issue #229: §5, §5.1, §9, §14, §14.2 — every documented behaviour without code has a milestone; children of a DECOMPOSE form a chain (see docs/concepts/lifecycle.md)
 - 2026-12-23 Issue #136: §5.2, §6.2, §7.1 — a raise of the class counts from R1 and R2 and with every review outcome; a raise to `sensitive` runs R2 again at `deep` before the merge (see docs/concepts/lifecycle.md#review)
 - 2026-12-23 Issue #270: §4.5, §5.2, §6.6, §7.2 — the merge gate refuses a head whose class asks for R2 at `deep` when the R2 review that counts was not run at `deep`; a review refusal stores the class of the head with the move to `review` (see docs/concepts/policy.md#merge-gate)
+- 2026-12-24 Issue #285: §4.2, §4.4, §10.1 — `forge-local` works with `ssh://` remotes through the OpenSSH client of the daemon host, with one key and one pinned known_hosts per project (see docs/adapters/forge-local.md#ssh-credential)
 - 2026-12-24 Issue #281: §5.2, §6.5, §8.3 — `.codex/` and `.cursor/` are forbidden paths at any depth too, like `.opencode/` and `.claude/` (see docs/concepts/policy.md#forbidden-paths)
 - 2026-12-24 Issue #278: §4.5, §5, §5.2, §6.7, §8.4, §14.2, §15 — wording corrected to what the code does, no rule changed: scope of the task key, limits of a repeated review and of watching the merge of a revert, when a raised class is stored, `revert` as a `{type}`, the runtime instance identifier, what §14.2 leaves out, the host risk (minors of #50)
 - 2026-12-24 Issue #280: §4.5 — the `intents` row states that an intent never holds a token, a key or a URL with a credential, and that its outcome holds the error class, never the error text
