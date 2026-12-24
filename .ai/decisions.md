@@ -1052,6 +1052,21 @@ Source: planner result of #226 (https://github.com/syllik/deep-dark-factory/issu
 
 - 2026-12-23 AGENT-DEFAULT: What does the rule 'only wire.go imports adapters' cover? → Non-test files under internal/daemon. cmd/ddfd is left out, because it will wire the host adapters for secrets, lock, clock and IDs. Task: #253.
 
+## 2026-12-24 Gaps of the send limit in the M3 plan (Issue #289)
+
+Source: planner result of #289 (https://github.com/syllik/deep-dark-factory/issues/289#issuecomment-8023531158). It makes the #286 entries on the send limit more precise and changes none of them.
+
+- 2026-12-24 AGENT-DEFAULT: What is the source for the bytes that a run sent? → A new event kind `sent`: the sidecar writes the running total before the first byte of each request goes out. The last total of the egress report counts. A total stays right when old log lines are lost and when a request gets no answer, which a sum over upstream events does not. Task: #289.
+- 2026-12-24 AGENT-DEFAULT: Where does the number go after the run? → Into the usage of the result and of the failure, and with it into the run record. Task 39 reads it there. Unknown bytes are stored as unknown, never as 0. Task: #289.
+- 2026-12-24 AGENT-DEFAULT: Is the egress report read before or after a cell is killed? → After the kill, and before the run is discarded and the cell destroyed. The report still answers after the kill, nothing can be added to it any more, and no cell runs on while a report is awaited. Task: #289.
+- 2026-12-24 AGENT-DEFAULT: How long is the final read of a report tried? → At most 3 times within 2 minutes in all, so that one short runtime error does not lose a run of hours and recovery stays bounded. Task: #289.
+- 2026-12-24 AGENT-DEFAULT: Which outcome does a run get whose report cannot be read? → The class `fatal` with a marker of its own, no result, no automatic repeat, and `needs-owner`. Without the marker the daemon could take it for a timeout or an invalid result, which are repeated once. Task: #289.
+- 2026-12-24 AGENT-DEFAULT: What wins when a run reached its send limit and is also past its timeout? → The send limit. Task 26 judges both markers before the timeout, because a timed-out run is repeated once and today the timeout is judged first. Task: #289.
+- 2026-12-24 AGENT-DEFAULT: Does the rule for a `security` pause hold only for recovery (Task 34)? → No, in normal operation too (point 3 item 4 and Task 30). Otherwise a run at its limit would be dropped and repeated after the pause. Task: #289.
+- 2026-12-24 AGENT-DEFAULT: What happens to a running row without a cell, or with a cell whose agent step never started? → It is discarded and repeated within the run budget, as today. In the first case there is nothing to read; in the second nothing was sent. Task: #289.
+- 2026-12-24 AGENT-DEFAULT: What counts as the spending limit of a subscription login? → Pay-as-you-go after the limit of the plan is switched off, as the owner list of the M3 plan already asks. An API key account is not required. The answer condition of M3-D4 stays. Task: #289.
+- 2026-12-24 AGENT-DEFAULT: Does the specification get a Changelog line? → No. The specification does not change; Task 2 of the M3 plan writes the send limit into it from point 1 of the plan. Task: #289.
+
 ## 2026-12-24 Protection of source code in the M3 plan (Issue #286)
 
 Source: planner result of #286 (https://github.com/syllik/deep-dark-factory/issues/286#issuecomment-8022399365).
