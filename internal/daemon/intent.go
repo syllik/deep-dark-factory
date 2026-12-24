@@ -262,14 +262,16 @@ func (f *ForgeWrites) PostReview(ctx context.Context, key model.TaskKey, r ports
 		})
 }
 
+// rerunArgs are the arguments of a rerun-checks intent. Checks holds, per failed
+// check name, the run number that the rerun replaces.
 type rerunArgs struct {
-	HeadSHA string   `json:"headSha"`
-	Checks  []string `json:"checks"`
+	HeadSHA string            `json:"headSha"`
+	Checks  map[string]uint64 `json:"checks"`
 }
 
 // RerunChecks reruns the checks of change head headSHA once
-// (rerun-checks); checks are the failed check names the rerun is for.
-func (f *ForgeWrites) RerunChecks(ctx context.Context, key model.TaskKey, headSHA string, checks []string) error {
+// (rerun-checks); checks are the failed runs the rerun is for (failedRuns).
+func (f *ForgeWrites) RerunChecks(ctx context.Context, key model.TaskKey, headSHA string, checks map[string]uint64) error {
 	return f.do(ctx, Write{Key: key, Op: model.IntentOperationRerunChecks, Args: rerunArgs{HeadSHA: headSHA, Checks: checks}, HeadSHA: headSHA},
 		func(ctx context.Context, mode ports.WriteMode) (WriteResult, error) {
 			return WriteResult{}, f.forge.RerunChecks(ctx, mode, headSHA)

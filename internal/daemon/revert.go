@@ -15,8 +15,9 @@ import (
 )
 
 // eventMergeCIRerun is the global event of the one automatic rerun of the
-// integration CI on a DDF merge commit; its Commits name that commit. It is
-// the persisted Rerun flag of lifecycle.RouteMergeCI.
+// integration CI on a DDF merge commit; its Commits name that commit and its
+// Checks the failed runs that were rerun. It is the persisted Rerun flag of
+// lifecycle.RouteMergeCI.
 const eventMergeCIRerun = "merge-ci-rerun"
 
 // mergeCommitAction is what the revert scan does with one mergeCommit.
@@ -58,7 +59,8 @@ type mergeCommit struct {
 //     so it never counts as a prior revert.
 //   - route: a merged change within lifecycle.RevertRedWindow before now with
 //     no paired stored revert change. Its checks are read and a red result
-//     is routed through lifecycle.RouteMergeCI.
+//     is routed through lifecycle.RouteMergeCI, unless it is still the
+//     result of the run that was rerun.
 //   - orphan revert: a merged change outside the window with no paired stored
 //     revert change, whose merge commit had the one rerun and whose task has
 //     a succeeded live revert intent of that commit created at or after the
@@ -283,8 +285,8 @@ func revertOf(reverts []model.Change, c model.Change) (model.Change, bool) {
 // revert (with the revert-red pause first when it is the second
 // DDF-attributed red within 24 h). Red after the rerun on the merge of a
 // revert change only pauses. The pause is set once per commit: a commit with a
-// pause-revert-red event never pauses again, so a resume holds. Green or
-// pending takes no action.
+// pause-revert-red event never pauses again, so a resume holds. Green, pending
+// or a red of the run that was rerun takes no action.
 func (e *Engine) routeMergeCommit(ctx context.Context, mc mergeCommit, now time.Time) error {
 	forge := e.deps.Forge
 	sha := mc.change.MergeSHA
@@ -292,13 +294,21 @@ func (e *Engine) routeMergeCommit(ctx context.Context, mc mergeCommit, now time.
 	if err != nil {
 		return err
 	}
-	required := e.settings.Profile.RequiredChecks
-	if checksPass(required, sha, checks) || len(failedChecks(required, sha, checks)) == 0 {
+	red := failedRuns(e.settings.Profile.RequiredChecks, sha, checks)
+	if len(red) == 0 {
 		return nil
 	}
 	events, err := e.deps.Store.ListEvents(ctx, "")
 	if err != nil {
 		return err
+	}
+	for _, ev := range events {
+		if ev.Type == eventMergeCIRerun && slices.Equal(ev.Commits, []string{sha}) {
+			dropOld(red, ev.Checks)
+		}
+	}
+	if len(red) == 0 {
+		return nil
 	}
 	has := func(typ string) bool {
 		return slices.ContainsFunc(events, func(ev model.Event) bool {
@@ -353,7 +363,7 @@ func (e *Engine) routeMergeCommit(ctx context.Context, mc mergeCommit, now time.
 			if err := forge.RerunChecks(ctx, e.settings.Mode, sha); err != nil {
 				return fmt.Errorf("rerun checks: %w", err)
 			}
-			if err := e.deps.Store.AppendEvent(ctx, model.Event{Type: eventMergeCIRerun, Commits: []string{sha}, At: now}); err != nil {
+			if err := e.deps.Store.AppendEvent(ctx, model.Event{Type: eventMergeCIRerun, Commits: []string{sha}, Checks: red, At: now}); err != nil {
 				return err
 			}
 			log.Info("merge commit red; checks rerun once")

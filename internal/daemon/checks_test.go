@@ -34,7 +34,7 @@ func (f *secondCheckForge) ReadChecks(ctx context.Context, head string) ([]ports
 	if err != nil || f.state == "" || len(cs) == 0 || !cs[0].Completed {
 		return cs, err
 	}
-	return append(slices.Clone(cs), ports.Check{Name: "verify", HeadSHA: head, Completed: f.state == "failed"}), nil
+	return append(slices.Clone(cs), ports.Check{Name: "verify", HeadSHA: head, Completed: f.state == "failed", Run: cs[0].Run}), nil
 }
 
 func (f *secondCheckForge) RerunChecks(ctx context.Context, mode ports.WriteMode, head string) error {

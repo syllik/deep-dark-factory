@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/syllik/deep-dark-factory/internal/core/lifecycle"
 	"github.com/syllik/deep-dark-factory/internal/core/model"
@@ -125,8 +127,13 @@ func (e *Engine) fix(ctx context.Context, it tickTask) error {
 	if err != nil {
 		return err
 	}
-	if failed := failedChecks(e.settings.Profile.RequiredChecks, head, checks); len(failed) > 0 {
-		br, err := batchBrief(it, model.RunPurposeCIFix, head, failed, nil, nil, answers)
+	// A red of the run that was rerun is like a check that is not completed.
+	red, _, err := e.newRed(ctx, t.Key, head, checks)
+	if err != nil {
+		return err
+	}
+	if len(red) > 0 {
+		br, err := batchBrief(it, model.RunPurposeCIFix, head, slices.Sorted(maps.Keys(red)), nil, nil, answers)
 		if err != nil {
 			return err
 		}

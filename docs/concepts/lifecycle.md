@@ -95,8 +95,8 @@ Rationale: [spec §8.3](../specs/2026-11-03-ddf-v1-design.md#83-workspaces-and-p
 
 ### ci
 
-- Required checks ([policy.md](policy.md#merge-gate) condition 5) run on the current head. For `forge-local` the daemon runs verify in a fresh container as CI. Every check of a required name must pass: a failed one next to a passed one is red, one that has not completed next to a passed one is pending. One rule serves `ci`, a revert change, a DDF merge commit and the merge gate. A forge adapter reports only the latest attempt of each check, so two checks of one name are two different checks.
-- One automatic rerun per head; pass-on-rerun is recorded as a flake. A test flaking in two changes → `needs-owner` quarantine proposal (never an auto-executed task) (not built: M4).
+- Required checks ([policy.md](policy.md#merge-gate) condition 5) run on the current head. For `forge-local` the daemon runs verify in a fresh container as CI. Every check of a required name must pass: a failed one next to a passed one is red, one that has not completed next to a passed one is pending. One rule serves `ci`, a revert change, a DDF merge commit and the merge gate. A forge adapter reports only the latest attempt of each check, so two checks of one name are two different checks. Every result names the number of its run; a later run of the same check has a greater number.
+- One automatic rerun per head. DDF stores the number of the run it reran, with the rerun. A failed result counts as the result of the rerun only when it comes from a newer run. An older one means wait, never a CI fix, a revert or a pause: for a head up to the CI wait ([Bounds](#bounds)), for a merge commit up to the end of its 24 h window. When the forge proved that it started no rerun of a head, the red result counts at once. A pass from a newer run is recorded as a flake. A test flaking in two changes → `needs-owner` quarantine proposal (never an auto-executed task) (not built: M4).
 - CI failure → Executor CI-fix attempt (bounded, see [Bounds](#bounds)).
 
 ### review
@@ -211,7 +211,7 @@ Rationale: [spec §9](../specs/2026-11-03-ddf-v1-design.md#9-notifications-failu
 | open change | the change is open at the intent's head; it is adopted | no change, or only one that is not open on another branch | the rest |
 | update change | the change has the new head or body | it has the old one | the rest |
 | post review | - | - | failed as `unproven` at once; the signed review in the store counts |
-| rerun checks | the head is no longer completed red | - | still red after 5 minutes: failed as `unproven`; it counts as the one rerun of the head |
+| rerun checks | a newer run of a check that was rerun is reported | - | no newer run after 5 minutes: failed as `unproven`; it counts as the one rerun of the head, and the old red result still means wait ([ci](#ci)) |
 | update branch | the open change's new head is exactly the clean merge of the integration branch into the old head | the change is open at the old head, and so is its branch | the rest |
 | merge | the forge reports the change merged at the intent's head, with a merge SHA on the integration branch | the change is at that head and not merged, and no commit with its patch-id is on the integration branch | the rest |
 | revert | an open change, not stored yet, is the exact reverse of the merge commit; it is stored | no such change. The task gets `needs-owner`: one revert write per merge commit. A revert branch without a change record may still be on the remote; the owner reason says so | the rest |
@@ -223,7 +223,7 @@ Rationale: [spec §9](../specs/2026-11-03-ddf-v1-design.md#9-notifications-failu
   - Every error while a revision is published sets `needs-owner` (`publish failed`), because the patch is not stored (#146). Reconciliation then resolves a pending intent and adopts an opened change, but the flag stays.
   - After `needs-owner` for a merge without proof, a later proof stores the merge SHA, but the CI of that commit is watched only once the owner brings the task to `done`. A store error between a resolved open-change intent and the record of the change leaves the task with `needs-owner` (`publish failed`) and no stored change.
   - A merge that landed while the forge still reports the change as open is not taken as merged: its merge commit is not watched and the task gets `needs-owner`. For the merge of a revert the task has that flag already, so only the log names the held intent.
-  - A merge commit without any check result is neither rerun nor reverted, and nobody is told. `forge-local` starts the check before it reports the merge, so this can happen only on a forge whose own CI starts none; the adapter for such a forge has to close this gap.
+  - A merge commit without any check result is neither rerun nor reverted, and nobody is told. `forge-local` starts the check before it reports the merge, so this can happen only on a forge whose own CI starts none; the adapter for such a forge has to close this gap. The same holds for a merge commit whose rerun gives no newer result within the 24 h window.
 
 V1 has no run leases: the instance lock and recovery by label cover restarts ([spec §4.5](../specs/2026-11-03-ddf-v1-design.md#45-store-and-intents)). Rationale: [spec §4.5](../specs/2026-11-03-ddf-v1-design.md#45-store-and-intents), [spec §9](../specs/2026-11-03-ddf-v1-design.md#9-notifications-failures-and-recovery), [spec §4.1](../specs/2026-11-03-ddf-v1-design.md#41-core-no-network-no-forge-no-provider).
 

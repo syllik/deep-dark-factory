@@ -48,7 +48,7 @@ func TestEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read checks: %v", err)
 	}
-	wantCheck(t, checks, head, true, true)
+	wantCheck(t, checks, head, true, true, 1)
 
 	if err := forge.PostReview(ctx, ports.WriteModeLive, ports.ReviewPost{
 		ChangeID: change.ID, HeadSHA: head, Reviewer: ports.Identity{ID: "rev-a", Name: "Reviewer A"},
