@@ -1,11 +1,16 @@
 // Package file is the secrets-file adapter of spec §4.2: it implements
-// ports.Secrets over one directory that holds one file per secret. A
-// subscription token is one more file with no special case.
+// ports.Secrets and ports.SecretFiles over one directory that holds one file
+// per secret. A subscription token is one more file with no special case.
 //
 // The directory must have mode 0700, each file 0600, and both must belong to
 // the effective user of the daemon (spec §8.1). Stricter modes are refused
 // too. Type, mode and owner are checked on the open descriptors on every
-// Read, and nothing is cached, so a renewed secret needs no restart.
+// Read and File, and nothing is cached, so a renewed secret needs no restart.
+//
+// File gives a host program that reads a secret only from a file the path of
+// that file. It is a check before use: it reads no content, and between the
+// check and the open by that program only the daemon user or root can change
+// the file.
 //
 // To replace a secret, write a new 0600 file next to it and rename it over
 // the old one. Never rewrite it in place: a reader could see half a value.

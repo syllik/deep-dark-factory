@@ -201,12 +201,19 @@ func (p Projects) check() error {
 // remoteKey returns the comparison key of a local remote. A path with ".." is
 // not cleaned, because a symlink can make it name another directory. "?" and
 // "#" are part of the path for git but not for url.Parse, so they are looked
-// for in raw.
+// for in raw. For an ssh URL the letter case of the host and port 22 make no
+// difference; the user does, because it can select another repository.
 func remoteKey(raw string) string {
 	if strings.HasPrefix(raw, "file:///") && !strings.ContainsAny(raw, "?#") {
 		u, err := url.Parse(raw)
 		if err == nil && !slices.Contains(strings.Split(u.Path, "/"), "..") {
 			return path.Clean(u.Path)
+		}
+	}
+	if strings.HasPrefix(raw, "ssh://") && !strings.ContainsAny(raw, "?#%") {
+		if u, err := url.Parse(raw); err == nil && u.Host != "" {
+			host := strings.TrimSuffix(strings.ToLower(u.Host), ":22")
+			return "ssh://" + u.User.String() + "@" + host + strings.TrimRight(u.Path, "/")
 		}
 	}
 	return strings.TrimRight(raw, "/")

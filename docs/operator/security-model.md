@@ -51,6 +51,8 @@ From [spec §8](../specs/2026-11-03-ddf-v1-design.md#8-identity-secrets-and-isol
 | forge-local SSH deploy key and pinned known_hosts (one per `ssh://` project, [forge-local](../adapters/forge-local.md#ssh-credential)) | same | never |
 | Agent CLI tokens and provider keys | same | yes, only the routed adapter's credential: a subscription token that cannot be proxied (accepted risk below), or for a pay-per-token provider entry the per-run token from the credential source, never the real key; the operator does not load such a key until the per-run token implementation of the credential source exists ([accepted risks](#accepted-risks)) |
 
+The forge-local SSH key is used only by ssh on the daemon host, which accepts only the pinned host key and reads no other configuration, agent or key; process lists show the path of the key, never the key.
+
 Run logs are written with secrets redacted by pattern and by loaded secret values (§8.4). The journal records the App, permission set and token expiry per action, never the token.
 
 ## Kill switch

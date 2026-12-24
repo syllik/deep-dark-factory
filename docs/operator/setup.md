@@ -83,10 +83,17 @@ All secrets live in the read-only `secrets` mount (macOS colima profile: `~ddf/.
 | GitHub App private keys (`worker`, `review-correctness`, `review-security`) | token broker on the host | never |
 | Review-signing key (Ed25519 private key) | daemon only | never |
 | Telegram bot token | `notify-telegram` | never |
-| forge-local SSH deploy key and pinned known_hosts (one per `ssh://` project, [forge-local](../adapters/forge-local.md#ssh-credential)) | the daemon's git on the host (forge-local, `ssh://` remotes only) | never |
+| forge-local SSH deploy key `ssh-key.<project id>` and pinned known_hosts `ssh-known-hosts.<project id>` (one of each per `ssh://` project, [forge-local](../adapters/forge-local.md#ssh-credential)) | the daemon's git on the host (forge-local, `ssh://` remotes only) | never |
 | Agent CLI tokens and provider keys | agent adapters | yes, only the routed adapter's credential: a subscription token that cannot be proxied, an accepted risk ([security-model.md](security-model.md#accepted-risks)), or for a pay-per-token provider entry the per-run token from the credential source, never the real key; the operator does not load such a key until the per-run token implementation of the credential source exists ([accepted risks](security-model.md#accepted-risks)) |
 
-Exact file names are fixed by `ddf setup` in M5.
+For an `ssh://` project:
+
+- Use a key without a passphrase. On the server allow it for this repository only: a deploy key, or an `authorized_keys` entry with `restrict` and a forced command. A key of a normal account opens every repository of that account.
+- Take the host key from the server itself, or compare its fingerprint over another way. Never trust `ssh-keyscan` alone. For a port other than 22 the known_hosts entry starts with `[host]:port`.
+- The paths of both files and of the ssh program may hold only letters, digits and `/` `.` `_` `-` `+` `@`.
+- To replace a file, write a new one with mode 0600 next to it and rename it over the old one.
+
+The names of the other files are fixed by `ddf setup` in M5.
 
 ## M0 recipe
 

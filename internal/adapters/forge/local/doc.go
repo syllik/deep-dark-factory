@@ -7,8 +7,8 @@
 // inbox ingestion, the task-side forge methods, the verify check of each
 // head, the update of a change branch from its base, the compare-and-swap
 // merge pinned to the change head (spec §6.6) and revert. It runs git only
-// through the core's git.Runner, in the daemon's clean clone of the remote,
-// pushes only through one lease helper, and runs verify only in a sandbox
-// cell through the core's local gate. It starts no goroutine; every write
-// goes through one write-mode guard first.
+// through the core's git.Runner, in the daemon's clean clone of the file:// or
+// ssh:// remote, pushes only through one lease helper, and runs verify only in
+// a sandbox cell through the core's local gate. It starts no goroutine; every
+// write goes through one write-mode guard first.
 package local

@@ -365,3 +365,65 @@ func TestRead_ErrorsHoldNoValueOrPath(t *testing.T) {
 		})
 	}
 }
+
+func TestFile_ReturnsPath(t *testing.T) {
+	dir := secretsDir(t)
+	want := filepath.Join(dir, secretName)
+	for _, content := range []string{value, strings.Repeat("a", file.MaxSize)} {
+		writeFile(t, want, content, 0o600)
+		if got, err := newSecrets(t, dir).File(context.Background(), secretName); err != nil || got != want {
+			t.Errorf("File = %q, %v; want %q", got, err, want)
+		}
+	}
+}
+
+func TestFile_Refuses(t *testing.T) {
+	for _, tt := range []struct {
+		name   string
+		secret string
+		want   error
+		make   func(t *testing.T, dir, path string)
+	}{
+		{"missing file", secretName, file.ErrNotFound, func(*testing.T, string, string) {}},
+		{"mode 0644", secretName, file.ErrUnsafe, func(t *testing.T, _, path string) { writeFile(t, path, value, 0o644) }},
+		{"mode 0640", secretName, file.ErrUnsafe, func(t *testing.T, _, path string) { writeFile(t, path, value, 0o640) }},
+		{"mode 0400", secretName, file.ErrUnsafe, func(t *testing.T, _, path string) { writeFile(t, path, value, 0o400) }},
+		{"symlink", secretName, file.ErrUnsafe, func(t *testing.T, dir, path string) {
+			writeFile(t, filepath.Join(dir, "good"), value, 0o600)
+			symlink(t, "good", path)
+		}},
+		{"directory", secretName, file.ErrUnsafe, func(t *testing.T, _, path string) { makeDir(t, path, 0o700) }},
+		{"FIFO", secretName, file.ErrUnsafe, func(t *testing.T, _, path string) {
+			if err := syscall.Mkfifo(path, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"empty file", secretName, file.ErrEmpty, func(t *testing.T, _, path string) { writeFile(t, path, "", 0o600) }},
+		{"too large", secretName, file.ErrTooLarge, func(t *testing.T, _, path string) {
+			writeFile(t, path, strings.Repeat("a", file.MaxSize+1), 0o600)
+		}},
+		{"directory mode 0755", secretName, file.ErrUnsafe, func(t *testing.T, dir, path string) {
+			writeFile(t, path, value, 0o600)
+			chmod(t, dir, 0o755)
+		}},
+		{"bad name", "../" + secretName, file.ErrInvalidName, func(*testing.T, string, string) {}},
+		{"name of 65 characters", strings.Repeat("a", 65), file.ErrInvalidName, func(*testing.T, string, string) {}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := secretsDir(t)
+			tt.make(t, dir, filepath.Join(dir, secretName))
+			got, err := newSecrets(t, dir).File(context.Background(), tt.secret)
+			if got != "" {
+				t.Errorf("File returned %q with an error", got)
+			}
+			wantRefusal(t, ports.Secret{}, err, tt.want, dir)
+		})
+	}
+	t.Run("cancelled context", func(t *testing.T) {
+		dir := secretsDir(t)
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		_, err := newSecrets(t, dir).File(ctx, secretName)
+		wantRefusal(t, ports.Secret{}, err, context.Canceled, dir)
+	})
+}

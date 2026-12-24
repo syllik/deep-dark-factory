@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/syllik/deep-dark-factory/internal/adapters/sandbox/fake"
+	"github.com/syllik/deep-dark-factory/internal/adapters/secrets/file"
 	"github.com/syllik/deep-dark-factory/internal/core/config"
 	"github.com/syllik/deep-dark-factory/internal/core/model"
 	"github.com/syllik/deep-dark-factory/internal/core/ports"
@@ -333,4 +334,118 @@ func TestDaemon_RecoverWithoutLock(t *testing.T) {
 	if err := d.Recover(context.Background()); err == nil {
 		t.Error("Recover without a Lock succeeded, want error")
 	}
+}
+
+// fileSecrets reads values from the fake and files from a secrets directory.
+type fileSecrets struct {
+	ports.Secrets
+	ports.SecretFiles
+}
+
+// overSSH makes the project of e an ssh one, on a port where nothing
+// listens, with both credential files in a real secrets directory. It
+// returns the paths of the key and the known_hosts file.
+func (e *wireEnv) overSSH(t *testing.T) (key, known string) {
+	t.Helper()
+	ssh, err := exec.LookPath("ssh")
+	if err != nil {
+		t.Fatalf("ssh not found: %v", err)
+	}
+	dir := filepath.Join(t.TempDir(), "secrets")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	key, known = filepath.Join(dir, "ssh-key.demo"), filepath.Join(dir, "ssh-known-hosts.demo")
+	for _, p := range []string{key, known} {
+		if err := os.WriteFile(p, []byte("test-secret-file\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	files, err := file.New(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.ports.Secrets = fileSecrets{e.ports.Secrets, files}
+	e.cfg.SSHPath = ssh
+	projects := string(readTestdata(t, "projects.yaml"))
+	e.cfg.ProjectsYAML = []byte(strings.ReplaceAll(projects, "REMOTE_URL", "ssh://git@127.0.0.1:1/srv/demo.git"))
+	return key, known
+}
+
+func TestOpen_SSHRefusedBeforeStore(t *testing.T) {
+	chmod := func(t *testing.T, p string) {
+		if err := os.Chmod(p, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	remove := func(t *testing.T, p string) {
+		if err := os.Remove(p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	link := func(t *testing.T, p string) {
+		if err := os.Rename(p, p+".real"); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(p+".real", p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const keyName, knownName = "ssh-key.demo", "ssh-known-hosts.demo"
+	for _, tc := range []struct {
+		name   string
+		want   []string
+		mutate func(t *testing.T, e *wireEnv, key, known string)
+	}{
+		{"key missing", []string{keyName, "not found"}, func(t *testing.T, _ *wireEnv, key, _ string) { remove(t, key) }},
+		{"key with mode 0644", []string{keyName, "mode"}, func(t *testing.T, _ *wireEnv, key, _ string) { chmod(t, key) }},
+		{"key is a symlink", []string{keyName, "type"}, func(t *testing.T, _ *wireEnv, key, _ string) { link(t, key) }},
+		{"known_hosts missing", []string{knownName, "not found"}, func(t *testing.T, _ *wireEnv, _, known string) { remove(t, known) }},
+		{"known_hosts with mode 0644", []string{knownName, "mode"}, func(t *testing.T, _ *wireEnv, _, known string) { chmod(t, known) }},
+		{"known_hosts is a symlink", []string{knownName, "type"}, func(t *testing.T, _ *wireEnv, _, known string) { link(t, known) }},
+		{"empty ssh path", []string{"ssh", "path"}, func(_ *testing.T, e *wireEnv, _, _ string) { e.cfg.SSHPath = "" }},
+		{"relative ssh path", []string{"ssh", "path"}, func(_ *testing.T, e *wireEnv, _, _ string) { e.cfg.SSHPath = "ssh" }},
+		{"secrets port without files", []string{"secrets port"}, func(_ *testing.T, e *wireEnv, _, _ string) {
+			e.ports.Secrets = e.ports.Secrets.(fileSecrets).Secrets
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newWireEnv(t)
+			key, known := e.overSSH(t)
+			tc.mutate(t, e, key, known)
+			d, err := daemon.Open(context.Background(), e.cfg, e.ports)
+			if err == nil {
+				_ = d.Close() // the test fails anyway; release the store
+				t.Fatal("Open succeeded, want an error")
+			}
+			for _, w := range tc.want {
+				if !strings.Contains(err.Error(), w) {
+					t.Errorf("Open error %q lacks %q", err, w)
+				}
+			}
+			if strings.Contains(err.Error(), filepath.Dir(key)) {
+				t.Errorf("Open error %q shows the secrets directory", err)
+			}
+			if _, err := os.Stat(e.cfg.StorePath); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("store file stat = %v, want not created", err)
+			}
+		})
+	}
+	// With good files Open gets past the store to the first clone.
+	t.Run("good files", func(t *testing.T) {
+		e := newWireEnv(t)
+		e.overSSH(t)
+		d, err := daemon.Open(context.Background(), e.cfg, e.ports)
+		if err == nil {
+			_ = d.Close() // the test fails anyway; release the store
+			t.Fatal("Open reached a server that does not exist")
+		}
+		var ce *git.CommandError
+		if !errors.As(err, &ce) {
+			t.Errorf("Open = %v, want the CommandError of the clone", err)
+		}
+		if _, err := os.Stat(e.cfg.StorePath); err != nil {
+			t.Errorf("store file: %v", err)
+		}
+	})
 }

@@ -111,6 +111,11 @@ func TestOpen_RefusesUnsupportedRemote(t *testing.T) {
 		name, url string
 	}{
 		{"ssh", "ssh://h/r.git"},
+		{"ssh with a password", "ssh://u:test-secret-p@h/r.git"},
+		{"ssh option as host", "ssh://u@-oProxyCommand=x/r.git"},
+		{"ssh with a query", "ssh://u@h/r.git?x"},
+		{"ssh home path", "ssh://u@h/~/r.git"},
+		{"scp form", "u@h:r.git"},
 		{"http", "http://h/r.git"},
 		{"relative path", "relative/r.git"},
 		{"plain absolute path", "/srv/r.git"},

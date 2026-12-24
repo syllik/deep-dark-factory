@@ -22,6 +22,7 @@ const stderrLimit = 2048
 type Runner struct {
 	gitPath  string
 	stateDir string
+	ssh      *SSH // nil: no ssh remote; set by WithSSH only
 }
 
 // CommandError is a git run that exited non-zero.
