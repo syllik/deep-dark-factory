@@ -1052,6 +1052,19 @@ Source: planner result of #226 (https://github.com/syllik/deep-dark-factory/issu
 
 - 2026-12-23 AGENT-DEFAULT: What does the rule 'only wire.go imports adapters' cover? → Non-test files under internal/daemon. cmd/ddfd is left out, because it will wire the host adapters for secrets, lock, clock and IDs. Task: #253.
 
+## 2026-12-24 Cut egress report and unavailable runtime in the M3 plan (Issue #292)
+
+Source: planner result of #292 (https://github.com/syllik/deep-dark-factory/issues/292#issuecomment-8023872752). It makes the #289 entries on the egress report more precise: they hold for a runtime that answers.
+
+- 2026-12-24 AGENT-DEFAULT: When is 0 bytes sent a known number? → Only when the last total of the egress report is 0. Every sidecar event carries the running total, and the first one, with total 0, is written before the sidecar serves. So the newest line is enough, and no sign of a complete report is needed. Task: #292.
+- 2026-12-24 AGENT-DEFAULT: What is a report without any total? → A report that cannot be read, with the same marker, `fatal` and unknown bytes. The first event is written before the agent step starts, so a missing total means lost lines, and a `send-limit` event may be lost with them. Task: #292.
+- 2026-12-24 AGENT-DEFAULT: Which outcome does a run get when the container runtime does not answer? → None. The row stays `running`, the task gets no flag, and the run is taken up when the runtime answers again, without a restart of the daemon. Otherwise one outage would flag every run in flight. Task: #292.
+- 2026-12-24 AGENT-DEFAULT: What happens after a kill that fails? → It has the bound of the final read, 3 tries within 2 minutes. Then the run has no outcome, no read decides one, the daemon sets `runtime` and tries the kill again at every tick. The deadlines in the cell and in the sidecar still hold. Task: #292.
+- 2026-12-24 AGENT-DEFAULT: Does a failed kill get an error and a pause reason of its own? → No. The runner returns the same error as for a runtime that does not answer, and the reason is `runtime`: a runtime that cannot stop a cell is not usable. Task: #292.
+- 2026-12-24 AGENT-DEFAULT: When does `runtime` lift? → As before after the checks pass, and only when no run without an outcome and no failed kill is left. A resume by the owner does not remove the cause, so the next tick sets the reason again. Task: #292.
+- 2026-12-24 AGENT-DEFAULT: Does an unreadable egress report get a requeue row of its own? → No. It is a cause of its own in the row of a failed run, and its record says that the bytes sent are unknown. The provider limit of D19 and an item left `unassessed` twice, which had no row, join that row too. Task: #292.
+- 2026-12-24 AGENT-DEFAULT: Does the specification change now? → No. Task 2 of the M3 plan writes the rule from the table of spec lines, so there is no Changelog line either. Task: #292.
+
 ## 2026-12-24 Gaps of the send limit in the M3 plan (Issue #289)
 
 Source: planner result of #289 (https://github.com/syllik/deep-dark-factory/issues/289#issuecomment-8023531158). It makes the #286 entries on the send limit more precise and changes none of them.
