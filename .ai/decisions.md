@@ -1146,6 +1146,21 @@ This section replaces two statements of the #269 section: that only the git call
 - 2026-12-24 AGENT-DEFAULT: Where does the scan of binary hunks check the context? → At every hunk header line, not at every line. The longest work between two checks is one pass over a patch of at most 64 MiB, and an ordinary patch pays nothing. Task: #274.
 - 2026-12-24 AGENT-DEFAULT: Where is a raw # in a local remote refused? → In forge-local when it opens the project, together with every raw ?, with the same test that the duplicate check uses. The config loader still accepts the value and compares it as written, so its behaviour does not change. Task: #274.
 
+## 2026-12-24 Stop ssh after every git call (Issue #293)
+
+Source: planner result of #293 (https://github.com/syllik/deep-dark-factory/issues/293#issuecomment-8024103188).
+
+This section narrows the #247 entry on the parents of the secrets directory: that another user cannot supply content holds for Read, not for a file that a host program opens by its path.
+
+- 2026-12-24 AGENT-DEFAULT: When is the process group of git killed? → After every call that started the program, also after a success and after ssh -G. cmd.Run hides a child that still holds an output when git itself failed, and after a success nothing of the group should be alive. Task: #293.
+- 2026-12-24 AGENT-DEFAULT: How is a foreign process group protected from the kill, when the leader is already reaped? → The group is killed only when no process has the number of the leader. The system does not give out the number while a member of the group is left, so a process that has it means that the group is gone. A reuse between the two calls, or a new leader that has already ended while its group lives, stays possible in theory and is accepted. A kill before the reap needs a call that the standard library does not export. Task: #293.
+- 2026-12-24 AGENT-DEFAULT: What happens with an error of the kill? → It is dropped. ESRCH means that nothing is left, and macOS returns EPERM for a group of zombies. Reported, it could turn a successful push into one with an unknown outcome. An error joined to a failed git was not visible before either. Task: #293.
+- 2026-12-24 AGENT-DEFAULT: Is the wait of 5 seconds after an early end of git made shorter? → No. It is the wait that already exists for the output of git. A shorter way needs its own wait logic instead of cmd.Run. Task: #293.
+- 2026-12-24 AGENT-DEFAULT: Do Run without ssh and RunLimited get a process group too? → No. They allow only the file transport and start no ssh, so no server can hold a process there. Task: #293.
+- 2026-12-24 AGENT-DEFAULT: Are the parent directories of the secrets directory checked at start? → No, the condition is documented. A check would have to follow symlinks such as /var on macOS, accept sticky directories such as /tmp on Linux, where tests keep their files, and it would still miss a macOS ACL and the host side of a container mount. In the target layout of the macOS profile the directory is inside a private home with mode 700. Task: #293.
+- 2026-12-24 AGENT-DEFAULT: Is a sticky directory such as /tmp an allowed parent? → No, not by the documented condition. Others cannot replace an entry of the daemon user there, but the simple rule is easier to follow and is stricter. Task: #293.
+- 2026-12-24 AGENT-DEFAULT: Which other documents state the condition or the guarantee? → Only forge-local.md, which describes the check of the files and the time limits. security-model.md states neither and links to that section. The specification does not change. Task: #293.
+
 ## 2026-12-24 ssh:// remotes in forge-local (Issue #285)
 
 Source: planner result of #285 (https://github.com/syllik/deep-dark-factory/issues/285#issuecomment-8022611727).

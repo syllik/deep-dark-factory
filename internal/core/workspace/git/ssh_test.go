@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -446,40 +447,94 @@ func noLocks(t *testing.T, dir string) {
 	}
 }
 
-// A process of the group that ignores SIGTERM and holds stderr is killed.
+// TestSSH_StopKillsGroup has a child of git that ignores SIGTERM. Only
+// processes of the group hold the FIFO alive open for writing, so its reader
+// ends when none is left.
 func TestSSH_StopKillsGroup(t *testing.T) {
-	dir := t.TempDir()
-	alive := filepath.Join(dir, "alive")
-	if err := syscall.Mkfifo(alive, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	p := filepath.Join(dir, "git")
-	writeFile(t, p, "#!/bin/sh\ncase \"$*\" in *' version') exec '"+gitPath(t)+"' \"$@\";; esac\n"+
-		"(trap '' TERM; exec sleep 600) 3>'"+alive+"' &\nwait\n", 0o755)
-	r, err := git.NewRunner(t.Context(), p, filepath.Join(dir, "state"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	r = withSSH(t, r, git.SSH{
-		Path:    sshserver.Client(t),
-		Files:   func(context.Context) (string, string, error) { return "/s/key", "/s/known", nil },
-		Timeout: 2 * time.Second, CloneTimeout: time.Minute,
-	})
-	ended := make(chan error, 1)
-	go func() {
-		_, err := os.ReadFile(alive) // ends when no process holds the FIFO
-		ended <- err
-	}()
-	if _, err := r.RunRemote(t.Context(), dir, "fetch"); !errors.Is(err, git.ErrRemoteTimeout) {
-		t.Errorf("RunRemote = %v, want ErrRemoteTimeout", err)
-	}
-	select {
-	case err := <-ended:
-		if err != nil {
-			t.Error(err)
-		}
-	case <-time.After(10 * time.Second):
-		t.Error("a process of the group is still alive")
+	const noOutput = ">/dev/null 2>&1"
+	for _, tt := range []struct {
+		name     string
+		redirect string // of the child
+		end      string // of the fake git
+		limit    time.Duration
+		wantErr  error
+		wantCode int // of a CommandError, 0 for none
+		wantText string
+		wantOut  string
+	}{
+		{name: "time limit", end: "wait", limit: 2 * time.Second, wantErr: git.ErrRemoteTimeout},
+		{name: "exit 1, child holds stderr", end: "echo 'Permission denied (publickey).' >&2; exit 1",
+			limit: time.Minute, wantCode: 1, wantText: "the server refused the key"},
+		{name: "ended by a signal, child holds stderr", end: "kill -KILL $$", limit: time.Minute, wantCode: -1},
+		{name: "exit 1, child holds no output", redirect: noOutput, end: "exit 1", limit: time.Minute, wantCode: 1},
+		{name: "exit 0, child holds stderr", end: "exit 0", limit: time.Minute, wantErr: exec.ErrWaitDelay},
+		{name: "exit 0, child holds no output", redirect: noOutput, end: "echo out; exit 0", limit: time.Minute, wantOut: "out\n"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			alive, ready := filepath.Join(dir, "alive"), filepath.Join(dir, "ready")
+			for _, p := range []string{alive, ready} {
+				if err := syscall.Mkfifo(p, 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			p := filepath.Join(dir, "git")
+			writeFile(t, p, "#!/bin/sh\ncase \"$*\" in *' version') exec '"+gitPath(t)+"' \"$@\";; esac\n"+
+				"exec 3>'"+alive+"'\n"+
+				"(trap '' TERM; echo ready >'"+ready+"'; exec sleep 60) "+tt.redirect+" &\n"+
+				"read x <'"+ready+"'\n"+tt.end+"\n", 0o755)
+			r, err := git.NewRunner(t.Context(), p, filepath.Join(dir, "state"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			r = withSSH(t, r, git.SSH{
+				Path:    sshserver.Client(t),
+				Files:   func(context.Context) (string, string, error) { return "/s/key", "/s/known", nil },
+				Timeout: tt.limit, CloneTimeout: time.Minute,
+			})
+			// Only now: a script written while another row starts a process
+			// can fail with "text file busy" on Linux.
+			t.Parallel()
+
+			ended := make(chan error, 1)
+			go func() {
+				_, err := os.ReadFile(alive)
+				ended <- err
+			}()
+			start := time.Now()
+			out, err := r.RunRemote(t.Context(), dir, "fetch")
+			if d := time.Since(start); d >= 15*time.Second {
+				t.Errorf("RunRemote took %s", d)
+			}
+			code := 0
+			var ce *git.CommandError
+			if errors.As(err, &ce) {
+				code = ce.ExitCode
+			}
+			if (ce != nil) != (tt.wantCode != 0) || code != tt.wantCode {
+				t.Errorf("RunRemote = %v, exit code %d, want exit code %d", err, code, tt.wantCode)
+			}
+			if tt.wantCode == 0 && !errors.Is(err, tt.wantErr) {
+				t.Errorf("RunRemote = %v, want %v", err, tt.wantErr)
+			}
+			if tt.wantErr != git.ErrRemoteTimeout && errors.Is(err, git.ErrRemoteTimeout) {
+				t.Errorf("RunRemote = %v, want no ErrRemoteTimeout", err)
+			}
+			if tt.wantText != "" && (err == nil || !strings.Contains(err.Error(), tt.wantText)) {
+				t.Errorf("RunRemote = %v, want the text %q", err, tt.wantText)
+			}
+			if string(out) != tt.wantOut {
+				t.Errorf("output = %q, want %q", out, tt.wantOut)
+			}
+			select {
+			case err := <-ended:
+				if err != nil {
+					t.Error(err)
+				}
+			case <-time.After(10 * time.Second):
+				t.Error("a process of the group is still alive")
+			}
+		})
 	}
 }
 
