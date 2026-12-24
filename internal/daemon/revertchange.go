@@ -270,7 +270,8 @@ func (s *revertStep) syncs(ctx context.Context) ([]model.Intent, error) {
 }
 
 // checks reads the checks of the head: green goes on, the first red reruns
-// once, a second red and the end of the CI wait go to the owner.
+// once, a red of a newer run and the end of the CI wait go to the owner. A red
+// of the run that was rerun waits.
 func (s *revertStep) checks(ctx context.Context) (bool, error) {
 	e, head := s.e, s.revert.HeadSHA
 	if e.deps.Checks != nil {
@@ -283,23 +284,22 @@ func (s *revertStep) checks(ctx context.Context) (bool, error) {
 		return false, err
 	}
 	required := e.settings.Profile.RequiredChecks
-	failed := failedChecks(required, head, checks)
+	red, rerun, err := e.newRed(ctx, s.task.Key, head, checks)
+	if err != nil {
+		return false, err
+	}
 	switch {
-	case len(failed) > 0:
-		reruns, err := e.headReruns(ctx, s.task.Key, head)
-		if err != nil {
-			return false, err
-		}
-		if len(reruns) > 0 {
+	case len(red) > 0:
+		if rerun {
 			return s.stop(ctx, "checks red after one rerun")
 		}
-		if err := e.intents.Forge(e.deps.Forge).RerunChecks(ctx, s.task.Key, head, failed); err != nil {
+		if err := e.intents.Forge(e.deps.Forge).RerunChecks(ctx, s.task.Key, head, red); err != nil {
 			return false, err
 		}
-		s.log("required check of the revert change red; checks rerun once", "checks", failed)
+		s.log("required check of the revert change red; checks rerun once", "checks", red)
 		return false, nil
 	case checksPass(required, head, checks):
-		return true, s.recordFlakes(ctx)
+		return true, s.recordFlakes(ctx, checks)
 	case s.revert.CISince == nil:
 		return s.stop(ctx, "revert change has no ci wait start")
 	}
@@ -315,7 +315,7 @@ func (s *revertStep) checks(ctx context.Context) (bool, error) {
 
 // recordFlakes records the flakes of the head once: the step sees a green
 // head again on every tick until it is merged.
-func (s *revertStep) recordFlakes(ctx context.Context) error {
+func (s *revertStep) recordFlakes(ctx context.Context, checks []ports.Check) error {
 	flakes, err := s.e.deps.Store.ListFlakes(ctx, s.task.Key)
 	if err != nil {
 		return err
@@ -323,7 +323,7 @@ func (s *revertStep) recordFlakes(ctx context.Context) error {
 	if slices.ContainsFunc(flakes, func(f store.Flake) bool { return f.ChangeID == s.revert.ID && f.HeadSHA == s.revert.HeadSHA }) {
 		return nil
 	}
-	return s.e.recordFlakes(ctx, s.task.Key, s.revert, s.revert.HeadSHA)
+	return s.e.recordFlakes(ctx, s.task.Key, s.revert, s.revert.HeadSHA, checks)
 }
 
 // review routes the latest stored review of the change and goes on only when

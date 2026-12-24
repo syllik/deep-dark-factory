@@ -373,11 +373,12 @@ func crashRows() []crashRow {
 			name: "rerun-checks", op: model.IntentOperationRerunChecks, snapshot: string(ci), port: faults.PortForge, method: "RerunChecks",
 			exits: []int{1, 0},
 			cells: [6]crashCell{
-				{ticks: 1, end: crashGoes(fixing, in(crashUnproven), crashCounts{ChecksDone: 1})},
+				{ticks: 1, end: crashGoes(ci, in(crashUnproven), crashCounts{ChecksDone: 1})},
 				{ticks: 1, end: crashGoes(review, in(crashOK), flaked)},
 				{ticks: 1, end: crashGoes(review, in(crashOK), flaked)},
-				// The failed intent counts as the one rerun of the head.
-				{ticks: 1, end: crashGoes(fixing, in(crashUnproven), crashCounts{ChecksDone: 1})},
+				// The failed intent counts as the one rerun of the head, and the old red
+				// means wait.
+				{ticks: 1, end: crashGoes(ci, in(crashUnproven), crashCounts{ChecksDone: 1})},
 				{ticks: 1, end: crashGoes(review, in(crashOK), flaked)},
 				{held: held(crashGoes(ci, in(crashPending), crashCounts{Reruns: 1, ChecksDone: 1})),
 					ticks: 1, end: crashGoes(review, in(crashOK), flaked)},
@@ -453,11 +454,12 @@ func crashRows() []crashRow {
 			name: "rerun-checks of a revert", op: model.IntentOperationRerunChecks, snapshot: crashSnapshotReverted, port: faults.PortForge, method: "RerunChecks",
 			script: approve, exits: []int{1, 0},
 			cells: [6]crashCell{
-				{ticks: 1, end: crashLeft(crashWaits(in(crashUnproven), revertRed), redTwice)},
+				{ticks: 1, end: crashWaits(in(crashUnproven), revertRed)},
 				{ticks: 1, end: crashWaits(in(crashOK), revertGreen)},
 				{ticks: 1, end: crashWaits(in(crashOK), revertGreen)},
-				// The failed intent counts as the one rerun of the head.
-				{ticks: 1, end: crashLeft(crashWaits(in(crashUnproven), revertRed), redTwice)},
+				// The failed intent counts as the one rerun of the head, and the old red
+				// means wait.
+				{ticks: 1, end: crashWaits(in(crashUnproven), revertRed)},
 				{ticks: 1, end: crashWaits(in(crashOK), revertGreen)},
 				{held: held(crashWaits(in(crashPending), revertRerun)),
 					ticks: 1, end: crashWaits(in(crashOK), revertGreen)},

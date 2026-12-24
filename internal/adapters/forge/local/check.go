@@ -143,7 +143,7 @@ func (f *Forge) ReadChecks(ctx context.Context, headSHA string) ([]ports.Check, 
 	if !ok {
 		return []ports.Check{}, nil
 	}
-	c := ports.Check{Name: checkName, HeadSHA: headSHA}
+	c := ports.Check{Name: checkName, HeadSHA: headSHA, Run: a.Attempt}
 	switch a.Status {
 	case statusPassed:
 		c.Completed, c.Passed = true, true

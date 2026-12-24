@@ -312,18 +312,23 @@ func (e *Engine) reconcileUpdateBody(ctx context.Context, t model.Task, in model
 	return notApplied, nil
 }
 
-// reconcileRerun takes a head whose checks are not completed red as rerun, or
-// its red as overtaken. An intent of any status is the one rerun of its head,
-// so a head still red needs no owner.
+// reconcileRerun takes the rerun as applied when a check it was made for has a
+// newer run, whatever its result. Missing checks or a result of the same run
+// prove nothing. An intent of any status is the one rerun of its head, so an
+// unproven one needs no owner.
 func (e *Engine) reconcileRerun(ctx context.Context, in model.Intent) (verdict, error) {
-	if in.HeadSHA == "" {
+	var a rerunArgs
+	if err := json.Unmarshal(in.Args, &a); err != nil || in.HeadSHA == "" || len(a.Checks) == 0 {
 		return neither, nil
 	}
 	checks, err := e.deps.Forge.ReadChecks(ctx, in.HeadSHA)
 	if err != nil {
 		return verdict{}, err
 	}
-	if len(failedChecks(e.settings.Profile.RequiredChecks, in.HeadSHA, checks)) == 0 {
+	if slices.ContainsFunc(checks, func(c ports.Check) bool {
+		run, ok := a.Checks[c.Name]
+		return ok && c.HeadSHA == in.HeadSHA && c.Run > run
+	}) {
 		return applied("", ""), nil
 	}
 	return unproven, nil

@@ -1,6 +1,7 @@
 package store_test
 
 import (
+	"reflect"
 	"testing"
 
 	"github.com/syllik/deep-dark-factory/internal/core/model"
@@ -22,13 +23,22 @@ func TestEvents_AppendGlobal(t *testing.T) {
 	if !evs[0].At.Equal(t0) || evs[0].At.Location() != t0.UTC().Location() || evs[0].Identity != "owner" {
 		t.Fatalf("global event = %+v", evs[0])
 	}
+	rerun := model.Event{Type: "merge-ci-rerun", Commits: []string{"c"}, Checks: map[string]uint64{"lint": 1, "verify": 1<<63 + 1}, At: t0}
+	if err := s.AppendEvent(t.Context(), rerun); err != nil {
+		t.Fatalf("AppendEvent: %v", err)
+	}
+	got := mustEvents(t, s, "")[2]
+	rerun.Seq, rerun.At = got.Seq, got.At
+	if !reflect.DeepEqual(got, rerun) {
+		t.Fatalf("event with checks = %+v, want %+v", got, rerun)
+	}
 	for _, ev := range []model.Event{taskEvent(task, "x"), {Seq: 3, Type: "x", At: t0}, {Role: "boss", Type: "x", At: t0}} {
 		if err := s.AppendEvent(t.Context(), ev); err == nil {
 			t.Errorf("AppendEvent(%+v) succeeded", ev)
 		}
 	}
-	if n := len(mustEvents(t, s, task.Key)) + len(mustEvents(t, s, "")); n != 3 {
-		t.Fatalf("events after refused appends = %d, want 3", n)
+	if n := len(mustEvents(t, s, task.Key)) + len(mustEvents(t, s, "")); n != 4 {
+		t.Fatalf("events after refused appends = %d, want 4", n)
 	}
 }
 

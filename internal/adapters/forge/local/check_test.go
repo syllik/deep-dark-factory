@@ -25,10 +25,10 @@ func readChecks(t *testing.T, f *local.Forge, head string) []ports.Check {
 }
 
 // wantCheck asserts that checks is the single verify check of head with
-// the given flags.
-func wantCheck(t *testing.T, checks []ports.Check, head string, completed, passed bool) {
+// the given flags and run number.
+func wantCheck(t *testing.T, checks []ports.Check, head string, completed, passed bool, run uint64) {
 	t.Helper()
-	want := []ports.Check{{Name: "verify", HeadSHA: head, Completed: completed, Passed: passed}}
+	want := []ports.Check{{Name: "verify", HeadSHA: head, Completed: completed, Passed: passed, Run: run}}
 	if !slices.Equal(checks, want) {
 		t.Fatalf("checks = %+v, want %+v", checks, want)
 	}
@@ -76,9 +76,9 @@ func TestRunChecks_Passed(t *testing.T) {
 	e := newEnv(t)
 	e.cfg.Verify = []string{"make verify", "go test ./..."}
 	f, head := publishedHead(t, e, testKey(t, "1"))
-	wantCheck(t, readChecks(t, f, head), head, false, false)
+	wantCheck(t, readChecks(t, f, head), head, false, false, 1)
 	runChecks(t, f)
-	wantCheck(t, readChecks(t, f, head), head, true, true)
+	wantCheck(t, readChecks(t, f, head), head, true, true, 1)
 
 	a := e.readAttempt(t, head, 1)
 	if a["status"] != "passed" || a["finishedAt"] != testStart.Format("2006-01-02T15:04:05Z07:00") {
@@ -119,7 +119,7 @@ func TestRunChecks_Failed(t *testing.T) {
 	e.host.ScriptRun(key, fake.RunStep{Outcome: ports.CellRunOutcome{ExitCode: 3}})
 	f, head := publishedHead(t, e, key)
 	runChecks(t, f)
-	wantCheck(t, readChecks(t, f, head), head, true, false)
+	wantCheck(t, readChecks(t, f, head), head, true, false, 1)
 	if got := e.readAttempt(t, head, 1)["status"]; got != "failed" {
 		t.Errorf("attempt 1 status = %v, want failed", got)
 	}
@@ -142,12 +142,12 @@ func TestRunChecks_SandboxErrorLeavesAttemptRunning(t *testing.T) {
 	if a["status"] != "running" || a["finishedAt"] != nil {
 		t.Fatalf("attempt 1 = %v, want still running", a)
 	}
-	wantCheck(t, readChecks(t, f, head), head, false, false)
+	wantCheck(t, readChecks(t, f, head), head, false, false, 1)
 
 	// The attempt is still pending: a later call with a passing script
 	// records it passed, with no new attempt.
 	runChecks(t, f)
-	wantCheck(t, readChecks(t, f, head), head, true, true)
+	wantCheck(t, readChecks(t, f, head), head, true, true, 1)
 	if n := e.attemptCount(t, head); n != 1 {
 		t.Errorf("%d attempts, want 1", n)
 	}
@@ -164,7 +164,7 @@ func TestRunChecks_RemovesLeftoverRunCopy(t *testing.T) {
 		t.Fatal(err)
 	}
 	runChecks(t, f)
-	wantCheck(t, readChecks(t, f, head), head, true, true)
+	wantCheck(t, readChecks(t, f, head), head, true, true, 1)
 	if _, err := os.Lstat(copyDir); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("run copy left behind: %v", err)
 	}
@@ -176,7 +176,7 @@ func TestRerunChecks_KeepsOldAttempts(t *testing.T) {
 	e.host.ScriptRun(key, fake.RunStep{Outcome: ports.CellRunOutcome{ExitCode: 1}})
 	f, head := publishedHead(t, e, key)
 	runChecks(t, f)
-	wantCheck(t, readChecks(t, f, head), head, true, false)
+	wantCheck(t, readChecks(t, f, head), head, true, false, 1)
 
 	if err := f.RerunChecks(ctx, ports.WriteModeLive, head); err != nil {
 		t.Fatalf("rerun checks: %v", err)
@@ -188,9 +188,9 @@ func TestRerunChecks_KeepsOldAttempts(t *testing.T) {
 	if second["status"] != "running" || second["runId"] == first["runId"] || second["marker"] != first["marker"] {
 		t.Errorf("attempt 2 = %v, want a new running attempt with attempt 1's marker", second)
 	}
-	wantCheck(t, readChecks(t, f, head), head, false, false)
+	wantCheck(t, readChecks(t, f, head), head, false, false, 2)
 	runChecks(t, f)
-	wantCheck(t, readChecks(t, f, head), head, true, true)
+	wantCheck(t, readChecks(t, f, head), head, true, true, 2)
 	if got := e.readAttempt(t, head, 1)["status"]; got != "failed" {
 		t.Errorf("attempt 1 status = %v after the rerun", got)
 	}
@@ -273,12 +273,12 @@ func TestRunChecks_RestartAfterPublish(t *testing.T) {
 	if next["status"] != "running" || next["runId"] == oldRun || next["runId"] == "" {
 		t.Fatalf("attempt 2 = %v, want running with a new run id", next)
 	}
-	wantCheck(t, readChecks(t, f2, head), head, false, false)
+	wantCheck(t, readChecks(t, f2, head), head, false, false, 2)
 
 	// The new instance runs the new attempt; the old one's pending attempt
 	// is no longer running and is refused.
 	runChecks(t, f2)
-	wantCheck(t, readChecks(t, f2, head), head, true, true)
+	wantCheck(t, readChecks(t, f2, head), head, true, true, 2)
 	if err := f1.RunChecks(ctx); err == nil {
 		t.Error("old instance ran an attempt marked lost")
 	}

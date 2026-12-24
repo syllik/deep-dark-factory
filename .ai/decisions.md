@@ -1108,6 +1108,26 @@ Source: planner result of #108 (https://github.com/syllik/deep-dark-factory/issu
 - 2026-12-23 AGENT-DEFAULT: Which reason does a malformed header or delta get? → does-not-apply, as for any patch git cannot read. too-large is used only when a size, also one that does not fit 64 bits, exceeds the bound. No new reason is added, so the Publisher and the daemon stay unchanged. Task: #108.
 - 2026-12-23 AGENT-DEFAULT: Does the scan follow git's patch grammar? → No. It checks every line that starts at column 0 with 'literal ' or 'delta '. That is a superset of the hunks git reads and needs no parser state. The trusted wrapper never writes such a line outside a binary hunk, so only a crafted patch can be refused by this. Task: #108.
 
+## 2026-12-24 Check results of a rerun (Issue #282)
+
+Source: planner result of #282 (https://github.com/syllik/deep-dark-factory/issues/282#issuecomment-8022044380).
+
+Owner decision (Issue #282): the daemon stores the identity of the run it reran, and a result counts as the result of the rerun only when it comes from a newer run.
+
+This section replaces the reason in the #227 entry on an old failed check that the core has no ID to tell attempts apart, and the proof in the #254 entry on rerun-checks.
+
+- 2026-12-24 AGENT-DEFAULT: Is the identity of a check run only comparable for equality, or ordered? → Ordered: a positive number that grows with every later run of a check name on a head. The owner asks for a newer run, and with equality alone a delayed result of an even older run would count as new. A forge whose numbers do not grow only makes DDF wait. Task: #282.
+- 2026-12-24 AGENT-DEFAULT: Which run number is stored when several checks failed? → Per check name the highest failed run number at the time of the rerun. A name that had not failed then has no number and counts at once when it turns red, as today, because a head and a merge commit have only one rerun. Task: #282.
+- 2026-12-24 AGENT-DEFAULT: Where does the daemon store which run was rerun? → In the arguments of the rerun-checks intent for a head, and in a new field of the merge-ci-rerun event for a merge commit. Both rows exist and survive a restart, so no column and no migration is needed. The intent for the merge-commit rerun stays planned for M4. Task: #282.
+- 2026-12-24 AGENT-DEFAULT: Does an old red result still go to the CI fix when the rerun ended as unproven? → No. The rerun may have started, so the old result means wait until the CI wait ends, then needs-owner; a revert change is then left to the owner. Before, it went to the CI fix after 5 minutes. The price is an owner question after a crash or a lost answer when the rerun never reached the forge. Task: #282.
+- 2026-12-24 AGENT-DEFAULT: What happens when the forge proved that it did not start the rerun of a head? → The red result counts at once and the head goes to the CI fix, as today. No newer run can come, and a check that cannot be rerun, such as a GitHub commit status, would otherwise always wait for the owner. A dry-run intent is treated in the same way. Task: #282.
+- 2026-12-24 AGENT-DEFAULT: Does a newer run that DDF did not start count as the result of the rerun? → Yes. The port does not say who started a run, and the head was then red in two runs. The replacement of a lost forge-local attempt counts in the same way. Task: #282.
+- 2026-12-24 AGENT-DEFAULT: What does a pass without a newer run mean after a rerun? → The task goes on, because the merge gate and the rule for passed checks do not change. No flake is recorded, because nothing shows that the rerun gave the pass. Task: #282.
+- 2026-12-24 AGENT-DEFAULT: What does a result without a run number mean? → Run number 0 is never newer, so after a rerun DDF waits and then stops at the existing limit. It is no error, because an error would end the tick for all tasks. Task: #282.
+- 2026-12-24 AGENT-DEFAULT: Does the step in fixing use the rule too, although the Issue names only the tick and the merge commit? → Yes. It reads the checks again and would start a CI-fix batch from an old result, which the Issue forbids. An old red is treated there like a check that is not completed. Task: #282.
+- 2026-12-24 AGENT-DEFAULT: Which value does GitHub offer as the run number? → The id of the check run and the id of the commit status. The documentation does not promise that check run ids grow or that a re-run gets a new one, so forge-github.md marks this as unverified and names an M4 probe. Task: #282.
+- 2026-12-24 AGENT-DEFAULT: Does the changed payload need a new schema version or payload ID? → No. schema.sql does not change, and the fields added by #168 and #270 did not raise a version either. An older binary refuses the unknown field and so fails closed. An intent that an older build stored with a list of check names cannot be decoded; it is not converted, because there is no install before M5. Task: #282.
+
 ## 2026-12-24 Duplicate members and the revert-red pause (Issue #275)
 
 Source: planner result of #275 (https://github.com/syllik/deep-dark-factory/issues/275#issuecomment-8004126811).

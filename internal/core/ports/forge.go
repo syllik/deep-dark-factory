@@ -156,6 +156,11 @@ type PublishRequest struct {
 type Check struct {
 	Name, HeadSHA     string
 	Completed, Passed bool
+	// Run is the number of the check run the result comes from. It is positive
+	// and stays the same while that run goes from started to completed. A later
+	// run of the same check name on the same head has a greater number than every
+	// earlier one. Numbers of different names or heads are not comparable.
+	Run uint64
 }
 
 // Answer is one answer on a task, with its author.
@@ -191,6 +196,7 @@ type Forge interface {
 	ReadIntakeActor(ctx context.Context, source model.TaskSource) (Identity, error)
 	// FindChangeByTaskKey reports found=false when no change carries key.
 	FindChangeByTaskKey(ctx context.Context, key model.TaskKey) (change ChangeInfo, found bool, err error)
+	// ReadChecks reports only the latest run of each check of headSHA.
 	ReadChecks(ctx context.Context, headSHA string) ([]Check, error)
 	ReadAnswers(ctx context.Context, source model.TaskSource) ([]Answer, error)
 	// ReadTaskState reads the current state of the object source names. An
@@ -207,6 +213,9 @@ type Forge interface {
 	// UpdateBranchFromBase returns the new head SHA. It refuses with
 	// *SyncConflictError, ErrWorkflowChanged or ErrHeadMoved.
 	UpdateBranchFromBase(ctx context.Context, mode WriteMode, changeID string) (string, error)
+	// RerunChecks starts a new run of every completed failed check of headSHA. A
+	// forge that cannot rerun one of them starts none and returns an error that
+	// wraps ErrNotApplied. It returns no run number: the next ReadChecks shows it.
 	RerunChecks(ctx context.Context, mode WriteMode, headSHA string) error
 	PostReview(ctx context.Context, mode WriteMode, r ReviewPost) error
 	// Merge merges changeID only if its head equals headSHA, else returns

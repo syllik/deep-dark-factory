@@ -97,9 +97,9 @@ A forge-local task source ([spec §4.5](../specs/2026-11-03-ddf-v1-design.md#45-
 - One check named `verify` per head: the project's required check on forge-local ([spec §5.2](../specs/2026-11-03-ddf-v1-design.md#52-states-and-transitions), CI).
 - Publish change, update branch from base and merge (for the merge commit on the integration branch, which the revert rule reads) start a check attempt.
 - An attempt runs the profile's `verify` in a fresh container through the Sandbox port, on that head's tree passed in as content ([spec §8.3](../specs/2026-11-03-ddf-v1-design.md#83-workspaces-and-publication)), never on the host.
-- **Read checks** returns the latest attempt for the head: no attempt → an empty list (checks missing); `running` → not completed.
+- **Read checks** returns the latest attempt for the head: no attempt → an empty list (checks missing); `running` → not completed. The attempt number is the run number of the result.
 - **Rerun checks** starts a new attempt and keeps the old ones. The one-automatic-rerun-per-head bound and flake recording stay in the lifecycle ([lifecycle.md](../concepts/lifecycle.md#ci)).
-- On daemon start, a `running` attempt with no live run cell is marked `lost` and replaced by a new attempt. A lost attempt is not a rerun.
+- On daemon start, a `running` attempt with no live run cell is marked `lost` and replaced by a new attempt. A lost attempt is not a rerun. Its replacement has a greater number.
 - Verify output goes to run logs, redacted; never to the storage.
 
 ## Merge
