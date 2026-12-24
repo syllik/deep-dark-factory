@@ -1084,6 +1084,20 @@ This section replaces two statements of the #269 section: that only the git call
 - 2026-12-24 AGENT-DEFAULT: Where does the scan of binary hunks check the context? → At every hunk header line, not at every line. The longest work between two checks is one pass over a patch of at most 64 MiB, and an ordinary patch pays nothing. Task: #274.
 - 2026-12-24 AGENT-DEFAULT: Where is a raw # in a local remote refused? → In forge-local when it opens the project, together with every raw ?, with the same test that the duplicate check uses. The config loader still accepts the value and compares it as written, so its behaviour does not change. Task: #274.
 
+## 2026-12-24 .codex and .cursor forbidden at any depth (Issue #281)
+
+Source: planner result of #281 (https://github.com/syllik/deep-dark-factory/issues/281#issuecomment-8020848878).
+
+This section extends the #76 entry on nested .opencode/ and .claude/ directories and the last sentence of the #86 entry on the sync:forbidden block.
+
+- 2026-12-24 Owner decision (#281): `.codex/` and `.cursor/` are forbidden at any depth. Task: #281.
+- 2026-12-24 AGENT-DEFAULT: Are the new patterns added to the sync:forbidden block? → No. The block keeps its 17 root tokens, and the any-depth rule stays in the text outside it, as for .opencode/ and .claude/. A change of the block would also force an edit of prompts/executor.md, which M3 Task 13 owns. Task: #281.
+- 2026-12-24 AGENT-DEFAULT: Are the root patterns .codex/** and .cursor/** removed from the Go list, because the any-depth patterns include them? → No. The first 17 entries of the Go list must equal the tokens of the sync:forbidden block, and .claude/** and .opencode/** are kept in both forms too. Task: #281.
+- 2026-12-24 AGENT-DEFAULT: Which spellings and entries count as such a directory? → The same as for .claude/: letter case is ignored, both sides of a rename and deletions count, and an entry named .codex or .cursor itself counts. Names such as .cursorrules, .cursorignore, .codexrc or codex/ do not count. There is no Unicode normalization. Task: #281.
+- 2026-12-24 AGENT-DEFAULT: Does the sync test check the any-depth sentence in policy.md too? → Yes. Today it checks only the specification. policy.md rule 6 lists the same four patterns, and the wider check needs no new code. Task: #281.
+- 2026-12-24 AGENT-DEFAULT: Do the Publisher and patch packages get their own tests for nested .codex and .cursor paths? → No. They hold no list of their own, and their nested .claude and .opencode cases already test the flow. The new cases are tested in the policy package. Task: #281.
+- 2026-12-24 AGENT-DEFAULT: Are the M2 plan, older decision entries and older Changelog lines that name only .opencode/ and .claude/ changed? → No. They record what was decided and built at that time. The specification, the concept and operator documents and the new entries hold the current rule. Task: #281.
+
 ## 2026-12-23 Memory limit of git on an untrusted patch (Issue #269)
 
 Source: planner result of #269 (https://github.com/syllik/deep-dark-factory/issues/269#issuecomment-7998093056).

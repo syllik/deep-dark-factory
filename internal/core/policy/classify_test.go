@@ -46,6 +46,9 @@ func TestClassify(t *testing.T) {
 		{"rule 4: ciEntrypoints force sensitive", ci, []policy.ChangedPath{mod("package.json", 1, 1)}, model.RiskClassSensitive, 2, false},
 		{"forbidden default path forces sensitive", prof(), []policy.ChangedPath{mod(".github/workflows/ci.yml", 1, 0)}, model.RiskClassSensitive, 1, false},
 		{"forbidden project path forces sensitive", ops, []policy.ChangedPath{add("ops/run.sh", 1)}, model.RiskClassSensitive, 1, false},
+		{"nested .codex path forces sensitive", prof(), []policy.ChangedPath{add("a/.codex/config.toml", 1)}, model.RiskClassSensitive, 1, false},
+		{"nested .cursor path forces sensitive", prof(), []policy.ChangedPath{add("x/y/.cursor/rules/r.mdc", 1)}, model.RiskClassSensitive, 1, false},
+		{"nested .cursorrules is not a forbidden path", prof(), []policy.ChangedPath{add("a/.cursorrules", 1)}, model.RiskClassLow, 1, false},
 		{"changed-lines rule 7: rename yarn.lock to notes.txt is counted", prof(), []policy.ChangedPath{ren("yarn.lock", "notes.txt", 150, 60)}, model.RiskClassStandard, 210, false},
 		{"docs row: risk.docs is case-sensitive", docs, []policy.ChangedPath{add("Docs/a.txt", 1)}, model.RiskClassLow, 1, false},
 	}
