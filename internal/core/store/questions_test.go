@@ -110,6 +110,30 @@ func TestQuestion_AskAnswerListRoundTrip(t *testing.T) {
 	}
 }
 
+// The answer keeps the stored digest, whatever digest it brings.
+func TestQuestion_TextDigestKept(t *testing.T) {
+	s, _ := newTestStore(t)
+	task := newTask(t, "1")
+	mustCreate(t, s, task)
+	asked := askedTask(task)
+	q := model.Question{Key: task.Key, ID: "q", Category: "task-text", Text: "text", TextDigest: "d1", AskedAt: t0}
+	if err := s.AskQuestion(t.Context(), asked, q, taskEvent(asked, "flag")); err != nil {
+		t.Fatalf("AskQuestion: %v", err)
+	}
+	if got := mustListQuestions(t, s, task.Key); len(got) != 1 || !reflect.DeepEqual(got[0], utcQuestion(q)) {
+		t.Fatalf("questions = %+v, want %+v", got, q)
+	}
+	at := t0.Add(time.Minute)
+	ans := q
+	ans.TextDigest, ans.Answer, ans.AnswerActor, ans.AnsweredAt = "d2", "go", "owner", &at
+	if err := s.AnswerQuestion(t.Context(), asked, ans, taskEvent(asked, "flag")); err != nil {
+		t.Fatalf("AnswerQuestion: %v", err)
+	}
+	if got := mustListQuestions(t, s, task.Key); len(got) != 1 || got[0].TextDigest != "d1" || got[0].Answer != "go" {
+		t.Errorf("questions = %+v, want the answered one with digest d1", got)
+	}
+}
+
 func TestQuestion_ListOrderTieOnID(t *testing.T) {
 	s, _ := newTestStore(t)
 	task := newTask(t, "1")

@@ -14,8 +14,8 @@ func (s *forgeStub) ListCandidateTasks(ctx context.Context) ([]ports.CandidateTa
 	return filled[[]ports.CandidateTask](), s.rec.call("ListCandidateTasks", ctx)
 }
 
-func (s *forgeStub) ReadIntakeActor(ctx context.Context, source model.TaskSource) (ports.Identity, error) {
-	return filled[ports.Identity](), s.rec.call("ReadIntakeActor", ctx, source)
+func (s *forgeStub) ReadIntakeActor(ctx context.Context, c ports.CandidateTask) (ports.Identity, error) {
+	return filled[ports.Identity](), s.rec.call("ReadIntakeActor", ctx, c)
 }
 
 func (s *forgeStub) FindChangeByTaskKey(ctx context.Context, key model.TaskKey) (change ports.ChangeInfo, found bool, err error) {

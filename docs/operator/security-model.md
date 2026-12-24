@@ -40,6 +40,9 @@ From [spec §8](../specs/2026-11-03-ddf-v1-design.md#8-identity-secrets-and-isol
 - The merge gate is fail-closed and pinned to the evaluated head; reviews are Ed25519-signed with a private key only the daemon holds ([policy.md](../concepts/policy.md#merge-gate)).
 - Hard stops and path policy always go to the owner, and such a change is never merged autonomously, even after an owner answer ([policy.md](../concepts/policy.md#hard-stops)).
 - Intake and owner answers are accepted only from allow-listed actors ([config-reference.md](config-reference.md#project)).
+- DDF works only from the title and body it accepted at intake. A later edit, by anyone, reaches no agent: it asks the owner, and the answer continues with the accepted text ([lifecycle.md](../concepts/lifecycle.md#intake)). Two limits:
+  - An intake mark covers the text as it is at the moment of the mark, not as it was when the page was loaded. Reload the page and read the text again before you mark a task.
+  - An author who keeps editing can stop their own task again and again, but cannot change what is built. Close such a task.
 
 ## Secrets
 

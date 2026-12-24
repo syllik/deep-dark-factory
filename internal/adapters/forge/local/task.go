@@ -154,16 +154,21 @@ func (f *Forge) ListCandidateTasks(ctx context.Context) ([]ports.CandidateTask, 
 }
 
 // ReadIntakeActor returns LocalOperator for an inbox record and Daemon for
-// a record DDF created.
-func (f *Forge) ReadIntakeActor(ctx context.Context, source model.TaskSource) (ports.Identity, error) {
+// a record DDF created, or ports.ErrTextNotAccepted when the record has another
+// title or body than c. There is no edit history to read: only the operator can
+// write the directory.
+func (f *Forge) ReadIntakeActor(ctx context.Context, c ports.CandidateTask) (ports.Identity, error) {
 	if err := ctx.Err(); err != nil {
 		return ports.Identity{}, err
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	r, err := f.resolve(source)
+	r, err := f.resolve(c.Source)
 	if err != nil {
 		return ports.Identity{}, fmt.Errorf("read intake actor: %w", err)
+	}
+	if r.Title != c.Title || r.Body != c.Body {
+		return ports.Identity{}, fmt.Errorf("read intake actor: task source %s: %w", c.Source.SourceID, ports.ErrTextNotAccepted)
 	}
 	return actorID(r.CreatedBy).identity(), nil
 }

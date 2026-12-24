@@ -29,9 +29,11 @@ import (
 // question, but its answers are read only once the revert change is merged
 // (revertMerged): the task then runs again on its next change. held means that
 // the task has a pending intent: then a reverted question stays open, so the
-// task keeps its visible flag until the intent is reconciled. Any other
-// headless question, or one on a task in another state, is left alone with no
-// store write (fail closed). hold, failed and hit_stop stay.
+// task keeps its visible flag until the intent is reconciled. A task-text
+// question (no head, category task-text) is answered the same way in any state
+// and also waits for a pending intent: the task goes on with the accepted text.
+// Any other headless question, or one on a task in another state, is left alone
+// with no store write (fail closed). hold, failed and hit_stop stay.
 //
 // Without an unanswered question the step only asks the reverted question of
 // a task that waits for its revert (askReverted).
@@ -58,6 +60,11 @@ func (e *Engine) answer(ctx context.Context, t model.Task, held bool) error {
 			}
 			if held {
 				log.Info("reverted question waits for a pending intent")
+				return nil
+			}
+		case isTaskText(q):
+			if held {
+				log.Info("task-text question waits for a pending intent")
 				return nil
 			}
 		case !isPublishStop(q):

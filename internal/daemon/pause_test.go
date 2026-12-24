@@ -43,7 +43,7 @@ func TestEngine_PauseSurvivesRestart(t *testing.T) {
 		now := e.clock.Now()
 		ready = model.Task{Key: key, Forge: c.Source.Forge, Repository: c.Source.Repository, SourceKind: c.Source.SourceKind,
 			SourceID: c.Source.SourceID, Kind: model.TaskKindTask, State: model.TaskStateReady, Priority: model.PriorityNormal,
-			Title: c.Title, CreatedAt: now, UpdatedAt: now}
+			Title: c.Title, Body: c.Body, CreatedAt: now, UpdatedAt: now}
 		if err := e.store.CreateTask(ctx, ready, model.Event{Key: key, Type: "intake", At: now}); err != nil {
 			t.Fatal(err)
 		}

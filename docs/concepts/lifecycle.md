@@ -23,9 +23,10 @@ The store is canonical; forge labels are only a projection ([spec §10.2](../spe
    - More children than `planning.maxAutoChildren` (default 3) → `needs-owner` with the plan.
    - Otherwise children go to `ready`, each one dependent on the one before it in the plan (not built: M3). The request closes when all children close (not built: M4).
 2. **Existing task** marked for DDF (GitHub: label `ddf` or comment `/ddf`) → `planning`.
-3. Intake is accepted only from allow-listed actors: the daemon reads who applied the label or wrote the command (GitHub: timeline events) and accepts it only if that login is in the operator allow-list, or is the `worker` App creating a child or follow-up task.
+3. Intake is accepted only from allow-listed actors: the daemon reads who applied the label or wrote the command (GitHub: timeline events) and accepts it only if that login is in the operator allow-list, or is the `worker` App creating a child or follow-up task. The mark must cover the text as read: no edit of title or body after it by anyone but the actor who set it. Otherwise the task is not taken and only a log line is written, until an allow-listed human marks it again.
 4. Issue forms never auto-apply `ddf`. The "DDF request" form applies `ddf:request`, which is inert until an allow-listed actor adds `ddf`.
 5. Tasks with `deferred*`, `needs-owner` or `hold` are never picked. Forge labels are not read for this yet (not built: M4); the flags in the store count.
+6. **Accepted text:** the title and body read at intake are stored with the task and never replaced; every brief uses them (for a child: the text DDF sent to the forge). Before each step of a task without flags and without a pending intent the daemon compares them with the forge; in `merge` it first records a merge that landed, and `done` is not checked. Any other byte, by any editor, gives `needs-owner` and one [`task-text` question](#owner-answers) per new text, with the changed parts and a digest but no task text. The state and `hit_stop` stay, no agent runs and nothing is written to the forge. A run in flight ends normally.
 
 Rationale: [spec §5.1](../specs/2026-11-03-ddf-v1-design.md#51-intake).
 
@@ -159,7 +160,7 @@ Rationale: [spec §8.3](../specs/2026-11-03-ddf-v1-design.md#83-workspaces-and-p
 - Accepted only from allow-listed humans (forge comments) or the configured Telegram user ID.
 - An answer resumes a task from `needs-owner` but never authorizes an autonomous merge of a hard-stop or path-policy change ([policy.md](policy.md#hard-stops)).
 - An answer to a publish-time hard-stop or path-policy question returns the task to `running`, or `fixing` when it has a change that is not merged, and every later Executor brief carries it (`ownerAnswers`). It never authorizes a forbidden path or symlink. A secrets stop asks no question.
-- An answer to a `reverted` question clears `needs-owner` and the task stays in `ready`, from where it runs again ([revert](#revert)). It is not taken while the task has a pending intent. Every later Executor brief carries it too; it approves no hard-stop entry and no path.
+- An answer to a `reverted` question clears `needs-owner` and the task stays in `ready`, from where it runs again ([revert](#revert)). It is not taken while the task has a pending intent. Every later Executor brief carries it too; it approves no hard-stop entry and no path. An answer to a `task-text` question ([intake](#intake)) also waits for a pending intent; it clears `needs-owner`, keeps the state and always continues with the accepted text. It goes into no brief and approves nothing. A further text is asked about again; to use a new text the owner closes the task and creates a new one.
 
 ## Merge refusals
 

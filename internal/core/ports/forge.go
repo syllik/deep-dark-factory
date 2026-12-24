@@ -72,6 +72,11 @@ var ErrWorkflowChanged = fmt.Errorf("base changed the workflow configuration: %w
 // recorded.
 var ErrRevertConflict = fmt.Errorf("revert conflicts with the integration branch: %w", ErrNotApplied)
 
+// ErrTextNotAccepted is returned, wrapped, by Forge.ReadIntakeActor when no
+// intake mark covers the given title and body. It is a read result, so it does
+// not match ErrNotApplied.
+var ErrTextNotAccepted = errors.New("no intake mark covers the task text")
+
 // SyncConflictError is returned by Forge.UpdateBranchFromBase when merging the
 // integration branch into the change head conflicts. Nothing is pushed.
 type SyncConflictError struct {
@@ -114,7 +119,11 @@ type Identity struct {
 	ID, Name string
 }
 
-// CandidateTask is a forge object that may become a task.
+// CandidateTask is a forge object that may become a task. Title and Body are
+// valid UTF-8 and byte for byte the same in every read until somebody edits
+// them. For an object DDF created they equal the text of its NewTask, without
+// any marker the adapter added. A text that cannot be read is an error, never
+// an empty text.
 type CandidateTask struct {
 	Source      model.TaskSource
 	Title, Body string
@@ -193,11 +202,21 @@ type ReviewPost struct {
 // refusal with an error of a write that may have landed.
 type Forge interface {
 	ListCandidateTasks(ctx context.Context) ([]CandidateTask, error)
-	ReadIntakeActor(ctx context.Context, source model.TaskSource) (Identity, error)
+	// ReadIntakeActor returns the actor whose intake mark covers exactly c.Title
+	// and c.Body. A mark covers a text when the object still has that text and
+	// every edit of its title or body after the mark was made by the actor who
+	// set the mark. For an object DDF created, the creation is the mark and DDF
+	// is the actor.
+	//
+	// Otherwise the error wraps ErrTextNotAccepted. An edit in the same time unit
+	// as the mark, whose order is not known, counts as later. An edit history
+	// that cannot be read is another error, never a guess.
+	ReadIntakeActor(ctx context.Context, c CandidateTask) (Identity, error)
 	// FindChangeByTaskKey reports found=false when no change carries key.
 	FindChangeByTaskKey(ctx context.Context, key model.TaskKey) (change ChangeInfo, found bool, err error)
 	// ReadChecks reports only the latest run of each check of headSHA.
 	ReadChecks(ctx context.Context, headSHA string) ([]Check, error)
+	// ReadAnswers never returns an intake mark as an answer.
 	ReadAnswers(ctx context.Context, source model.TaskSource) ([]Answer, error)
 	// ReadTaskState reads the current state of the object source names. An
 	// unreadable or ambiguous answer is an error, never SourceStateMissing.

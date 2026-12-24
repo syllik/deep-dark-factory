@@ -17,7 +17,10 @@ import (
 
 // SchemaVersion is the version written into schema_version when the schema
 // is created and required on every later open.
-const SchemaVersion int64 = 1
+//
+// Version 2 stores the accepted body of a task. A task of version 1 without one
+// cannot be told from a task with an empty body, so version 1 is refused.
+const SchemaVersion int64 = 2
 
 //go:embed schema.sql
 var schemaSQL string

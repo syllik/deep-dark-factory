@@ -260,7 +260,7 @@ func syncBrief(it tickTask, head, base string, conflicts []string, answers []own
 		Base         string           `json:"base"`
 		Conflicts    []string         `json:"conflicts"`
 		OwnerAnswers []ownerAnswer    `json:"ownerAnswers,omitempty"`
-	}{it.task.Title, it.cand.Body, it.task.Spec, it.task.Acceptance, model.RunPurposeSync, head, base, conflicts, answers})
+	}{it.task.Title, it.task.Body, it.task.Spec, it.task.Acceptance, model.RunPurposeSync, head, base, conflicts, answers})
 	if err != nil {
 		return nil, fmt.Errorf("encode sync brief: %w", err)
 	}

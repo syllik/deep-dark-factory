@@ -352,7 +352,7 @@ func reviewBrief(it tickTask, head, diff string, checks []ports.Check, required 
 		Checks        []reviewCheck   `json:"checks"`
 		Reviewers     []model.Role    `json:"reviewers"`
 		PriorFindings []model.Finding `json:"priorFindings"`
-	}{it.task.Title, it.cand.Body, it.task.Spec, it.task.Acceptance, head, diff, cs, roles, priorFindings})
+	}{it.task.Title, it.task.Body, it.task.Spec, it.task.Acceptance, head, diff, cs, roles, priorFindings})
 	if err != nil {
 		return nil, fmt.Errorf("encode review brief: %w", err)
 	}

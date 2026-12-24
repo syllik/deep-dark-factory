@@ -1146,6 +1146,26 @@ This section replaces two statements of the #269 section: that only the git call
 - 2026-12-24 AGENT-DEFAULT: Where does the scan of binary hunks check the context? → At every hunk header line, not at every line. The longest work between two checks is one pass over a patch of at most 64 MiB, and an ordinary patch pays nothing. Task: #274.
 - 2026-12-24 AGENT-DEFAULT: Where is a raw # in a local remote refused? → In forge-local when it opens the project, together with every raw ?, with the same test that the duplicate check uses. The config loader still accepts the value and compares it as written, so its behaviour does not change. Task: #274.
 
+## 2026-12-24 Accepted task text (Issue #228)
+
+Source: planner result of #228 (https://github.com/syllik/deep-dark-factory/issues/228#issuecomment-8026305804).
+
+- 2026-12-24 AGENT-DEFAULT: Can the owner take the new text for a running task? → No. The accepted text is fixed for the life of the task. An answer continues with it; to use the new text the owner closes the task and creates a new one. So no path exists on which an edited text reaches an agent, and an edit between question and answer cannot slip through. Planning again with an open change would need new rules for its branch, reviews and budget. Cost: a small correction by the owner after intake costs a new task. Task: #228.
+- 2026-12-24 AGENT-DEFAULT: Is the body stored or only its digest? → The whole body, in the task payload. The briefs need it, and with a digest alone a task could not go on after an edit. It is bounded by the adapter and lies in the data mount, where the forge-local record holds it already. Task: #228.
+- 2026-12-24 AGENT-DEFAULT: What happens to a store that has tasks without a body? → The schema version goes to 2 and an older store is refused, by the rule of spec section 4.5. A missing body cannot be told from an empty one, and taking the text of the moment would accept an unchecked text. No install exists yet. Task: #228.
+- 2026-12-24 AGENT-DEFAULT: What counts as a change of the text? → Any byte of title or body, by any editor. Normalising letter case, line ends or white space would need rules that can hide a change of meaning, for example in code blocks. An invisible difference costs one question. Labels do not count. Task: #228.
+- 2026-12-24 AGENT-DEFAULT: Does an edit by an allow-listed human pass without a question? → Only between his own mark and the first read by the daemon, because then his mark covers it. After intake every edit asks, because the text stays fixed and the owner should learn that his edit has no effect. Task: #228.
+- 2026-12-24 AGENT-DEFAULT: How is an edit between the intake mark and the first read handled? → The port decides it: the actor read gets the text and is refused with ErrTextNotAccepted when no mark covers it. The task is not taken and a new mark fixes it. The text is passed in, because list and actor are two reads and an edit with a new mark in between could otherwise store the older text. Task: #228.
+- 2026-12-24 AGENT-DEFAULT: Does a candidate whose text no mark covers get a question? → No, only a log line, as for an actor who is not allowed. There is no accepted text and so no task to ask about. Task: #228.
+- 2026-12-24 AGENT-DEFAULT: Does the question show the new text or a diff? → No. It names the changed parts and the digest. The owner reads the text on the forge. This keeps untrusted text, its size, control characters, mentions and possible secrets out of every owner channel. Task: #228.
+- 2026-12-24 AGENT-DEFAULT: Must the answer name the text or a choice? → No. Any accepted answer continues with the accepted text, like the other questions of DDF, and the question says so. The answer grants nothing new, and the stored digest binds it to one text. Task: #228.
+- 2026-12-24 AGENT-DEFAULT: Is the answer passed to the Executor like other owner answers? → No. The task goes on unchanged, and an answer such as take the new text would only confuse an agent that never sees that text. Task: #228.
+- 2026-12-24 AGENT-DEFAULT: Does a change of the text set hit_stop? → No. It is no hard stop, and the change is still built and reviewed against the accepted text. After the answer the normal autonomy holds. Task: #228.
+- 2026-12-24 AGENT-DEFAULT: When is the text checked in the state merge? → After a landed merge was recorded and before the gate is read. A question before that would keep the task out of done, and the revert scan would not watch the merge commit. Task: #228.
+- 2026-12-24 AGENT-DEFAULT: Is an open question withdrawn when the old text is restored? → No. The store has no way to close a question without an answer, and the owner should see that the text was changed for a time. One answer ends it. Task: #228.
+- 2026-12-24 AGENT-DEFAULT: Does running work stop when the text changes? → No. It works from the accepted text, so its result stays right. The question comes before the next step. Task: #228.
+- 2026-12-24 AGENT-DEFAULT: Is the new daemon file added to the D16 list or the project profile? → No. Both are owner decisions and the profile is not part of this task. The class is raised by the Planner for this change. Task: #228.
+
 ## 2026-12-24 Stop ssh after every git call (Issue #293)
 
 Source: planner result of #293 (https://github.com/syllik/deep-dark-factory/issues/293#issuecomment-8024103188).

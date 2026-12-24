@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -138,9 +139,23 @@ func TestReadIntakeActor(t *testing.T) {
 		{"created record", created, local.Daemon},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := f.ReadIntakeActor(ctx, tc.src)
+			cands, err := f.ListCandidateTasks(ctx)
+			i := slices.IndexFunc(cands, func(c ports.CandidateTask) bool { return c.Source == tc.src })
+			if err != nil || i < 0 {
+				t.Fatalf("candidates = %+v, %v; want %+v listed", cands, err, tc.src)
+			}
+			got, err := f.ReadIntakeActor(ctx, cands[i])
 			if err != nil || got != tc.want {
 				t.Fatalf("actor = %v, %v; want %v", got, err, tc.want)
+			}
+			title, body := cands[i], cands[i]
+			title.Title += " "
+			body.Body += "x"
+			for _, c := range []ports.CandidateTask{title, body} {
+				got, err := f.ReadIntakeActor(ctx, c)
+				if !errors.Is(err, ports.ErrTextNotAccepted) || errors.Is(err, ports.ErrNotApplied) || got != (ports.Identity{}) {
+					t.Errorf("actor of another text = %v, %v; want ErrTextNotAccepted only", got, err)
+				}
 			}
 		})
 	}
@@ -223,7 +238,13 @@ func TestMalformedSource(t *testing.T) {
 		name string
 		call func(src model.TaskSource) error
 	}{
-		{"ReadIntakeActor", func(src model.TaskSource) error { _, err := f.ReadIntakeActor(ctx, src); return err }},
+		{"ReadIntakeActor", func(src model.TaskSource) error {
+			_, err := f.ReadIntakeActor(ctx, ports.CandidateTask{Source: src, Title: "A"})
+			if errors.Is(err, ports.ErrTextNotAccepted) {
+				t.Errorf("error %v matches ErrTextNotAccepted", err)
+			}
+			return err
+		}},
 		{"ReadAnswers", func(src model.TaskSource) error { _, err := f.ReadAnswers(ctx, src); return err }},
 		{"CloseTask", func(src model.TaskSource) error { return f.CloseTask(ctx, ports.WriteModeLive, src, "c") }},
 		{"ReopenTask", func(src model.TaskSource) error { return f.ReopenTask(ctx, ports.WriteModeLive, src, "c") }},

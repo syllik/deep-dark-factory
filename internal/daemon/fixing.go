@@ -73,7 +73,7 @@ func batchBrief(it tickTask, purpose model.RunPurpose, head string, failed []str
 		Findings     []batchFinding   `json:"findings,omitempty"`
 		GateFailure  *gateFailure     `json:"gateFailure,omitempty"`
 		OwnerAnswers []ownerAnswer    `json:"ownerAnswers,omitempty"`
-	}{it.task.Title, it.cand.Body, it.task.Spec, it.task.Acceptance, purpose, head, failed, fs, gf, answers})
+	}{it.task.Title, it.task.Body, it.task.Spec, it.task.Acceptance, purpose, head, failed, fs, gf, answers})
 	if err != nil {
 		return nil, fmt.Errorf("encode %s brief: %w", purpose, err)
 	}
