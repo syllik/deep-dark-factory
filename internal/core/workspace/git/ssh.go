@@ -56,7 +56,7 @@ func (r *Runner) WithSSH(ctx context.Context, s SSH) (*Runner, error) {
 	defer cancel()
 	cmd := exec.CommandContext(checkCtx, command[0], append(command[1:], "-G", "ddf.invalid")...)
 	cmd.Dir, cmd.Env = r.homeDir(), r.env(r.homeDir())
-	if err := runGroup(checkCtx, cmd); err != nil {
+	if err := runGroup(cmd); err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return nil, fmt.Errorf("check ssh program: %w", ctxErr)
 		}
@@ -70,7 +70,8 @@ func (r *Runner) WithSSH(ctx context.Context, s SSH) (*Runner, error) {
 // RunRemote runs a git command that talks to a remote. Without SSH it is Run
 // with an empty stdin. With SSH it accepts only clone, fetch and push, allows
 // only the ssh transport, checks the credential files again first and stops
-// git and ssh together at the time limit (ErrRemoteTimeout).
+// git and ssh together at the time limit (ErrRemoteTimeout). After every call
+// it kills what is left of git's process group.
 func (r *Runner) RunRemote(ctx context.Context, dir string, args ...string) ([]byte, error) {
 	if r.ssh == nil {
 		return r.Run(ctx, dir, nil, args...)
@@ -92,7 +93,7 @@ func (r *Runner) RunRemote(ctx context.Context, dir string, args ...string) ([]b
 	out, err := r.runWith(limited, dir, nil, nil, args, func(cmd *exec.Cmd) error {
 		cmd.Env = append(cmd.Env, "GIT_ALLOW_PROTOCOL=ssh", "GIT_SSH_VARIANT=ssh",
 			"GIT_SSH_COMMAND="+strings.Join(command, " "))
-		return runGroup(limited, cmd)
+		return runGroup(cmd)
 	})
 	if err == nil {
 		return out, nil
@@ -176,10 +177,12 @@ func validSSHFile(p string) bool {
 	return filepath.IsAbs(p) && onlyAlnumOr(p, "/._-+@")
 }
 
-// runGroup is cmd.Run in a process group of its own. When ctx ends, the group
-// gets SIGTERM, so git removes its lock files and ssh ends, and SIGKILL after
-// the wait. cmd must come from exec.CommandContext with ctx.
-func runGroup(ctx context.Context, cmd *exec.Cmd) error {
+// runGroup is cmd.Run in a process group of its own. When the context of cmd
+// ends, the group gets SIGTERM, so git removes its lock files and ssh ends.
+// After every call what is left of the group gets SIGKILL: cmd.Run hides a
+// child that still holds an output when git itself failed, and a server could
+// keep that ssh alive without a limit. cmd must come from exec.CommandContext.
+func runGroup(cmd *exec.Cmd) error {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.WaitDelay = sshStopDelay
 	cmd.Cancel = func() error {
@@ -190,10 +193,20 @@ func runGroup(ctx context.Context, cmd *exec.Cmd) error {
 		return err
 	}
 	err := cmd.Run()
-	if cmd.Process != nil && (ctx.Err() != nil || errors.Is(err, exec.ErrWaitDelay)) {
-		if kErr := syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL); kErr != nil && !errors.Is(kErr, syscall.ESRCH) {
-			err = errors.Join(err, fmt.Errorf("kill process group: %w", kErr))
-		}
+	if cmd.Process != nil {
+		killGroup(cmd.Process.Pid)
 	}
 	return err
+}
+
+// killGroup ends what is left of the process group of leader, which has been
+// waited for. While a member is left, the system gives the number to no new
+// process, so a process that has it now is a foreign one and the group is gone.
+func killGroup(leader int) {
+	if _, err := syscall.Getpgid(leader); !errors.Is(err, syscall.ESRCH) {
+		return
+	}
+	// No member left is ESRCH, and on macOS EPERM while only zombies are left.
+	// Neither may change the outcome of the call.
+	_ = syscall.Kill(-leader, syscall.SIGKILL)
 }
