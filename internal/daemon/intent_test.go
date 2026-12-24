@@ -437,7 +437,7 @@ func (f *stubForge) ListCandidateTasks(context.Context) ([]ports.CandidateTask, 
 	return nil, errors.New("not used")
 }
 
-func (f *stubForge) ReadIntakeActor(context.Context, model.TaskSource) (ports.Identity, error) {
+func (f *stubForge) ReadIntakeActor(context.Context, ports.CandidateTask) (ports.Identity, error) {
 	return ports.Identity{}, errors.New("not used")
 }
 

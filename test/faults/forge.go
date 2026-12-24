@@ -42,8 +42,8 @@ func (f *forge) ListCandidateTasks(ctx context.Context) ([]ports.CandidateTask, 
 	return f.inner.ListCandidateTasks(ctx)
 }
 
-func (f *forge) ReadIntakeActor(ctx context.Context, source model.TaskSource) (ports.Identity, error) {
-	return f.inner.ReadIntakeActor(ctx, source)
+func (f *forge) ReadIntakeActor(ctx context.Context, c ports.CandidateTask) (ports.Identity, error) {
+	return f.inner.ReadIntakeActor(ctx, c)
 }
 
 func (f *forge) FindChangeByTaskKey(ctx context.Context, key model.TaskKey) (change ports.ChangeInfo, found bool, err error) {

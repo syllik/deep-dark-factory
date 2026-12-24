@@ -32,11 +32,12 @@ var ErrQuestionAnswered = errors.New("store: question already answered")
 // questionPayload is the ddf.question/v1 payload: the question fields that
 // are not columns (spec §4.5 Tables).
 type questionPayload struct {
-	Schema  model.SchemaID        `json:"schema"`
-	Text    string                `json:"text,omitempty"`
-	Paths   []string              `json:"paths,omitempty"`
-	Entries []model.QuestionEntry `json:"entries,omitempty"`
-	Answer  string                `json:"answer,omitempty"`
+	Schema     model.SchemaID        `json:"schema"`
+	Text       string                `json:"text,omitempty"`
+	Paths      []string              `json:"paths,omitempty"`
+	Entries    []model.QuestionEntry `json:"entries,omitempty"`
+	TextDigest string                `json:"textDigest,omitempty"`
+	Answer     string                `json:"answer,omitempty"`
 }
 
 // ListQuestions returns the questions of task key ordered by asked_at, then
@@ -86,7 +87,7 @@ func (s *Store) AskQuestion(ctx context.Context, t model.Task, q model.Question,
 		return fmt.Errorf("ask question %s: %w", q.ID, err)
 	}
 	payload, err := encodePayload(tableQuestions, questionPayload{
-		Schema: model.SchemaIDQuestion, Text: q.Text, Paths: q.Paths, Entries: q.Entries,
+		Schema: model.SchemaIDQuestion, Text: q.Text, Paths: q.Paths, Entries: q.Entries, TextDigest: q.TextDigest,
 	})
 	if err != nil {
 		return fmt.Errorf("ask question %s: %w", q.ID, err)
@@ -117,7 +118,7 @@ func (s *Store) AskQuestion(ctx context.Context, t model.Task, q model.Question,
 // AnswerQuestion records q.Answer by q.AnswerActor at q.AnsweredAt on the
 // stored unanswered question q.ID of task t and writes t with ev exactly as
 // UpdateTask does, in one transaction. The stored category, head, text,
-// paths and entries are kept. It refuses, writing nothing, a missing
+// paths, entries and text digest are kept. It refuses, writing nothing, a missing
 // question or task (ErrNotFound), an answered question (ErrQuestionAnswered)
 // and a q without AnswerActor or AnsweredAt.
 func (s *Store) AnswerQuestion(ctx context.Context, t model.Task, q model.Question, ev model.Event) error {
@@ -149,7 +150,8 @@ func (s *Store) AnswerQuestion(ctx context.Context, t model.Task, q model.Questi
 			return ErrQuestionAnswered
 		}
 		payload, err := encodePayload(tableQuestions, questionPayload{
-			Schema: model.SchemaIDQuestion, Text: cur.Text, Paths: cur.Paths, Entries: cur.Entries, Answer: q.Answer,
+			Schema: model.SchemaIDQuestion, Text: cur.Text, Paths: cur.Paths, Entries: cur.Entries,
+			TextDigest: cur.TextDigest, Answer: q.Answer,
 		})
 		if err != nil {
 			return err
@@ -220,7 +222,7 @@ func scanQuestion(row scanner) (model.Question, error) {
 	if p.Answer != "" && q.AnsweredAt == nil {
 		return model.Question{}, decodeErr(tableQuestions, "payload", errors.New("answer on an unanswered question"))
 	}
-	q.Text, q.Paths, q.Entries, q.Answer = p.Text, p.Paths, p.Entries, p.Answer
+	q.Text, q.Paths, q.Entries, q.TextDigest, q.Answer = p.Text, p.Paths, p.Entries, p.TextDigest, p.Answer
 	if err := validRecord(tableQuestions, q.Validate()); err != nil {
 		return model.Question{}, err
 	}

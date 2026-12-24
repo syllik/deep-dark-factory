@@ -143,6 +143,10 @@ func checkChildren(t *testing.T, e *engEnv, parentKey model.TaskKey, n int) mode
 			child.Title != fmt.Sprintf("Child %d", i+1) || child.Spec != fmt.Sprintf("Do part %d.", i+1) {
 			t.Errorf("child %d = %+v, want a task of the parent with the plan's title and spec", i+1, child)
 		}
+		if title, body := textOf(t, e, c.Key); child.Title != title || child.Body != body ||
+			!strings.HasPrefix(body, child.Spec+"\n\nParent: ") {
+			t.Errorf("child %d text = %q %q, want the text on the forge %q %q", i+1, child.Title, child.Body, title, body)
+		}
 	}
 	tasks, err := e.store.ListTasks(t.Context())
 	if err != nil {

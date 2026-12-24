@@ -28,8 +28,9 @@ const (
 	eventRisk       = "risk"
 )
 
-// tickTask is one stored task of this tick with the forge candidate it
-// came from.
+// tickTask is one stored task of this tick with the forge candidate it came
+// from. The text for an agent is always the accepted one in task; the title and
+// body of cand are only compared with it (askTextChange).
 type tickTask struct {
 	task model.Task
 	cand ports.CandidateTask
@@ -81,8 +82,9 @@ type wontFix struct {
 // the answer step for every listed task flagged needs-owner, preceded by the
 // step of its open revert change (driveRevert), and at most one step for every
 // listed task without flags and without a pending intent, each on the task
-// re-read from the store right before it. Before the
-// steps, every stored task without flags, not in done and without a pending
+// re-read from the store right before it. A step first asks the owner when the
+// text on the forge is not the accepted one (askTextChange). Before the steps,
+// every stored task without flags, not in done and without a pending
 // intent whose key is not among the candidates and whose forge task reads as
 // closed or missing leaves the conveyor with hold and no forge write (one that
 // reads as open only gets no step). Any error ends
@@ -201,11 +203,17 @@ func (e *Engine) Tick(ctx context.Context) error {
 	return nil
 }
 
-// intake stores candidate c as a new task in inbox when its intake actor is
-// allowed; any other candidate is logged and skipped.
+// intake stores candidate c as a new task in inbox when an intake mark covers
+// its text and the intake actor is allowed; any other candidate is logged,
+// without its text, and skipped. The stored title and body are the accepted
+// text of the task for its whole life.
 func (e *Engine) intake(ctx context.Context, key model.TaskKey, c ports.CandidateTask) error {
 	forge := e.deps.Forge
-	actor, err := forge.ReadIntakeActor(ctx, c.Source)
+	actor, err := forge.ReadIntakeActor(ctx, c)
+	if errors.Is(err, ports.ErrTextNotAccepted) {
+		e.deps.Logger.Warn("candidate skipped: no intake mark covers its text", "key", string(key), "sourceId", c.Source.SourceID)
+		return nil
+	}
 	if err != nil {
 		return fmt.Errorf("intake %s: %w", key, err)
 	}
@@ -219,7 +227,7 @@ func (e *Engine) intake(ctx context.Context, key model.TaskKey, c ports.Candidat
 		Key: key, Forge: c.Source.Forge, Repository: c.Source.Repository,
 		SourceKind: c.Source.SourceKind, SourceID: c.Source.SourceID,
 		Kind: model.TaskKindTask, State: model.TaskStateInbox, Priority: model.PriorityNormal,
-		Title: c.Title, CreatedAt: now, UpdatedAt: now,
+		Title: c.Title, Body: c.Body, CreatedAt: now, UpdatedAt: now,
 	}
 	if err := e.deps.Store.CreateTask(ctx, t, model.Event{Key: key, Type: eventIntake, At: now}); err != nil {
 		return fmt.Errorf("intake %s: %w", key, err)
@@ -253,9 +261,16 @@ func statusOf(t model.Task) lifecycle.Status {
 	return lifecycle.Status{State: t.State, Flags: t.Flags, HitStop: t.HitStop}
 }
 
-// step advances one task without flags by at most one step.
+// step advances one task without flags by at most one step. The question about
+// a changed text is such a step. A task in done is never checked, and merge
+// checks only after a landed merge was recorded.
 func (e *Engine) step(ctx context.Context, it tickTask, dec scheduler.Decision) error {
 	t := it.task
+	if t.State != model.TaskStateDone && t.State != model.TaskStateMerge {
+		if asked, err := e.askTextChange(ctx, it); err != nil || asked {
+			return err
+		}
+	}
 	switch t.State {
 	case model.TaskStateInbox:
 		o, err := lifecycle.Advance(statusOf(t))
@@ -343,14 +358,15 @@ func (e *Engine) apply(ctx context.Context, t model.Task, o lifecycle.Outcome, r
 	return next, nil
 }
 
-// brief is the run brief of a task: its title, body, spec and acceptance.
+// brief is the run brief of a task: its accepted title and body, spec and
+// acceptance.
 func brief(it tickTask) ([]byte, error) {
 	b, err := json.Marshal(struct {
 		Title      string   `json:"title"`
 		Body       string   `json:"body"`
 		Spec       string   `json:"spec"`
 		Acceptance []string `json:"acceptance"`
-	}{it.task.Title, it.cand.Body, it.task.Spec, it.task.Acceptance})
+	}{it.task.Title, it.task.Body, it.task.Spec, it.task.Acceptance})
 	if err != nil {
 		return nil, fmt.Errorf("encode brief: %w", err)
 	}

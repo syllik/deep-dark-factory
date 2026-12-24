@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"database/sql"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -130,12 +132,32 @@ func TestOpen_EqualVersionReopens(t *testing.T) {
 func TestOpen_RefusesOtherVersionUnchanged(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "ddf.db")
 	openStore(t, path)
-	rawExec(t, path, "UPDATE schema_version SET version = 2")
-	ve := assertRefusedUnchanged(t, path)
-	if ve.Found != 2 || ve.Want != store.SchemaVersion {
-		t.Fatalf("VersionError = %+v, want Found 2 Want %d", ve, store.SchemaVersion)
+	other := store.SchemaVersion + 1
+	rawExec(t, path, fmt.Sprintf("UPDATE schema_version SET version = %d", other))
+	wantOtherVersion(t, path, other)
+}
+
+// Version 1 has tasks without the accepted body.
+func TestOpen_RefusesVersion1Unchanged(t *testing.T) {
+	if store.SchemaVersion != 2 {
+		t.Fatalf("SchemaVersion = %d, want 2", store.SchemaVersion)
 	}
-	if msg := ve.Error(); !strings.Contains(msg, "2") || !strings.Contains(msg, "1") {
+	path := filepath.Join(t.TempDir(), "ddf.db")
+	openStore(t, path)
+	rawExec(t, path, "UPDATE schema_version SET version = 1")
+	wantOtherVersion(t, path, 1)
+}
+
+// wantOtherVersion checks that the store at path is refused unchanged and the
+// error names found and SchemaVersion.
+func wantOtherVersion(t *testing.T, path string, found int64) {
+	t.Helper()
+	ve := assertRefusedUnchanged(t, path)
+	if ve.Found != found || ve.Want != store.SchemaVersion {
+		t.Fatalf("VersionError = %+v, want Found %d Want %d", ve, found, store.SchemaVersion)
+	}
+	if msg := ve.Error(); !strings.Contains(msg, strconv.FormatInt(found, 10)) ||
+		!strings.Contains(msg, strconv.FormatInt(store.SchemaVersion, 10)) {
 		t.Fatalf("error %q does not name both versions", msg)
 	}
 }

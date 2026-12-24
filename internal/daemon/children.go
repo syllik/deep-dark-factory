@@ -113,7 +113,7 @@ func (e *Engine) createChildren(ctx context.Context, it tickTask) error {
 			switch {
 			case got.ParentKey == parent.Key:
 			case repairableChild(got):
-				repaired := newChild(childKey, src, parent, c, now)
+				repaired := newChild(childKey, src, parent, c, nt.Body, now)
 				repaired.CreatedAt = got.CreatedAt
 				if err := e.deps.Store.UpdateTask(ctx, repaired,
 					model.Event{Key: childKey, Type: eventChildRepaired, At: now}); err != nil {
@@ -126,7 +126,7 @@ func (e *Engine) createChildren(ctx context.Context, it tickTask) error {
 				return err
 			}
 		case errors.Is(err, store.ErrNotFound):
-			child := newChild(childKey, src, parent, c, now)
+			child := newChild(childKey, src, parent, c, nt.Body, now)
 			if err := e.deps.Store.CreateTask(ctx, child, model.Event{Key: childKey, Type: eventIntake, At: now}); err != nil {
 				return fmt.Errorf("create child %d: %w", i+1, err)
 			}
@@ -147,12 +147,13 @@ func (e *Engine) createChildren(ctx context.Context, it tickTask) error {
 }
 
 // newChild is the child task createChildren stores for plan child c of
-// parent at key from forge source src, created and updated at now.
-func newChild(key model.TaskKey, src model.TaskSource, parent model.Task, c model.ChildPlan, now time.Time) model.Task {
+// parent at key from forge source src, created and updated at now. Its accepted
+// text is what DDF sent to the forge: the plan title and body.
+func newChild(key model.TaskKey, src model.TaskSource, parent model.Task, c model.ChildPlan, body string, now time.Time) model.Task {
 	return model.Task{
 		Key: key, Forge: src.Forge, Repository: src.Repository, SourceKind: src.SourceKind, SourceID: src.SourceID,
 		Kind: model.TaskKindTask, ParentKey: parent.Key, State: model.TaskStateReady, Priority: parent.Priority,
-		Title: c.Title, Spec: c.Spec, CreatedAt: now, UpdatedAt: now,
+		Title: c.Title, Body: body, Spec: c.Spec, CreatedAt: now, UpdatedAt: now,
 	}
 }
 

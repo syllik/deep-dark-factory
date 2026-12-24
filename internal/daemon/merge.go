@@ -51,6 +51,7 @@ const (
 // the merge and closes the task. A stored merge SHA of the latest change
 // resumes at the close. A merge or a base sync that DDF made but could not
 // record is recorded first, before any gate read (adoptMerge, adoptBaseSync).
+// Then a changed task text is asked about (askTextChange), before the gate.
 // A hard stop or path policy on a head not asked about yet stores one
 // question for that head together with needs-owner and hit_stop.
 func (e *Engine) merge(ctx context.Context, it tickTask) error {
@@ -78,6 +79,11 @@ func (e *Engine) merge(ctx context.Context, it tickTask) error {
 		return err
 	} else if adopted {
 		return e.applyBaseSync(ctx, t, change, s)
+	}
+	// Not earlier: a question would keep a landed merge out of done, and the
+	// revert scan would not watch its commit.
+	if asked, err := e.askTextChange(ctx, it); err != nil || asked {
+		return err
 	}
 
 	in, questions, err := e.gateInput(ctx, t, change)

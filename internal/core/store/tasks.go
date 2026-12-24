@@ -26,6 +26,7 @@ const (
 type taskPayload struct {
 	Schema        model.SchemaID    `json:"schema"`
 	Title         string            `json:"title,omitempty"`
+	Body          string            `json:"body,omitempty"`
 	Spec          string            `json:"spec,omitempty"`
 	Acceptance    []string          `json:"acceptance,omitempty"`
 	Zones         []string          `json:"zones,omitempty"`
@@ -196,6 +197,7 @@ func encodeTaskPayload(t model.Task) (string, error) {
 	p := taskPayload{
 		Schema:      model.SchemaIDTask,
 		Title:       t.Title,
+		Body:        t.Body,
 		Spec:        t.Spec,
 		Acceptance:  t.Acceptance,
 		Zones:       t.Zones,
@@ -271,7 +273,8 @@ func scanTask(row scanner) (model.Task, error) {
 	if err := decodePayload(tableTasks, payload, &p, &p.Schema, model.SchemaIDTask); err != nil {
 		return model.Task{}, err
 	}
-	t.Title, t.Spec, t.Acceptance, t.Zones, t.DependsOn, t.PlannerRisk = p.Title, p.Spec, p.Acceptance, p.Zones, p.DependsOn, p.PlannerRisk
+	t.Title, t.Body, t.Spec, t.PlannerRisk = p.Title, p.Body, p.Spec, p.PlannerRisk
+	t.Acceptance, t.Zones, t.DependsOn = p.Acceptance, p.Zones, p.DependsOn
 	for _, d := range p.AgentDefaults {
 		t.AgentDefaults = append(t.AgentDefaults, model.Decision{
 			Key: d.Key, Question: d.Question, Choice: d.Choice, CreatedAt: fromMS(d.CreatedAt),

@@ -13,6 +13,13 @@
 // write is made again only when it is proven not applied and the step judged it
 // again.
 //
+// The title and body stored at intake are the accepted text of a task: every
+// brief is built from them and nothing replaces them. The text on the forge is
+// only compared with them, before each step (tasktext.go). A difference stores
+// one task-text question per new text with needs-owner; it holds a digest and no
+// part of either text, and its answer continues the task with the accepted text
+// and reaches no agent.
+//
 // Every agent run is stored, and the run budget is checked before each
 // attempt. In review the required reviewers run on the change head; each
 // review is signed with the review-signing key from the Secrets port, stored,

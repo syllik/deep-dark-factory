@@ -10,11 +10,11 @@ GitHub is the first forge adapter, not the core abstraction. Rationale: [spec §
 
 Every forge adapter implements these operations ([spec §4.2](../specs/2026-11-03-ddf-v1-design.md#42-ports-and-v1-adapters)):
 
-- list candidate tasks; read intake actor; read a task's state (open, closed, or missing only when the forge positively says that the task does not exist; an unclear answer is an error); create task (with task-key marker); find a task DDF created by its task-key marker (not found only after a complete read);
+- list candidate tasks (title and body byte for byte the same in every read until somebody edits them; a text that cannot be read is an error, never an empty text); read the intake actor for a given title and body (`ErrTextNotAccepted` when no intake mark covers exactly this text; an edit history that cannot be read is another error); read a task's state (open, closed, or missing only when the forge positively says that the task does not exist; an unclear answer is an error); create task (with task-key marker); find a task DDF created by its task-key marker (not found only after a complete read);
 - find change by task key (with its head, open, draft and merged state; merged only when the forge itself reports the merge, and never without the full merge SHA); not found only after a complete read, an incomplete read is an error; with several changes for a task key, the open one, else the newest;
 - publish change; update change body; update branch from base;
 - read checks for a head (only the latest attempt of each check run or commit status, with its run number: [Checks](#checks)); rerun checks;
-- post review; read answers and their authors;
+- post review; read answers and their authors (an intake mark is never an answer);
 - merge pinned to a head SHA; revert; close/reopen task; set projection labels.
 
 Every write supports **dry-run** (logged, not performed); `ddfd --dry-run` routes all writes through it. Every write is preceded by an intent in the store and followed by its outcome; every object DDF creates carries the hidden marker `ddf:task-key=<key>` ([spec §4.5](../specs/2026-11-03-ddf-v1-design.md#45-store-and-intents)).
@@ -53,6 +53,14 @@ App private keys live in the secrets directory ([setup.md](../operator/setup.md#
 ## Intake and answers
 
 - The adapter reads **who** applied the `ddf` label or wrote `/ddf` from the Issue timeline events. Intake is accepted only if that login is in the project's `allowedActors`, or is the `worker` App creating a child or follow-up task ([lifecycle.md](../concepts/lifecycle.md#intake)).
+- **The mark covers one text** ([lifecycle.md](../concepts/lifecycle.md#intake)). M4 must build:
+  - compare the last edit of the body and every rename of the title with the intake mark, by time and actor. The mark covers the text only when the Issue still has the given title and body and every edit after the mark was made by the actor who set it. Otherwise the read returns `ErrTextNotAccepted`;
+  - equal times count as not covered, and a history that cannot be read is an error, never a guess;
+  - for an object DDF created, the creation is the mark; the adapter strips the task-key marker from its body, so title and body equal the text DDF sent;
+  - keep title and body byte-stable between edits, because every other byte asks the owner;
+  - never return an intake mark (a `/ddf` comment) as an answer. A new mark on a task DDF already has does not accept a new text.
+- **Documented, not yet observed:** GraphQL has `Issue.lastEditedAt`, `Issue.editor` and `Issue.userContentEdits` ([issues](https://docs.github.com/en/graphql/reference/issues)); a title change is a `renamed` event with actor and time ([issue events](https://docs.github.com/en/rest/using-the-rest-api/issue-event-types)).
+- **Unverified:** whether the edit history is complete and readable for the `worker` App. M4 probe `issue-text-edits`. Without it there is no autonomous intake of Issues written by others.
 - Issue forms never apply `ddf`. The request form applies `ddf:request`, which is inert until an allow-listed actor adds `ddf`.
 - Owner answers are read from Issue/PR comments and accepted only from allow-listed humans. An answer never authorizes an autonomous merge of a hard-stop or path-policy change.
 - Polling uses conditional requests (ETag) every tick (60 s). No webhooks in V1.

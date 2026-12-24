@@ -22,8 +22,11 @@ type Task struct {
 	Risk      RiskClass  `json:"risk,omitempty"`
 	Priority  Priority   `json:"priority"`
 	// HitStop is sticky: set once the task hit a hard stop or path policy.
-	HitStop       bool       `json:"hitStop"`
+	HitStop bool `json:"hitStop"`
+	// Title and Body are the text accepted at intake. It never changes for the
+	// life of the task; an edit on the forge is only asked about.
 	Title         string     `json:"title,omitempty"`
+	Body          string     `json:"body,omitempty"`
 	Spec          string     `json:"spec,omitempty"`
 	Acceptance    []string   `json:"acceptance,omitempty"`
 	Zones         []string   `json:"zones,omitempty"`
@@ -167,17 +170,19 @@ type Finding struct {
 // merge-refusal question asks about and Entries its unapproved hard-stop
 // entries; an answer approves exactly those entries.
 type Question struct {
-	Key         TaskKey         `json:"key"`
-	ID          string          `json:"id"`
-	Category    string          `json:"category"`
-	Text        string          `json:"text"`
-	Paths       []string        `json:"paths,omitempty"`
-	HeadSHA     string          `json:"headSha,omitempty"`
-	Entries     []QuestionEntry `json:"entries,omitempty"`
-	Answer      string          `json:"answer,omitempty"`
-	AnswerActor string          `json:"answerActor,omitempty"`
-	AskedAt     time.Time       `json:"askedAt"`
-	AnsweredAt  *time.Time      `json:"answeredAt,omitempty"`
+	Key      TaskKey         `json:"key"`
+	ID       string          `json:"id"`
+	Category string          `json:"category"`
+	Text     string          `json:"text"`
+	Paths    []string        `json:"paths,omitempty"`
+	HeadSHA  string          `json:"headSha,omitempty"`
+	Entries  []QuestionEntry `json:"entries,omitempty"`
+	// TextDigest names the changed task text a task-text question asks about.
+	TextDigest  string     `json:"textDigest,omitempty"`
+	Answer      string     `json:"answer,omitempty"`
+	AnswerActor string     `json:"answerActor,omitempty"`
+	AskedAt     time.Time  `json:"askedAt"`
+	AnsweredAt  *time.Time `json:"answeredAt,omitempty"`
 }
 
 // QuestionEntry is one hard-stop entry a question asks about; it mirrors

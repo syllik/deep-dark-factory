@@ -179,7 +179,7 @@ func executorBrief(it tickTask, answers []ownerAnswer) ([]byte, error) {
 		Spec         string        `json:"spec"`
 		Acceptance   []string      `json:"acceptance"`
 		OwnerAnswers []ownerAnswer `json:"ownerAnswers,omitempty"`
-	}{it.task.Title, it.cand.Body, it.task.Spec, it.task.Acceptance, answers})
+	}{it.task.Title, it.task.Body, it.task.Spec, it.task.Acceptance, answers})
 	if err != nil {
 		return nil, fmt.Errorf("encode executor brief: %w", err)
 	}

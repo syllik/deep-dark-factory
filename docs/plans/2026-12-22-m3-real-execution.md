@@ -2,7 +2,7 @@
 
 Purpose: the task-by-task plan for milestone M3: real agents in real, isolated containers, driven by the daemon through `forge-local`.
 
-Status: accepted (Issue #207, PR #213); extended by Issue #223 with the findings of the M2 milestone audit and by Issue #232 with review points and owner decision D4; made more precise on limits, requeue and provider rows by Issue #238, and on credential failures, limit events and closed reverts by Issue #245, on the repeated review of Task 28b by Issue #251, on the merged state of a change by Issue #253, on the audit before the first real run by Issue #258, on the outcomes of a forge write by Issue #226, on dependencies between tasks by Issue #229, on raises of the risk class by Issue #136, on the tier of a stored R2 result by Issue #270, and on the protection of source code by Issues #286 and #289; 13 of the 16 owner decisions are made, D19, D21 and D24 are open ([Owner decisions](#owner-decisions))
+Status: accepted (Issue #207, PR #213); extended by Issue #223 with the findings of the M2 milestone audit and by Issue #232 with review points and owner decision D4; made more precise on limits, requeue and provider rows by Issue #238, and on credential failures, limit events and closed reverts by Issue #245, on the repeated review of Task 28b by Issue #251, on the merged state of a change by Issue #253, on the audit before the first real run by Issue #258, on the outcomes of a forge write by Issue #226, on dependencies between tasks by Issue #229, on raises of the risk class by Issue #136, on the tier of a stored R2 result by Issue #270, on the accepted task text by Issue #228, and on the protection of source code by Issues #286 and #289; 13 of the 16 owner decisions are made, D19, D21 and D24 are open ([Owner decisions](#owner-decisions))
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking. Subagents never commit, push or change GitHub; the orchestrator session commits, opens PRs and closes Issues. Every task runs by [manual mode](../orchestrator/manual-mode.md) and the owner merges. Code follows the [code conventions](../development/code-conventions.md).
 
@@ -63,7 +63,7 @@ Re-adoption, drain and internal events are M3 content by owner decision (`.ai/de
 | F4: one failing task stops the tick for the tasks after it | 29a | 29a |
 | F6: agent text in the daemon log | #224, in M2, before Tasks 24 and 25 | #224 |
 | F7: recovery destroys cells its store does not know | 7 (contract), 8, 12, 33; the store side is an M5 question | 7, 12 |
-| F9: the task text is read again for every brief | 14 prepares it; the fix is #228, before `forge-github` | 14 |
+| F9: the task text is read again for every brief | done in #228, before `forge-github`; 14 takes the accepted text as an input | #228, 14 |
 | F10: the fakes are kinder than reality | 7 (strict `Run`), 43 (failing fakes, crash matrix), 36 (test time limit) | 7, 43, 36 |
 | F12, scratch part | 31 | 31 |
 | F2, F8 | done in #226, before `forge-github`; not M3 work | - |
@@ -314,7 +314,7 @@ Teardown becomes a **sweep** at each tick ("which finished runs and tasks still 
 | VM per run (#149), stronger runtime key, opencode 2.x | after M3 | D6 (decided) |
 | Unknown outcome of a forge write (F2, F8) | done in #226, before `forge-github` | a write is applied, proven not applied or unknown; every tick reconciles an unknown one. Task 42 never guesses one |
 | Steps that wait forever without a flag, two rules for passed checks (#227: F5, F14) | the M4 entry at the latest | a record does not disappear from `forge-local` by itself |
-| Task text stored at intake (#228: F9) | before `forge-github` | on `forge-local` only the local operator writes tasks. Task 14 prepares the place |
+| Task text stored at intake (F9) | done in #228, before `forge-github`; the GitHub side of the contract is M4 | every brief uses the accepted text, and a changed text asks the owner. What M4 must build is in [forge-github.md](../adapters/forge-github.md#intake-and-answers) |
 | Documented lifecycle behaviour without code (#229: F11) | M4, except dependencies (Task 29b) | decided per item in [spec §14.2](../specs/2026-11-03-ddf-v1-design.md#142-documented-behaviour-without-code) |
 | One store for several projects (F7) | M5, a question to settle before a second project is connected | `ListTasks` has no project filter (`daemon/closed.go:19-36`, `daemon/revert.go:78`), so two engines on one store would meet each other's tasks: with `forge-local` the read of a foreign task's state is an error and ends the tick (#253). M3 runs one project |
 
@@ -567,7 +567,7 @@ The failing forge and store fakes and the crash matrix of F10 are Task 43, to ke
 - [ ] **Step 2:** Sections: task, profile, `AGENTS.md`, referenced files, open tasks with title and task key (the keys are what `dependsOn` names, Task 29b), agent defaults, diff and checks, findings, owner answers, limits. Repository content comes through a small reader at one integration commit.
 - [ ] **Step 3:** Untrusted blocks with fixed markers; look-alikes inside content are neutralised.
 - [ ] **Step 4:** Referenced files without a model: paths named in the task or spec, regular files only, sorted. Byte budgets. A diff that does not fit is a refusal, never a silent cut.
-- [ ] **Step 5:** The task text (title and body) is an input value; the builder never reads the forge, and the manifest holds the digest of the text. Today the body is read again on every tick and goes into every brief (`daemon/tick.go:343`, `fixing.go:74`, `review.go:343`, `sync.go:225`, `81bf3b1`; `publishstop.go:182`). In M3 the caller still passes the text it has just read. #228 can later pass a copy stored at intake without a change here (audit F9).
+- [ ] **Step 5:** The task text (title and body) is an input value; the builder never reads the forge, and the manifest holds the digest of the text. The caller passes the accepted text from the store (#228, audit F9); the text on the forge never reaches a brief.
 - [ ] **Verify:** verify; golden briefs; a closing marker in content cannot leave its block (#123); a symlink or `..` is refused; same input, same bytes; the package imports no forge and the digest in the manifest matches the text in the brief.
 
 ### Task 15: Run log (#122)
@@ -756,7 +756,7 @@ This task does not touch `run.go`: the `Deep` and `Workspace` fields it sets exi
 - [ ] **Step 1:** One engine goroutine makes every store, git and forge change. Only the agent run is beside it. Today `Agent.Run` is called inside `Tick` (`daemon/run.go:103`), for up to 3 h.
 - [ ] **Step 2:** Events "run finished", "owner answered", "pause lifted" wake the engine. The 60 s tick stays the reconcile loop; a lost event costs at most one tick.
 - [ ] **Step 3:** A finish event goes through the finish rule. While a pause is set, the result stays in its cell and is applied after the lift.
-- [ ] **Step 4:** A task with a run in flight is skipped. At most one agent run at a time until Task 29b lands.
+- [ ] **Step 4:** A task with a run in flight is skipped. The check for a changed task text (#228) is part of a step, so it waits for the run too. At most one agent run at a time until Task 29b lands.
 - [ ] **Step 5:** Stop: no new runs; running ones are left for Task 35.
 - [ ] **Step 6:** One failing task no longer stops the others (audit F4). Today an error of the answer step or of any step ends `Tick`, and the tasks after it get no step (`daemon/tick.go:160-185`, `81bf3b1`). Now the error is logged as #224 allows, counted for its task, and the tick goes on; a finish event counts the same way. After 5 failures in a row the task gets `needs-owner`. A step without an error sets the count to 0. A tick in which a pending intent only holds the task is not a step: it leaves the count as it is. Otherwise a forge write that fails again and again with an unknown outcome would never reach the limit: each try is followed by ticks that only wait for the reconciliation, and #226 sets no limit of its own (at most one write per 5 minutes and task, each with a tick error in the log). A cancelled context is not a failure.
 - [ ] **Step 7:** What concerns the whole tick still ends it: the pause set, the revert scan, ingest, the candidate list, the schedule, the pending intents, the pass over closed tasks, and reading a task again from the store. If a tick steps at least two tasks and all of them fail, the fault is shared: no per-task count grows and the tick returns the error. The shared case is bounded too: after 5 such ticks with no successful step in between the daemon stores one global event (no task key) with the number of ticks and the task keys. The daemon writes its text, without agent text, and no task is flagged by it. It is written once per series. A tick in which one step succeeds ends the series. A tick without a success that steps no task, or only one, leaves the count as it is; the failure of that one task still counts for the task by Step 6. The count is in memory, so a restart starts it again.
@@ -789,7 +789,7 @@ Audit finding F1. Today only a task with an unanswered question has a way back (
 
 | Cause | Requeue does |
 |---|---|
-| open question (hard stop, path policy) | refused: the question needs an answer |
+| open question (hard stop, path policy, changed task text) | refused: the question needs an answer |
 | a run failed (timeout, invalid result, agent failure, an egress report that cannot be read (Task 26)), the provider stayed busy up to the separate limit of D19 (Task 26 Step 5), a reviewer left an item `unassessed` twice (Task 28b Step 4), or 5 failed steps (Task 29a) | clears the flag; the same step runs again within the run budget, and the count that set the flag starts again. Each of them is a cause of its own. For an egress report that cannot be read, the record names the role and says that the bytes sent are unknown and that the run may have reached its send limit |
 | a run reached its send limit (Task 26) | clears the flag; the same step runs again within the run budget and with the limit of that moment. Only on the owner's requeue, never by itself. The record names role, bytes sent and limit, and says: read the transcript first, then raise the limit, split the task or close it |
 | the revision was lost or refused before any forge write (`publish failed`, secrets stop, the flag `failed`) | back to `running`, or to `fixing` with a change that is not merged, by the rule of `recoverPublishing`; the Executor runs again within the budget |

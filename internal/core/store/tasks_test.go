@@ -85,7 +85,7 @@ func fullTask(t *testing.T, parent model.TaskKey) model.Task {
 	task.Kind, task.ParentKey, task.State = model.TaskKindFollowup, parent, model.TaskStateReview
 	task.Flags = []model.TaskFlag{model.TaskFlagFailed, model.TaskFlagNeedsOwner, model.TaskFlagHold}
 	task.Risk, task.Priority, task.HitStop = model.RiskClassSensitive, model.PriorityHigh, true
-	task.Title, task.Spec = "Title", "Spec"
+	task.Title, task.Body, task.Spec = "Title", "Body", "Spec"
 	task.Acceptance, task.Zones, task.DependsOn = []string{"a1"}, []string{"core"}, []string{"#1"}
 	task.AgentDefaults = []model.Decision{{Key: task.Key, Question: "q?", Choice: "c", CreatedAt: t0}}
 	task.PlannerRisk, task.UpdatedAt, task.TeardownAt = model.RiskClassLow, t0.Add(time.Minute), &teardown
@@ -141,6 +141,29 @@ func TestTask_CreateGetRoundTrip(t *testing.T) {
 	ev.TokenExpiresAt = &u
 	if !reflect.DeepEqual(evs[0], ev) {
 		t.Fatalf("event =\n%+v\nwant\n%+v", evs[0], ev)
+	}
+}
+
+func TestTask_BodyRoundTrip(t *testing.T) {
+	s, _ := newTestStore(t)
+	for id, body := range map[string]string{
+		"empty":      "",
+		"multi-line": "a\r\nb\n\n\t<c> & \u2028 \x07 \"d\" \n",
+		"64 KiB":     strings.Repeat("x\n", 32<<10),
+	} {
+		t.Run(id, func(t *testing.T) {
+			task := newTask(t, id)
+			task.Title, task.Body = "Title", body
+			mustCreate(t, s, task)
+			task.State, task.UpdatedAt = model.TaskStatePlanning, t0.Add(time.Minute)
+			if err := s.UpdateTask(t.Context(), task, taskEvent(task, "transition")); err != nil {
+				t.Fatalf("UpdateTask: %v", err)
+			}
+			got, err := s.GetTask(t.Context(), task.Key)
+			if err != nil || got.Body != body || got.Title != "Title" {
+				t.Fatalf("body of %d bytes, %v; want the stored %d bytes", len(got.Body), err, len(body))
+			}
+		})
 	}
 }
 
