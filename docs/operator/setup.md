@@ -27,6 +27,15 @@ The operator's own home directory and personal forge login are not accessible to
 
 **Weak host:** a host with 1–2 GB of memory orchestrates; heavy verify runs in forge CI. A project's CI may use a self-hosted runner: that is project CI, which DDF only reads as required checks; DDF itself needs no runner. Such a runner is ephemeral, isolated and never runs as the control-plane host user.
 
+## Clock and sleep
+
+Required on every host that runs `ddfd`, in both runtime profiles:
+
+- **Time synchronisation (NTP) is on.**
+- **Sleep is off:** the host never sleeps, suspends or hibernates by itself.
+
+DDF measures run timeouts, the CI wait, the 24 h revert window and the age of owner answers with the host clock. After a forward clock step or a sleep, a run that finished in time can count as timed out. After a backward step, timeouts end late and an owner answer can be refused as older than its question. `ddfd` does not check either setting. The restart after host sleep is only a fallback and does not correct these times.
+
 ## Steps (target order)
 
 1. **Create the service user.** A non-admin account named `ddf` with a home directory readable only by itself. The operator's personal account keeps its own forge login; DDF never uses it.
@@ -35,7 +44,7 @@ The operator's own home directory and personal forge login are not accessible to
 4. **Scaffold the operator config** with `ddf setup`. It creates `routing.yaml` and `projects.yaml` in the chosen private repository or folder. That repository must never be connected as a DDF project ([config-layers.md](../concepts/config-layers.md#rules)).
 5. **Create the GitHub Apps** (GitHub projects only) with `ddf apps create`: three Apps, owned by the operator, installed only on selected repositories ([forge-github](../adapters/forge-github.md)).
 6. **Place secrets** in the `secrets` mount (macOS colima profile: `~ddf/.config/ddf/secrets/`; see [Secrets layout](#secrets-layout)).
-7. **Register the daemon service** (Linux container profile: systemd unit supervising the control-plane container; macOS colima profile: launchd job running `ddfd` as `ddf`), restarted automatically after host sleep or crash.
+7. **Register the daemon service** (Linux container profile: systemd unit supervising the control-plane container; macOS colima profile: launchd job running `ddfd` as `ddf`), restarted automatically after host sleep or crash. Before the first start, check [clock and sleep](#clock-and-sleep).
 8. **First start in dry-run** (`ddfd --dry-run`): every forge write is logged, not performed. Check reads and intended writes before dropping `--dry-run`.
 9. **Run the isolation probes** listed in [security-model.md](security-model.md#probes).
 

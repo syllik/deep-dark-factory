@@ -116,10 +116,17 @@ func globRows() []globRow {
 		pair("forbidden", "docs/CODEOWNERS", "docs/CODEOWNERS", "docs/a/CODEOWNERS"),
 		pair("forbidden", "**/.opencode/**", "a/.opencode/x", "a/opencode/x"),
 		pair("forbidden", "**/.claude/**", "x/y/.claude/settings.json", "x/claude.md"),
+		pair("forbidden", "**/.codex/**", "a/.codex/config.toml", "a/codex/config.toml"),
+		pair("forbidden", "**/.cursor/**", "x/y/.cursor/rules/r.mdc", "x/.cursorrules"),
 
 		// Whole-list rows.
 		{{"forbidden", "", "AGENTS.md", true}, {"forbidden", "", "a/AGENTS.md", false}, {"agent", "", "a/AGENTS.md", true}},
 		{{"forbidden", "", "x/y/.claude/settings.json", true}, {"forbidden", "", "a/.opencode/x", true}, {"forbidden", "", ".CLAUDE/settings.json", true}},
+		{{"forbidden", "", "a/.codex/config.toml", true}, {"forbidden", "", "x/y/.cursor/rules/r.mdc", true}, {"forbidden", "", "a/.codex", true}},
+		{{"forbidden", "", "a/.CODEX/config.toml", true}, {"forbidden", "", "a/.Cursor/rules/r.mdc", true}},
+		{{"forbidden", "", "a/codex/config.toml", false}, {"forbidden", "", "a/cursor/rules/r.mdc", false}, {"forbidden", "", "a/.codexrc", false}, {"forbidden", "", "a/my.codex/x", false}},
+		{{"forbidden", "", "a/.cursorrules", false}, {"forbidden", "", "a/.cursorignore", false}, {"forbidden", "", "a/.cursorx/rules", false}},
+		{{"forbidden", "", "a/.agents/x.md", false}, {"forbidden", "", "a/.mcp.json", false}, {"forbidden", "", "a/opencode.json", false}},
 		{{"forbidden", "", ".gitignore", true}, {"forbidden", "", "a/.gitignore", false}, {"forbidden", "", ".env.local", true}, {"forbidden", "", "a/.env", false}},
 		{{"forbidden", "", ".gitlab/ci.yml", true}, {"forbidden", "", "src/main.go", false}},
 		{{"hard-stop", "", "a/b/Dockerfile", true}, {"hard-stop", "", "DOCKERFILE", true}, {"hard-stop", "", "a/docker-compose.yml", false}},

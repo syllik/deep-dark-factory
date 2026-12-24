@@ -167,7 +167,7 @@ Rules:
 3. Projects add more (`forbidden` in the project profile); they cannot remove defaults.
 4. The Publisher evaluates path policy on the [changed paths](#changed-paths) of the applied tree before any forge write ([identity.md](identity.md#workspaces-and-publication)).
 5. A revision whose changed paths touch a forbidden path or hold an added or changed symlink is refused by the Publisher and never published automatically (probe 3). The task goes to `needs-owner` and `hit_stop` is set. After the owner's answer it returns to `running` (or `fixing` when it already has a change that is not merged) with the answer in the Executor brief. The answer never authorizes a forbidden path: a revision that still touches one is refused again with a new question. Forbidden paths change only in a human-merged change.
-6. Agent configuration directories count at any depth: a changed path under `.opencode/` or `.claude/` anywhere in the tree (`**/.opencode/**`, `**/.claude/**`) is a forbidden path ([identity.md](identity.md#workspaces-and-publication)).
+6. Agent configuration directories count at any depth: a changed path under `.opencode/`, `.claude/`, `.codex/` or `.cursor/` anywhere in the tree (`**/.opencode/**`, `**/.claude/**`, `**/.codex/**`, `**/.cursor/**`) is a forbidden path ([identity.md](identity.md#workspaces-and-publication)).
 
 Rationale: [spec §6.5](../specs/2026-11-03-ddf-v1-design.md#65-path-policy).
 

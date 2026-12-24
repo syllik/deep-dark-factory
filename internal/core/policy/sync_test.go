@@ -23,7 +23,7 @@ func forbiddenTail() []string {
 		".gitlab/**", ".gitea/**", ".forgejo/**", ".circleci/**", ".buildkite/**", ".woodpecker/**",
 		".woodpecker.yml", ".woodpecker.yaml", ".drone.yml", ".travis.yml", "bitbucket-pipelines.yml",
 		"azure-pipelines.yml", "Jenkinsfile", "docs/CODEOWNERS",
-		"**/.opencode/**", "**/.claude/**",
+		"**/.opencode/**", "**/.claude/**", "**/.codex/**", "**/.cursor/**",
 	}
 }
 
@@ -122,8 +122,8 @@ func TestSyncBlocks(t *testing.T) {
 		if err != nil {
 			t.Errorf("%s: %v", doc, err)
 		}
-		if strings.Contains(doc, "specs") && !strings.Contains(text, "`**/.opencode/**`, `**/.claude/**`") {
-			t.Errorf("%s: lacks the §6.5 agent directories at any depth", doc)
+		if !strings.Contains(text, "`**/.opencode/**`, `**/.claude/**`, `**/.codex/**`, `**/.cursor/**`") {
+			t.Errorf("%s: lacks the agent directories at any depth", doc)
 		}
 	}
 }
