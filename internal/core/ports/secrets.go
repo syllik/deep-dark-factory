@@ -58,3 +58,11 @@ type Secrets interface {
 	// ending (LF or CRLF); a file-backed reader strips it.
 	Read(ctx context.Context, name string) (Secret, error)
 }
+
+// SecretFiles gives the files of named secrets to host programs that can read
+// a secret only from a file, such as ssh.
+type SecretFiles interface {
+	// File checks the secret name and returns the absolute path of its file.
+	// The check holds for the moment of the call, so call it before each use.
+	File(ctx context.Context, name string) (string, error)
+}

@@ -16,8 +16,9 @@ import (
 // holds no valid format marker (docs/adapters/forge-local.md#storage).
 var ErrFormat = errors.New("forge-local storage format")
 
-// ErrUnsupportedRemote is returned by Open for a remote that is not a
-// file: URL naming an existing bare repository.
+// ErrUnsupportedRemote is returned by Open for a remote that is neither a
+// file: URL naming an existing bare repository nor an ssh URL that
+// git.ParseSSHURL accepts.
 var ErrUnsupportedRemote = errors.New("unsupported forge-local remote")
 
 // ForgeName is the forge field of every forge-local task source.
@@ -45,7 +46,7 @@ type Config struct {
 	ProjectID string
 	// DataDir is the absolute, clean path of the data mount.
 	DataDir string
-	// RemoteURL is the file: URL of the project's bare repository.
+	// RemoteURL is the file: or ssh:// URL of the project's bare repository.
 	RemoteURL string
 	Clock     ports.Clock
 	IDs       ports.IDSource
@@ -60,7 +61,8 @@ type Config struct {
 	// RunDir is the absolute, clean directory of per-run copies of check
 	// attempts (RunDir/<run id>); Open creates it with mode 0700.
 	RunDir string
-	// Git is the only way the adapter runs git.
+	// Git is the only way the adapter runs git. For an ssh:// remote it is a
+	// runner with SSH.
 	Git *git.Runner
 	// Sandbox runs the verify check of each head.
 	Sandbox ports.Sandbox

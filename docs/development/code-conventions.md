@@ -61,7 +61,7 @@ A result that carries different data per variant is a sealed interface: an inter
 ## Subprocesses
 
 - Only `internal/core/workspace` (and, later, adapters that drive a CLI) import `os/exec`.
-- `exec.CommandContext` with the program and an argument slice; never `sh -c`, never a command string built from input.
+- `exec.CommandContext` with the program and an argument slice; never `sh -c`, never a command string built from input. One exception is `GIT_SSH_COMMAND`, which git gives to a shell: it holds fixed options and paths with checked characters, never a part of a URL.
 - Set `cmd.Env` explicitly (the plan's git env); never inherit the daemon's environment into a child.
 - Capture stdout and stderr; an error includes the exit code and a bounded, redacted stderr excerpt.
 - The host never executes repository content ([spec §8.3](../specs/2026-11-03-ddf-v1-design.md#83-workspaces-and-publication)): no `go run`, test runner, hook or script from a workspace.

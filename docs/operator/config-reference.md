@@ -99,7 +99,7 @@ Connected projects with the operator's maximum autonomy and allow-listed humans,
 | `id` | string | yes | none | pattern `^[a-z0-9][a-z0-9-]*$` |
 | `forge` | string | yes | none | `github` \| `local` |
 | `repository` | string | when `forge: github` | none | `<owner>/<repo>`, pattern `^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`; forbidden when `forge: local` |
-| `remote` | string | when `forge: local` | none | plain Git URL, pattern `^(file\|ssh)://`; forbidden when `forge: github`. A `file://` remote with a raw `?` or `#` is refused at start: write `%3F` or `%23` |
+| `remote` | string | when `forge: local` | none | plain Git URL, pattern `^(file\|ssh)://`; forbidden when `forge: github`. A `file://` remote with a raw `?` or `#` is refused at start: write `%3F` or `%23`. An `ssh://` remote has the form `ssh://user@host[:port]/path`: the user is required, and passwords, percent-encoding, `~`, IPv6 literals, `?` and `#` are refused at start ([SSH credential](../adapters/forge-local.md#ssh-credential)) |
 | `maxAutonomy` | string | yes | none | `propose` \| `merge-integration` |
 | `allowedActors` | list of strings | when `forge: github` (min 1) | none | forge logins whose intake marks and answers are accepted |
 
@@ -109,7 +109,7 @@ Rules:
 - Under decision D1 only DDF itself and one private pilot product get `maxAutonomy: merge-integration` in V1; every other project starts at `propose`.
 - `merge-integration` additionally requires the project's CI prerequisites ([onboarding.md](../project/onboarding.md#ci-prerequisites-for-autonomy)).
 - **Allow-list:** intake (label `ddf` or comment `/ddf`) and owner answers are accepted only from logins in `allowedActors`, or from the `worker` App creating a child or follow-up task ([lifecycle.md](../concepts/lifecycle.md#intake)). For `forge: local` the allow-list is the local operator.
-- **No duplicates:** each repository may be listed once; a second entry is refused when the file is loaded. GitHub names are compared without letter case. For `file:///` remotes, trailing and repeated slashes, `.` segments and percent-encoding make no difference; for other remotes only a trailing slash is ignored. DDF does not detect one repository listed through a symlink, a `..` segment, another letter case of a local path or another form of an ssh address, so do not list it twice that way.
+- **No duplicates:** each repository may be listed once; a second entry is refused when the file is loaded. GitHub names are compared without letter case. For `file:///` remotes, trailing and repeated slashes, `.` segments and percent-encoding make no difference. For `ssh://` remotes the letter case of the host, port 22 and a trailing slash make no difference. DDF does not detect one repository listed through a symlink, a `..` segment, another letter case of a local path, or another user, host name or address of an `ssh://` remote, so do not list it twice that way.
 - The operator config repository itself can never be listed as a project.
 
 ### `notifications`

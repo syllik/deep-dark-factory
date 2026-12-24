@@ -17,7 +17,8 @@ import (
 // lowercase SHA, expect empty or a full lowercase SHA, and branch must pass
 // refFormatOK; all are checked before the push runs. It never builds a
 // plain or forced refspec. A refused push is a *git.CommandError the caller
-// classifies by fetching and re-reading tips, never by parsing stderr.
+// classifies by fetching and re-reading tips, never by parsing stderr; any
+// other error, such as git.ErrRemoteTimeout, leaves the outcome unknown.
 func (f *Forge) pushLease(ctx context.Context, src, branch, expect string) error {
 	if !validSHA(src) {
 		return fmt.Errorf("push: source %q is not a full lowercase sha", src)
@@ -29,7 +30,7 @@ func (f *Forge) pushLease(ctx context.Context, src, branch, expect string) error
 		return fmt.Errorf("push: %w", err)
 	}
 	ref := "refs/heads/" + branch
-	if _, err := f.cfg.Git.Run(ctx, f.cfg.CloneDir, nil,
+	if _, err := f.cfg.Git.RunRemote(ctx, f.cfg.CloneDir,
 		"push", "--force-with-lease="+ref+":"+expect, "origin", src+":"+ref); err != nil {
 		return fmt.Errorf("push %s to %s: %w", src, branch, err)
 	}

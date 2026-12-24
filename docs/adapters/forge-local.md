@@ -2,7 +2,7 @@
 
 Purpose: how DDF runs a project on a plain Git remote with no forge: tasks, changes, review projections, CI and merge, with forge-local's own storage outside the DDF store.
 
-Status: implemented in M2, tested only with `sandbox-fake`. Not implemented yet: `ssh://` remotes and their [SSH credential](#ssh-credential) (refused at start), the `ddf` commands, notifications and Telegram answers, projection labels set by the daemon, and run logs for verify output.
+Status: implemented in M2, tested only with `sandbox-fake`. Not implemented yet: the `ddf` commands, notifications and Telegram answers, projection labels set by the daemon, and run logs for verify output.
 
 `forge-local` is used for fully offline operation and as the forge of DDF's own end-to-end tests. Rationale: [spec §10.1](../specs/2026-11-03-ddf-v1-design.md#101-forge-local), port contract in [spec §4.2](../specs/2026-11-03-ddf-v1-design.md#42-ports-and-v1-adapters).
 
@@ -18,7 +18,7 @@ A live write has three outcomes ([lifecycle.md](../concepts/lifecycle.md#store-a
 
 | DDF concept | forge-local |
 |---|---|
-| remote | any Git URL: `file://` bare repository or `ssh://` (`remote` in [projects.yaml](../operator/config-reference.md#project)) |
+| remote | a `file://` bare repository or an `ssh://user@host[:port]/path` repository (`remote` in [projects.yaml](../operator/config-reference.md#project)) |
 | task and request | `ddf ask` or [task files](#task-files) in `inbox/`; kept as numbered [task records](#records) in forge-local's own [storage](#storage), never in the DDF store; [task source](#task-source) |
 | intake actor / allow-list | the local operator |
 | change | a branch on the remote plus a [change record](#records) carrying the [task-key marker](#task-key-marker) |
@@ -120,7 +120,7 @@ After a push that reports an error, forge-local fetches and looks for its own co
 | update branch from base | the branch tip is the new merge commit | any other moved tip: `ErrHeadMoved` | the tip is still the old head, or another commit that contains the merge commit |
 | revert | the new branch is at the revert commit | - | everything else |
 
-When the fetch itself fails, the outcome is unknown too.
+When the fetch itself fails, the outcome is unknown too. A push over ssh that ran into its [time limit](#ssh-credential) is unknown at once, without a fetch.
 
 ## Revert
 
@@ -146,6 +146,24 @@ When the fetch itself fails, the outcome is unknown too.
 ## SSH credential
 
 - A `file://` remote needs no credential. On the Linux container profile the bare repository's path must be reachable inside the control-plane container, through a mount the operator adds.
-- An `ssh://` remote uses one dedicated SSH deploy key per project, with write access to that repository only, plus a pinned known_hosts for its host. Both live in the `secrets` mount and are read through `secrets-file` ([setup.md](../operator/setup.md#secrets-layout), [security-model.md](../operator/security-model.md#secrets)).
-- Only the daemon's git on the host uses them: identities only from that key, `StrictHostKeyChecking=yes` against the pinned known_hosts, batch mode (no prompts), no ssh-agent, no `~/.ssh` and no user ssh config.
-- The key never enters a container or a run copy and is never passed as a command argument or environment value; it reaches ssh only as a file readable by `ddf` alone. The mechanism is not chosen yet; until it is, the adapter refuses `ssh://` remotes.
+- An `ssh://` remote uses one dedicated SSH deploy key per project, which must open this one repository only, with write access, and one pinned known_hosts. Their names in the secrets directory are fixed and there is no configuration field: `ssh-key.<project id>` and `ssh-known-hosts.<project id>` ([setup.md](../operator/setup.md#secrets-layout), [security-model.md](../operator/security-model.md#secrets)). The project id of an `ssh://` project has at most 48 characters.
+- `secrets-file` checks mode, owner and type of both files at start and again before every call to the remote. ssh then reads them itself, so there is no copy and the daemon does not hold the key. A replaced file works at the next call without a restart.
+- Only the daemon's git on the host uses them, through the OpenSSH client with fixed options:
+
+| Options | Effect |
+|---|---|
+| `-F /dev/null` | no user and no system ssh configuration |
+| `BatchMode=yes`, `PreferredAuthentications=publickey` | no prompt, no password; a key with a passphrase is refused |
+| `StrictHostKeyChecking=yes`, `UserKnownHostsFile=<file>`, `GlobalKnownHostsFile=/dev/null`, `UpdateHostKeys=no`, `VerifyHostKeyDNS=no`, `CheckHostIP=no` | only the pinned host key counts, and nothing is learned |
+| `IdentityFile=<file>`, `IdentitiesOnly=yes`, `IdentityAgent=none` | only this key: no agent and no default key |
+| `ProxyCommand=none`, `PermitLocalCommand=no`, `ControlMaster=no`, `ControlPath=none` | no other program, no jump host, no shared connection |
+| `ClearAllForwardings=yes`, `ForwardAgent=no`, `ForwardX11=no` | the server gets no way back |
+| `ConnectTimeout=20`, `ConnectionAttempts=1`, `ServerAliveInterval=15`, `ServerAliveCountMax=3`, `LogLevel=ERROR` | limits for a dead connection, less server text |
+
+- The key never enters a container or a run copy. Process lists and the environment of the git process show the path of the key, never the key. Text of the server is never logged; for a refused host key or client key the error has a fixed hint.
+- **URL:** exactly `ssh://user@host[:port]/path`. The user is required, the host is a DNS name or an IPv4 address, and the path is absolute with letters, digits and `.` `_` `-` `+`. Passwords, percent-encoding, `~`, `?`, `#`, `.` and `..` segments, IPv6 literals and the form `user@host:path` are refused at start.
+- **Limits:** 20 s to connect, about 45 s for a dead connection, 2 min for one fetch or push, 30 min for the first clone. When a fetch needs more than 2 min after a long pause, delete the clone directory: the new clone has 30 min. A `file://` remote has no time limit.
+- There is no size limit for the data of the server: Git has none for a fetch, and a memory limit would refuse large valid repositories. The pinned key proves the server, and it is trusted like the directory of a `file://` remote; a compromised one can fill disk or memory within the time limit.
+- **Not checked:** that the repository is bare (by default git refuses a push to the checked-out branch of another one), and that storage, clone and run directory are not reached again through ssh on the same host.
+- **Needed on the daemon host:** OpenSSH 7.3 or later and an entry for the daemon user in the user database, also in the control-plane image of M5. The start check runs `ssh -G` with these options and opens no connection.
+- To change the remote of a project, delete its clone directory: an existing clone must have exactly the configured URL as origin.

@@ -39,7 +39,10 @@ var (
 	ErrTooLarge = errors.New("secret file is too large")
 )
 
-var _ ports.Secrets = (*Secrets)(nil)
+var (
+	_ ports.Secrets     = (*Secrets)(nil)
+	_ ports.SecretFiles = (*Secrets)(nil)
+)
 
 // Secrets reads secrets from one directory. It is safe for concurrent use.
 type Secrets struct {
@@ -58,28 +61,49 @@ func New(dir string) (*Secrets, error) {
 
 // Read returns the secret name without one trailing LF or CRLF.
 func (s *Secrets) Read(ctx context.Context, name string) (ports.Secret, error) {
-	if err := ctx.Err(); err != nil {
+	var b []byte
+	err := s.with(ctx, name, func(f *os.File) (err error) {
+		b, err = readValue(f)
+		return err
+	})
+	if err != nil {
 		return ports.Secret{}, err
 	}
+	return ports.NewSecret(b), nil
+}
+
+// File checks the file of the secret name like Read, but its size instead of
+// its content, and returns its absolute path.
+func (s *Secrets) File(ctx context.Context, name string) (string, error) {
+	if err := s.with(ctx, name, checkSize); err != nil {
+		return "", err
+	}
+	return filepath.Join(s.dir, name), nil
+}
+
+// with calls use with the open, checked file of the secret name.
+func (s *Secrets) with(ctx context.Context, name string, use func(*os.File) error) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if !validName(name) {
-		return ports.Secret{}, ErrInvalidName
+		return ErrInvalidName
 	}
 	root, err := s.openDir()
 	if err != nil {
-		return ports.Secret{}, fmt.Errorf("secrets directory: %w", err)
+		return fmt.Errorf("secrets directory: %w", err)
 	}
 	// Close errors are of no use here: both descriptors are read only.
 	defer func() { _ = root.Close() }()
 	f, err := s.openFile(root, name)
 	if err != nil {
-		return ports.Secret{}, fmt.Errorf("secret %q: %w", name, err)
+		return fmt.Errorf("secret %q: %w", name, err)
 	}
 	defer func() { _ = f.Close() }()
-	b, err := readValue(f)
-	if err != nil {
-		return ports.Secret{}, fmt.Errorf("secret %q: %w", name, err)
+	if err := use(f); err != nil {
+		return fmt.Errorf("secret %q: %w", name, err)
 	}
-	return ports.NewSecret(b), nil
+	return nil
 }
 
 func validName(name string) bool {
@@ -179,7 +203,7 @@ func readValue(r io.Reader) ([]byte, error) {
 		return nil, withoutPath(err)
 	}
 	if len(b) > MaxSize {
-		return nil, fmt.Errorf("%w: the limit is %d bytes", ErrTooLarge, MaxSize)
+		return nil, errTooLarge()
 	}
 	if rest, ok := bytes.CutSuffix(b, []byte("\n")); ok {
 		b = bytes.TrimSuffix(rest, []byte("\r"))
@@ -188,6 +212,24 @@ func readValue(r io.Reader) ([]byte, error) {
 		return nil, ErrEmpty
 	}
 	return b, nil
+}
+
+func checkSize(f *os.File) error {
+	info, err := f.Stat()
+	if err != nil {
+		return withoutPath(err)
+	}
+	switch size := info.Size(); {
+	case size == 0:
+		return ErrEmpty
+	case size > MaxSize:
+		return errTooLarge()
+	}
+	return nil
+}
+
+func errTooLarge() error {
+	return fmt.Errorf("%w: the limit is %d bytes", ErrTooLarge, MaxSize)
 }
 
 // checkInfo requires exactly the type and mode want, without setuid, setgid

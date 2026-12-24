@@ -71,7 +71,7 @@ func Open(ctx context.Context, cfg Config) (*Forge, error) {
 			return nil, fmt.Errorf("open forge-local: parent of %s: %w", d.name, err)
 		}
 	}
-	if err := refFormatOK(ctx, cfg.Git, remote, cfg.IntegrationBranch); err != nil {
+	if err := refFormatOK(ctx, cfg.Git, filepath.Dir(cfg.CloneDir), cfg.IntegrationBranch); err != nil {
 		return nil, fmt.Errorf("open forge-local: integration branch: %w", err)
 	}
 	if err := requireDir(cfg.DataDir); err != nil {
@@ -221,16 +221,23 @@ func (f *Forge) path(elem ...string) string {
 }
 
 // checkRemote returns the path of a file: URL naming an existing bare
-// repository, else an error wrapping ErrUnsupportedRemote (agentDefault 1).
+// repository and an empty path for an accepted ssh URL, whose repository only
+// the clone or fetch can prove; else an error wrapping ErrUnsupportedRemote.
 // Git takes a raw ? or # as part of the path, but url.Parse cuts there, so both
 // are looked for in raw.
 func checkRemote(raw string) (string, error) {
+	if strings.HasPrefix(raw, "ssh://") {
+		if _, err := git.ParseSSHURL(raw); err != nil {
+			return "", fmt.Errorf("%w: %w", ErrUnsupportedRemote, err)
+		}
+		return "", nil
+	}
 	u, err := url.Parse(raw)
 	if err != nil {
 		return "", fmt.Errorf("%w: unparsable url", ErrUnsupportedRemote)
 	}
 	if u.Scheme != "file" || u.Opaque != "" || u.Host != "" || u.User != nil || strings.ContainsAny(raw, "?#") {
-		return "", fmt.Errorf("%w: want a file: url with an empty host and no raw ? or #", ErrUnsupportedRemote)
+		return "", fmt.Errorf("%w: want an ssh:// url or a file: url with an empty host and no raw ? or #", ErrUnsupportedRemote)
 	}
 	p := u.Path
 	if !filepath.IsAbs(p) || filepath.Clean(p) != p {
@@ -256,19 +263,18 @@ func checkRemote(raw string) (string, error) {
 
 // checkOverlap refuses a storage dir, remote, clone dir and run dir of
 // which any two are equal or nested, compared after resolving symlinks
-// (Task 10b agentDefault 5).
+// (Task 10b agentDefault 5). An empty remote has no local path and is left out.
 func checkOverlap(root, remote, cloneDir, runDir string) error {
-	r, err := filepath.EvalSymlinks(remote)
-	if err != nil {
-		return fmt.Errorf("resolve remote: %w", err)
-	}
-	named := []struct{ name, path string }{{"storage dir", root}, {"remote", r}, {"clone dir", cloneDir}, {"run dir", runDir}}
-	resolved := make([]string, len(named))
-	resolved[1] = r
-	for i, n := range named {
-		if i == 1 {
-			continue
+	named := []struct{ name, path string }{{"storage dir", root}, {"clone dir", cloneDir}, {"run dir", runDir}}
+	if remote != "" {
+		r, err := filepath.EvalSymlinks(remote)
+		if err != nil {
+			return fmt.Errorf("resolve remote: %w", err)
 		}
+		named = append(named, struct{ name, path string }{"remote", r})
+	}
+	resolved := make([]string, len(named))
+	for i, n := range named {
 		p, err := resolveExisting(n.path)
 		if err != nil {
 			return fmt.Errorf("resolve %s: %w", n.name, err)

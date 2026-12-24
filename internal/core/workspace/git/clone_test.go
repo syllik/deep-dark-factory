@@ -37,6 +37,24 @@ func TestCleanClone_RefusesUnsupportedURLs(t *testing.T) {
 	}
 }
 
+// With SSH a valid ssh URL is accepted and nothing else; no error shows the URL.
+func TestCleanClone_SSHURLs(t *testing.T) {
+	fx := newSSHFixture(t)
+	for _, url := range []string{"ssh://u:test-secret-p@h/r", "ssh://-oProxyCommand=x/r", "https://u@h/r", "u@h:r", "ext::sh -c x"} {
+		err := fx.r.CleanClone(t.Context(), url, filepath.Join(t.TempDir(), "c"))
+		if !errors.Is(err, git.ErrUnsupportedURL) || strings.Contains(err.Error(), url) || strings.Contains(err.Error(), "test-secret") {
+			t.Errorf("CleanClone(%q) = %v, want ErrUnsupportedURL without the URL", url, err)
+		}
+	}
+	dir := filepath.Join(t.TempDir(), "c.git")
+	if err := fx.r.CleanClone(t.Context(), fx.srv.URL(filepath.Join(fx.src, "missing")), dir); err == nil {
+		t.Error("clone of a missing repository succeeded")
+	}
+	if _, err := os.Lstat(dir); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("a failed clone left its directory: %v", err)
+	}
+}
+
 func TestCleanClone_AndFetch(t *testing.T) {
 	r, _ := newRunner(t)
 	src := newSourceRepo(t, r)
