@@ -200,7 +200,7 @@ try {
   const text = level === 2
     ? (ROTATE
       ? `Context budget: hard limit, ${used}. Start no new step. Finish the current step, post the result and the handoff, then rotate when the harness can start sessions (Claude desktop app): `
-        + `1) start one successor with fresh context (never a fork; none if one was already started), not inside this session's worktree, whose brief is only: read AGENTS.md, the mode doc and the handoff comment you just posted (give its URL, not "the newest"), then continue from its Next section; `
+        + `1) start one successor with fresh context (never a fork; none if one was already started), not inside this session's worktree, whose brief is only: read AGENTS.md, the mode doc and the handoff comment you just posted (give its URL, not "the newest"), then follow the starting steps of docs/orchestrator/handoff.md (a newer handoff on the tracking Issue: stop and ask the owner) and continue from its Next section; `
         + `2) once the result confirms it started, detach it so archiving this session does not archive it; `
         + `3) give the owner the successor's link in one line; archive this session only if its worktree has no uncommitted (untracked files count) or unpushed changes. `
         + `If the start is refused or unavailable: answer the owner's questions about the result, then stop without archiving (the owner starts the next session). `
