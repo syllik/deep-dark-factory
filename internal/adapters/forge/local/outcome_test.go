@@ -409,7 +409,7 @@ func TestMerge_StopBeforeRecord(t *testing.T) {
 	wantAttempts("lost", "running")
 	runChecks(t, fx.f)
 	wantAttempts("lost", "passed")
-	wantCheck(t, readChecks(t, fx.f, merge), merge, true, true)
+	wantCheck(t, readChecks(t, fx.f, merge), merge, true, true, 2)
 	fx.wantUnmerged(t)
 	fx.wantMergeRefused(t)
 

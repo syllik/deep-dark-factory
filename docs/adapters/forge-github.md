@@ -13,7 +13,7 @@ Every forge adapter implements these operations ([spec §4.2](../specs/2026-11-0
 - list candidate tasks; read intake actor; read a task's state (open, closed, or missing only when the forge positively says that the task does not exist; an unclear answer is an error); create task (with task-key marker); find a task DDF created by its task-key marker (not found only after a complete read);
 - find change by task key (with its head, open, draft and merged state; merged only when the forge itself reports the merge, and never without the full merge SHA); not found only after a complete read, an incomplete read is an error; with several changes for a task key, the open one, else the newest;
 - publish change; update change body; update branch from base;
-- read checks for a head (only the latest attempt of each check run or commit status); rerun checks;
+- read checks for a head (only the latest attempt of each check run or commit status, with its run number: [Checks](#checks)); rerun checks;
 - post review; read answers and their authors;
 - merge pinned to a head SHA; revert; close/reopen task; set projection labels.
 
@@ -64,6 +64,17 @@ App private keys live in the secrets directory ([setup.md](../operator/setup.md#
 - Update from base: a daemon-authored merge of the base into the branch; its SHA is recorded from the daemon's own intent.
 - **Workflow files in the base:** before any sync or publish that brings base changes into the branch (the clean merge, or the push of an Executor sync batch), the daemon runs `git diff --name-only <merge-base> <base> -- .github/workflows`. A non-empty result means the `worker` App (no `workflows` permission) may not write them, so no GitHub call is made: → `needs-owner` with the reason "base changed workflow files; update the branch manually", and the sync batch is not consumed. A 403 "… without `workflows` permission" is only a fallback signal with the same outcome ([lifecycle.md](../concepts/lifecycle.md#sync-with-base)).
 - A human "Update branch" is not a daemon-created base merge: the new head needs a full re-review ([policy.md](../concepts/policy.md#merge-gate) condition 4).
+
+## Checks
+
+The lifecycle needs a run number that grows with every later run of a check ([lifecycle.md](../concepts/lifecycle.md#ci)).
+
+- **Check run:** the run number is its `id`, an integer that GitHub documents as the unique identifier of the check run ([check runs](https://docs.github.com/en/rest/checks/runs)).
+- **Commit status:** the run number is its `id`. Every new status is a new object, and the list is documented as newest first ([commit statuses](https://docs.github.com/en/rest/commits/statuses)).
+- **Unverified:** GitHub does not document that check run ids grow, nor that a re-run of a GitHub Actions job gives a new check run with a greater id. For a rerequested check run it documents that the check run itself is not updated; its App decides what happens, and it may update the same run and so keep the `id`. M4 probe `check-run-rerun-id`. If the probe refutes the order, the adapter needs another growing number, for example one built on the `run_attempt` of the workflow run ([workflow runs](https://docs.github.com/en/rest/actions/workflow-runs)).
+- Until a greater number is seen DDF only waits, so a wrong assumption ends at the owner or without an action, never in a CI fix, a revert or a pause.
+- The filter `latest` for check runs is documented to work by `completed_at`. A rerun that has started but not completed may therefore not hide the old result. The adapter picks the run with the greatest number itself.
+- GitHub has no endpoint to rerun a commit status. When a failed check of the head cannot be rerun, the adapter starts nothing and returns proven not applied.
 
 ## Reviews
 

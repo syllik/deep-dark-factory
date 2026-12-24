@@ -18,16 +18,18 @@ const (
 	listGlobalEventSQL = "SELECT " + eventColumns + " FROM events WHERE task_key IS NULL ORDER BY seq"
 )
 
-// eventPayload is the ddf.event/v1 payload with the spec §8.6 audit fields.
+// eventPayload is the ddf.event/v1 payload with the spec §8.6 audit fields and
+// the Checks of a merge-ci-rerun.
 type eventPayload struct {
-	Schema         model.SchemaID `json:"schema"`
-	Role           model.Role     `json:"role,omitempty"`
-	Identity       string         `json:"identity,omitempty"`
-	PermissionSet  []string       `json:"permissionSet,omitempty"`
-	TokenExpiresAt *int64         `json:"tokenExpiresAt,omitempty"`
-	Commits        []string       `json:"commits,omitempty"`
-	Model          string         `json:"model,omitempty"`
-	Usage          *model.Usage   `json:"usage,omitempty"`
+	Schema         model.SchemaID    `json:"schema"`
+	Role           model.Role        `json:"role,omitempty"`
+	Identity       string            `json:"identity,omitempty"`
+	PermissionSet  []string          `json:"permissionSet,omitempty"`
+	TokenExpiresAt *int64            `json:"tokenExpiresAt,omitempty"`
+	Commits        []string          `json:"commits,omitempty"`
+	Checks         map[string]uint64 `json:"checks,omitempty"`
+	Model          string            `json:"model,omitempty"`
+	Usage          *model.Usage      `json:"usage,omitempty"`
 }
 
 // AppendEvent appends a global event (empty Key) in its own transaction. A
@@ -86,6 +88,7 @@ func insertEvent(ctx context.Context, tx *sql.Tx, ev model.Event) error {
 		PermissionSet:  ev.PermissionSet,
 		TokenExpiresAt: ptrMS(ev.TokenExpiresAt),
 		Commits:        ev.Commits,
+		Checks:         ev.Checks,
 		Model:          ev.Model,
 		Usage:          ev.Usage,
 	})
@@ -122,6 +125,7 @@ func scanEvent(row scanner) (model.Event, error) {
 		return model.Event{}, err
 	}
 	ev.Role, ev.Identity, ev.PermissionSet, ev.Commits, ev.Model, ev.Usage = p.Role, p.Identity, p.PermissionSet, p.Commits, p.Model, p.Usage
+	ev.Checks = p.Checks
 	ev.TokenExpiresAt = fromPtrMS(p.TokenExpiresAt)
 	if err := validRecord(tableEvents, ev.Validate()); err != nil {
 		return model.Event{}, err

@@ -237,7 +237,10 @@ type Event struct {
 	// recorded.
 	TokenExpiresAt *time.Time `json:"tokenExpiresAt,omitempty"`
 	Commits        []string   `json:"commits,omitempty"`
-	Model          string     `json:"model,omitempty"`
-	Usage          *Usage     `json:"usage,omitempty"`
-	At             time.Time  `json:"at"`
+	// Checks are the check runs that a merge-ci-rerun replaced: the run number
+	// per check name.
+	Checks map[string]uint64 `json:"checks,omitempty"`
+	Model  string            `json:"model,omitempty"`
+	Usage  *Usage            `json:"usage,omitempty"`
+	At     time.Time         `json:"at"`
 }

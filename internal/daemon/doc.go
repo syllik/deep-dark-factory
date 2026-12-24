@@ -37,8 +37,10 @@
 // refused again; hit_stop keeps the change from merging autonomously. Any
 // other headless question is left alone (fail closed).
 // In ci the first red of a change head reruns its failed checks once through
-// a rerun-checks intent; a pass after that rerun records the checks as
-// flakes, and only a second red on the same head goes to a CI-fix.
+// a rerun-checks intent, which stores the run numbers of the failed checks. A red
+// counts as the red after the rerun only from a newer run and goes to a CI-fix;
+// an old one waits up to the CI wait. A pass of a newer run records the check as
+// a flake.
 // Correction, CI-fix and sync batches run within their bounds.
 //
 // The pending intents are reconciled first in every tick, also while paused,
@@ -57,7 +59,8 @@
 // list are logged only cleaned with the Redactor of the run that wrote them.
 //
 // Each live tick then runs the revert scan over the DDF merge commits of
-// the last 24 h: a red commit is rerun once, a red after the rerun opens a
+// the last 24 h: a red commit is rerun once, a red after the rerun, which
+// counts only from a newer run than the one that was rerun, opens a
 // revert change, reopens the task to ready with needs-owner, and a second
 // DDF-attributed red within 24 h also sets the revert-red pause, once per
 // merge commit. The merge commit of a revert that DDF itself merged is watched

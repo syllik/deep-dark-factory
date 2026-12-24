@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -760,10 +761,11 @@ func (e *Engine) recordChange(ctx context.Context, t model.Task, id, branch, bas
 // to changeMissing.
 //
 // spec §5.2 CI: the first red of a head reruns its failed checks once
-// through a rerun-checks intent and the task stays in ci; a red on a head
-// that already has a rerun-checks intent (any status) moves it to fixing
-// (the CI-fix batch runs on the next tick). Checks that pass after a
-// succeeded live rerun are recorded as flakes.
+// through a rerun-checks intent and the task stays in ci; a red that counts
+// (newRed) on a head that already has a rerun-checks intent (any status) moves
+// it to fixing (the CI-fix batch runs on the next tick). A red of the run that
+// was rerun waits up to the CI wait bound. Checks that pass in a newer run
+// after a succeeded live rerun are recorded as flakes.
 func (e *Engine) checkCI(ctx context.Context, t model.Task) error {
 	forge := e.deps.Forge
 	status := statusOf(t)
@@ -804,11 +806,14 @@ func (e *Engine) checkCI(ctx context.Context, t model.Task) error {
 		return err
 	}
 	required := e.settings.Profile.RequiredChecks
-	failed := failedChecks(required, head, checks)
+	red, rerun, err := e.newRed(ctx, t.Key, head, checks)
+	if err != nil {
+		return err
+	}
 	var o lifecycle.Outcome
 	switch {
 	case checksPass(required, head, checks):
-		if err := e.recordFlakes(ctx, t.Key, change, head); err != nil {
+		if err := e.recordFlakes(ctx, t.Key, change, head, checks); err != nil {
 			return err
 		}
 		bms, err := e.deps.Store.ListBaseMerges(ctx, t.Key, change.ID)
@@ -822,16 +827,12 @@ func (e *Engine) checkCI(ctx context.Context, t model.Task) error {
 		if o, err = lifecycle.Advance(status); err != nil {
 			return err
 		}
-	case len(failed) > 0:
-		reruns, err := e.headReruns(ctx, t.Key, head)
-		if err != nil {
-			return err
-		}
-		if len(reruns) == 0 {
-			if err := e.intents.Forge(forge).RerunChecks(ctx, t.Key, head, failed); err != nil {
+	case len(red) > 0:
+		if !rerun {
+			if err := e.intents.Forge(forge).RerunChecks(ctx, t.Key, head, red); err != nil {
 				return err
 			}
-			e.deps.Logger.Info("required check red; checks rerun once", "key", string(t.Key), "head", head, "checks", failed)
+			e.deps.Logger.Info("required check red; checks rerun once", "key", string(t.Key), "head", head, "checks", red)
 			return nil
 		}
 		o = lifecycle.Outcome{State: model.TaskStateFixing, Reason: "checks failed"}
@@ -862,10 +863,37 @@ func (e *Engine) headReruns(ctx context.Context, key model.TaskKey, head string)
 	return out, nil
 }
 
+// newRed returns the failed runs of head that count, and whether head has a
+// rerun-checks intent of any status, dry-run included. After an intent that may
+// have started a rerun, a red counts only from a newer run than the one that
+// was rerun. An intent proven not to have started one (dry-run, or failed with
+// another class than unproven) drops nothing.
+func (e *Engine) newRed(ctx context.Context, key model.TaskKey, head string, checks []ports.Check) (red map[string]uint64, rerun bool, err error) {
+	red = failedRuns(e.settings.Profile.RequiredChecks, head, checks)
+	if len(red) == 0 {
+		return nil, false, nil
+	}
+	reruns, err := e.headReruns(ctx, key, head)
+	if err != nil {
+		return nil, false, err
+	}
+	for _, in := range reruns {
+		if in.DryRun || (in.Status == model.IntentStatusFailed && in.ErrorClass != string(errorClassUnproven)) {
+			continue
+		}
+		var args rerunArgs
+		if err := json.Unmarshal(in.Args, &args); err != nil {
+			return nil, false, fmt.Errorf("red checks: intent %s args: %w", in.ID, err)
+		}
+		dropOld(red, args.Checks)
+	}
+	return red, len(reruns) > 0, nil
+}
+
 // recordFlakes records each check named by a succeeded live rerun-checks
 // intent of key on head as a flake of change (spec §5.2 CI): it was red,
-// and it passed on its one rerun.
-func (e *Engine) recordFlakes(ctx context.Context, key model.TaskKey, change model.Change, head string) error {
+// and it passed in a newer run. A pass of the old run is no flake.
+func (e *Engine) recordFlakes(ctx context.Context, key model.TaskKey, change model.Change, head string, checks []ports.Check) error {
 	reruns, err := e.headReruns(ctx, key, head)
 	if err != nil {
 		return err
@@ -879,7 +907,12 @@ func (e *Engine) recordFlakes(ctx context.Context, key model.TaskKey, change mod
 			return fmt.Errorf("record flakes: intent %s args: %w", in.ID, err)
 		}
 		now := e.deps.Clock.Now()
-		for _, name := range args.Checks {
+		for _, name := range slices.Sorted(maps.Keys(args.Checks)) {
+			if !slices.ContainsFunc(checks, func(c ports.Check) bool {
+				return c.Name == name && c.HeadSHA == head && c.Completed && c.Passed && c.Run > args.Checks[name]
+			}) {
+				continue
+			}
 			f := store.Flake{TestID: name, Key: key, ChangeID: change.ID, HeadSHA: head, SeenAt: now}
 			if err := e.deps.Store.RecordFlake(ctx, f); err != nil {
 				return err
@@ -900,6 +933,30 @@ func failedChecks(required []string, head string, checks []ports.Check) []string
 		}
 	}
 	return out
+}
+
+// failedRuns returns, for each name of failedChecks, the highest run number of
+// its completed failed checks on head.
+func failedRuns(required []string, head string, checks []ports.Check) map[string]uint64 {
+	out := map[string]uint64{}
+	for _, name := range failedChecks(required, head, checks) {
+		for _, c := range checks {
+			if c.Name == name && c.HeadSHA == head && c.Completed && !c.Passed {
+				out[name] = max(out[name], c.Run)
+			}
+		}
+	}
+	return out
+}
+
+// dropOld removes from red each name whose run is not newer than its run in
+// rerun: that red is the result the rerun replaces. A name that rerun does not
+// hold stays.
+func dropOld(red, rerun map[string]uint64) {
+	maps.DeleteFunc(red, func(name string, run uint64) bool {
+		old, ok := rerun[name]
+		return ok && run <= old
+	})
 }
 
 // checksPass reports whether the merge gate accepts the checks of head.

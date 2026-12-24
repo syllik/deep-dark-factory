@@ -21,12 +21,13 @@ import (
 
 // ciForge overrides the checks of chosen commits ("red", "running", "mixed",
 // which is the same check once passed and once failed, "stuck", which is it
-// once passed and once not completed, or "pending", which is no check at all),
-// counts check reads and reruns per
-// commit, can fail Revert and ReopenTask and records the change IDs Revert
+// once passed and once not completed, "old-red" and "old-green", which are the
+// completed check of run 1, or "pending", which is no check at all), counts
+// check reads and reruns per commit, can fail Revert and ReopenTask and records the change IDs Revert
 // returns. The head of a new revert change is "pending" until a test sets
 // another state, so DDF does not review or merge it on its own. afterRerun,
-// when set, is the state of a commit once its rerun reached the forge.
+// when set, is the state of a commit once its rerun reached the forge. The run
+// of every check is 1 plus the reruns of its commit, except in the old states.
 type ciForge struct {
 	ports.Forge
 	mu        sync.Mutex
@@ -65,10 +66,24 @@ func (f *ciForge) rerunCount(sha string) int {
 func (f *ciForge) ReadChecks(ctx context.Context, head string) ([]ports.Check, error) {
 	f.mu.Lock()
 	f.reads[head]++
-	state := f.ci[head]
+	state, run := f.ci[head], uint64(1+f.reruns[head])
 	f.mu.Unlock()
+	cs, err := f.checksOf(ctx, head, state)
+	if state == "old-red" || state == "old-green" {
+		run = 1
+	}
+	cs = slices.Clone(cs)
+	for i := range cs {
+		cs[i].Run = run
+	}
+	return cs, err
+}
+
+func (f *ciForge) checksOf(ctx context.Context, head, state string) ([]ports.Check, error) {
 	switch state {
-	case "red":
+	case "old-green":
+		return []ports.Check{{Name: "verify", HeadSHA: head, Completed: true, Passed: true}}, nil
+	case "red", "old-red":
 		return []ports.Check{{Name: "verify", HeadSHA: head, Completed: true}}, nil
 	case "mixed":
 		return []ports.Check{

@@ -609,7 +609,7 @@ func TestTick_RevertGateLateChanges(t *testing.T) {
 		{name: "draft", info: func(i *ports.ChangeInfo) { i.Draft = true }, left: true},
 		{name: "head moved", info: func(i *ports.ChangeInfo) { i.HeadSHA = i.HeadSHA[:39] + "x" }}, // unreadable
 		{name: "check red", read: func(h string) ([]ports.Check, error) {
-			return []ports.Check{{Name: "verify", HeadSHA: h, Completed: true}}, nil
+			return []ports.Check{{Name: "verify", HeadSHA: h, Completed: true, Run: 1}}, nil
 		}},
 		{name: "check missing", read: func(string) ([]ports.Check, error) { return nil, nil }},
 		{name: "read error", read: func(string) ([]ports.Check, error) { return nil, errors.New("injected read fault") }},
@@ -1106,12 +1106,14 @@ func TestTick_RevertCrashes(t *testing.T) {
 	const (
 		merged = "merged"
 		left   = "left"
+		// waits is open after one tick and left at the end of the CI wait.
+		waits = "waits"
 	)
 	for _, tc := range []struct {
 		op   model.IntentOperation
 		ends [6]string
 	}{
-		{model.IntentOperationRerunChecks, [6]string{left, merged, merged, left, merged, merged}},
+		{model.IntentOperationRerunChecks, [6]string{waits, merged, merged, waits, merged, merged}},
 		{model.IntentOperationPostReview, [6]string{merged, merged, merged, merged, merged, merged}},
 		{model.IntentOperationUpdateBranch, [6]string{merged, left, merged, merged, left, left}},
 		{model.IntentOperationMerge, [6]string{merged, merged, merged, merged, merged, merged}},
@@ -1162,6 +1164,12 @@ func TestTick_RevertCrashes(t *testing.T) {
 					s.green()
 					s.script(reviewerApprove)
 				}
+				if end == waits {
+					// The old red result proves no rerun: DDF waits for a newer run.
+					s.next(t)
+					s.wantOpen(t)
+					s.clock.Set(s.stored(t).CISince.Add(s.settings.Limits.CIWait))
+				}
 				for range 3 {
 					s.next(t)
 				}
@@ -1169,7 +1177,7 @@ func TestTick_RevertCrashes(t *testing.T) {
 				case merged:
 					s.wantMerged(t)
 					s.wantPending(t, 0)
-				case left:
+				case left, waits:
 					s.wantLeft(t, false)
 					s.wantPending(t, 0)
 					s.wantCommits(t, 0)

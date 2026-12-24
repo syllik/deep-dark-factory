@@ -30,7 +30,7 @@ type answerForge struct {
 }
 
 func (f *answerForge) ReadChecks(_ context.Context, head string) ([]ports.Check, error) {
-	return []ports.Check{{Name: "verify", HeadSHA: head, Completed: true, Passed: true}}, nil
+	return []ports.Check{{Name: "verify", HeadSHA: head, Completed: true, Passed: true, Run: 1}}, nil
 }
 
 func (f *answerForge) ReadAnswers(context.Context, model.TaskSource) ([]ports.Answer, error) {

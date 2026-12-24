@@ -3,6 +3,7 @@ package daemon_test
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -75,11 +76,12 @@ func rerunIntents(t *testing.T, e *engEnv, key model.TaskKey, head string) []mod
 	return out
 }
 
-func rerunChecksArg(t *testing.T, in model.Intent) []string {
+// rerunRuns returns the run numbers per check name that in stores.
+func rerunRuns(t *testing.T, in model.Intent) map[string]uint64 {
 	t.Helper()
 	var a struct {
-		HeadSHA string   `json:"headSha"`
-		Checks  []string `json:"checks"`
+		HeadSHA string            `json:"headSha"`
+		Checks  map[string]uint64 `json:"checks"`
 	}
 	if err := json.Unmarshal(in.Args, &a); err != nil {
 		t.Fatal(err)
@@ -88,6 +90,11 @@ func rerunChecksArg(t *testing.T, in model.Intent) []string {
 		t.Errorf("rerun args head = %s, intent head %s", a.HeadSHA, in.HeadSHA)
 	}
 	return a.Checks
+}
+
+func rerunChecksArg(t *testing.T, in model.Intent) []string {
+	t.Helper()
+	return slices.Sorted(maps.Keys(rerunRuns(t, in)))
 }
 
 func TestTick_CIFlakeRerunPasses(t *testing.T) {
@@ -112,6 +119,9 @@ func TestTick_CIFlakeRerunPasses(t *testing.T) {
 	}
 	if got := rerunChecksArg(t, reruns[0]); !slices.Equal(got, []string{"verify"}) {
 		t.Errorf("rerun checks = %v, want [verify]", got)
+	}
+	if got := rerunRuns(t, reruns[0])["verify"]; got != 1 {
+		t.Errorf("stored run of verify = %d, want 1", got)
 	}
 
 	task = e.tickUntil(t, 2, model.TaskStateReview)
@@ -237,8 +247,19 @@ func TestRecover_PendingRerunChecks(t *testing.T) {
 		if st, out := r.rs.outcome(in.ID); st != model.IntentStatusFailed || out.ErrorClass != "unproven" {
 			t.Errorf("rerun-checks outcome = %s %s, want failed unproven", st, out.ErrorClass)
 		}
-		// It counts as the one rerun of the head.
-		r.tickEngine(t, eng, 1, model.TaskStateFixing)
+		// It counts as the one rerun of the head, and the old red means wait.
+		r.engine = eng
+		r.clock.Set(storedChange(t, r.engEnv, in.Key).CISince.Add(r.settings.Limits.CIWait))
+		if got := tickOnce(t, r.engEnv); got.State != model.TaskStateCI || len(got.Flags) != 0 {
+			t.Errorf("at exactly CIWait task = %s %v, want ci without flags", got.State, got.Flags)
+		}
+		if err := r.clock.Advance(1); err != nil {
+			t.Fatal(err)
+		}
+		wantOwner(t, tickOnce(t, r.engEnv), model.TaskStateCI)
+		if n := len(executorRuns(t, r.engEnv, in.Key, model.RunPurposeCIFix)); n != 0 {
+			t.Errorf("ci-fix runs = %d, want 0", n)
+		}
 		if reruns := rerunIntents(t, r.engEnv, in.Key, in.HeadSHA); len(reruns) != 1 {
 			t.Errorf("rerun intents on %s = %+v, want only the recovered one", in.HeadSHA, reruns)
 		}
